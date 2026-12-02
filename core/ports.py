@@ -679,6 +679,7 @@ class RootOutputOutcome(str, Enum):
     """Completed route kind; non-message paths carry no fake receipt."""
 
     MESSAGE = "message"
+    NO_OUTPUT = "no_output"
     TOOL_RETURNED = "tool_returned"
     SUBSCRIPTION_ENQUEUED = "subscription_enqueued"
     CONTROLLED_RESULT = "controlled_result"

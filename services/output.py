@@ -155,6 +155,7 @@ class LifecycleApprovedSendScheduler(ApprovedSendScheduler):
 
 class OutputStatus(StrEnum):
     SENT = "sent"
+    NO_OUTPUT = "no_output"
     FAILED = "failed"
     UNKNOWN = "unknown"
     TOOL_RESULT = "tool_result"
@@ -305,6 +306,17 @@ class OutputService:
                 self._admission.check(lease)
         except Exception:
             return _failure("invocation_unavailable")
+
+        candidate = request.result if isinstance(request, CommandOutput) else request
+        if (
+            isinstance(candidate, CapabilityResult)
+            and candidate.status is ResultStatus.HANDLED_NO_OUTPUT
+            and (
+                trusted.parent_id is not None
+                or trusted.origin is not InvocationOrigin.COMMAND
+            )
+        ):
+            return _failure("origin_mismatch")
 
         # A nested capability contributes data to its parent. It never owns a
         # host conversation send or a subscription scheduling action.
@@ -605,6 +617,8 @@ class OutputService:
                 )
                 await self._check_result_authority(invocation, capability, result)
                 target = await self._target(invocation, result.privacy)
+                if result.status is ResultStatus.HANDLED_NO_OUTPUT:
+                    return await self._no_output(invocation, result, target)
                 if result.analysis_request is not None:
 
                     async def analysis_current():
@@ -949,6 +963,55 @@ class OutputService:
                     result=request,
                     error_code="host_send_timeout",
                 )
+
+    async def _no_output(self, invocation, result, target) -> OutputResult:
+        try:
+            claim = await self._claim(
+                invocation,
+                result.result_id,
+                _fingerprint({"result": result, "target": target}),
+            )
+        except _OutputInProgress:
+            return OutputResult(OutputStatus.IN_PROGRESS)
+        except _OutputFailure as exc:
+            return _failure(exc.code)
+
+        async def current():
+            await self._validate_command_current(invocation, result, target)
+            self._admission.check(self._root_lease(invocation))
+
+        try:
+            await current()
+        except (_OutputFailure, AdmissionError) as exc:
+            code = (
+                exc.code
+                if isinstance(exc, _OutputFailure)
+                else "invocation_unavailable"
+            )
+            if claim.state is RootOutputState.CLAIMED:
+                return await self._complete_controlled_claim(claim, code)
+            return _failure(code)
+        replay = self._replay(claim, None)
+        if replay is not None:
+            return replay
+        try:
+            completed = await self._root_outputs.complete(
+                claim,
+                None,
+                outcome=RootOutputOutcome.NO_OUTPUT,
+                completed_at=self._utc_now(),
+            )
+        except Exception:
+            return _failure("output_finish_unavailable")
+        if completed is None:
+            return OutputResult(OutputStatus.IN_PROGRESS)
+        try:
+            await current()
+        except _OutputFailure as exc:
+            return _failure(exc.code)
+        except AdmissionError:
+            return _failure("invocation_unavailable")
+        return OutputResult(OutputStatus.NO_OUTPUT)
 
     async def _validate_command_current(
         self,
@@ -1995,6 +2058,8 @@ class OutputService:
             return OutputResult(status, result=request, receipt=claim.receipt)
         if claim.outcome is RootOutputOutcome.TOOL_RETURNED:
             return OutputResult(OutputStatus.TOOL_RESULT, result=request)
+        if claim.outcome is RootOutputOutcome.NO_OUTPUT:
+            return OutputResult(OutputStatus.NO_OUTPUT)
         if claim.outcome is RootOutputOutcome.SUBSCRIPTION_ENQUEUED:
             return OutputResult(OutputStatus.SUBSCRIPTION_ENQUEUED, result=request)
         return _failure(claim.error_code or "output_failed")

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1911,6 +1913,149 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(runtime.output._message_port.calls), 1)
         finally:
             self.assertTrue(await runtime.close(timeout=0.5))
+
+    async def test_handled_no_output_public_command_persists_without_chat(self):
+        app_db = self.root / "silent-fixture.sqlite"
+        calls = []
+        renders = []
+
+        class CountingRenderer(_Renderer):
+            async def render(self, document, *, limits, audience):
+                renders.append(document.title)
+                return await super().render(document, limits=limits, audience=audience)
+
+        class Handler(_Handler):
+            mode = "silent"
+
+            async def invoke(self, context, parameters):
+                calls.append(self.mode)
+                if self.mode == "silent":
+                    with closing(sqlite3.connect(app_db)) as db, db:
+                        db.execute("CREATE TABLE actions (label TEXT)")
+                        db.execute("INSERT INTO actions VALUES ('acknowledged')")
+                    return CapabilityResult("fixture", ResultStatus.HANDLED_NO_OUTPUT)
+                if self.mode == "malformed":
+                    return CapabilityResult("fixture", ResultStatus.SUCCESS)
+                if self.mode == "throws":
+                    raise ValueError("synthetic handler failure")
+                return CapabilityResult(
+                    "fixture",
+                    ResultStatus.SUCCESS,
+                    document=DisplayDocument("Fixture", "Fixture", (TextBlock("ok"),)),
+                )
+
+        handler = Handler()
+        runtime = self._runtime(
+            source=_FactorySource(_Factory(handler)), renderer=CountingRenderer()
+        )
+        manifest = _private_manifest()
+        manifest["modules"][0]["capabilities"][0]["privacy_floor"] = "public"
+        manifest["modules"][0]["capabilities"][0]["effect"] = "write"
+        admin = await self._activate_private(runtime, manifest=manifest)
+        try:
+
+            async def invoke():
+                return await runtime.invoke_command(
+                    "private/mod", "read", {}, ingress=_ingress()
+                )
+
+            outcome = await invoke()
+            self.assertIs(outcome.result.status, ResultStatus.HANDLED_NO_OUTPUT)
+            self.assertEqual(outcome.output.status.value, "no_output")
+            self.assertIsNone(outcome.output.receipt)
+            self.assertIsNone(outcome.output.error_code)
+            self.assertIsNone(outcome.output.result)
+            self.assertEqual(renders, [])
+            self.assertEqual(runtime.output._message_port.calls, [])
+            with closing(sqlite3.connect(app_db)) as db:
+                self.assertEqual(
+                    db.execute("SELECT label FROM actions").fetchall(),
+                    [("acknowledged",)],
+                )
+            with closing(sqlite3.connect(self.root / "core.sqlite3")) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT state, output_outcome, receipt_status, platform_message_id, error_code "
+                        "FROM b04_root_outputs"
+                    ).fetchall(),
+                    [("completed", "no_output", None, None, None)],
+                )
+
+            for mode in ("visible", "malformed", "throws"):
+                handler.mode = mode
+                outcome = await invoke()
+                if mode == "visible":
+                    self.assertIs(outcome.result.status, ResultStatus.SUCCESS)
+                else:
+                    self.assertIs(outcome.result.status, ResultStatus.ERROR)
+                self.assertEqual(outcome.output.status.value, "sent")
+            self.assertEqual(len(runtime.output._message_port.calls), 3)
+            await runtime.admin_operations.set_enabled(
+                None,
+                "private/mod",
+                False,
+                expected_registry_revision=runtime.registry.snapshot().revision,
+                authorization=admin,
+            )
+            from ygl_test_subject.services.core_runtime import HostIngressUnavailable
+
+            with self.assertRaises((HostIngressUnavailable, PermissionError)):
+                await invoke()
+            self.assertEqual(calls, ["silent", "visible", "malformed", "throws"])
+        finally:
+            self.assertTrue(await runtime.close(timeout=0.5))
+
+    async def test_handled_no_output_private_proof_hides_result(self):
+        class Silent(_Handler):
+            async def invoke(self, context, parameters):
+                return CapabilityResult(
+                    "fixture-private",
+                    ResultStatus.HANDLED_NO_OUTPUT,
+                    privacy=Privacy.PRIVATE,
+                )
+
+        runtime = self._runtime(source=_FactorySource(_Factory(Silent())))
+        await self._activate_private(runtime)
+        await self._install_private_grant(runtime)
+        try:
+            result = await runtime.invoke_command(
+                "private/mod",
+                "read",
+                {},
+                ingress=_ingress(
+                    grant_reference=validate_contract(GrantReference("grant-one", 1))
+                ),
+            )
+            self.assertEqual(result.output.status.value, "no_output")
+            self.assertIsNone(result.result)
+            self.assertIsNone(result.output.result)
+            self.assertIsNone(result.output.receipt)
+            self.assertEqual(runtime.output._message_port.calls, [])
+            denied = await runtime.invoke_command(
+                "private/mod", "read", {}, ingress=_ingress()
+            )
+            self.assertNotEqual(denied.output.status.value, "no_output")
+        finally:
+            self.assertTrue(await runtime.close(timeout=0.5))
+
+    def test_handled_no_output_requires_clean_root_contract(self):
+        from ygl_test_subject.core.invocation import Gateway
+
+        from yomihime_game_link_sdk.results import ErrorCode, ErrorDetail, FactDocument
+
+        result = CapabilityResult("fixture", ResultStatus.HANDLED_NO_OUTPUT)
+        self.assertEqual(validate_contract(result), result)
+        with self.assertRaises(ValueError):
+            Gateway._valid_public_result(result)
+        for extra in (
+            {"document": DisplayDocument("Title", "Subject", (TextBlock("body"),))},
+            {"warnings": ("warning",)},
+            {"provenance": ("source",)},
+            {"model_facts": FactDocument({"item": 1})},
+            {"error": ErrorDetail(ErrorCode.UNKNOWN, "test")},
+        ):
+            with self.subTest(extra=tuple(extra)), self.assertRaises(ValueError):
+                validate_contract(replace(result, **extra))
 
     async def test_private_command_uses_real_grant_reference_and_authorization(self):
         handler = _Handler()

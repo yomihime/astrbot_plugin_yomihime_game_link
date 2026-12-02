@@ -82,6 +82,92 @@ class SQLiteDatabaseTests(unittest.IsolatedAsyncioTestCase):
         finally:
             connection.close()
 
+    def test_root_output_upgrade_preserves_claims_and_old_runner_refuses_new_schema(
+        self,
+    ):
+        from contextlib import closing
+
+        path = self.root / "root-outcomes.sqlite3"
+        new = SQLiteDatabase(path)
+        old_dir = self.root / "before-no-output"
+        old_dir.mkdir()
+        for migration in discover_migrations(new.migrations_dir):
+            if migration.version < 260:
+                shutil.copyfile(migration.path, old_dir / migration.path.name)
+        old = SQLiteDatabase(path, migrations_dir=old_dir)
+        self.assertEqual(old.initialize(), 250)
+        sample = (
+            "root-visible",
+            "visible",
+            "a" * 64,
+            "completed",
+            "message",
+            "owner",
+            "2026-01-01T00:00:00+00:00",
+            "2026-01-01T00:01:00+00:00",
+            "accepted",
+            "fixture-message",
+            None,
+            "2026-01-01T00:00:02+00:00",
+            4,
+        )
+        with closing(old.connect()) as db, db:
+            db.execute(
+                "INSERT INTO b04_root_outputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                sample,
+            )
+            db.execute("UPDATE b04_root_output_generation SET next_generation=5")
+        new.initialize()
+        with closing(new.connect()) as db:
+            self.assertEqual(
+                tuple(db.execute("SELECT * FROM b04_root_outputs").fetchone()), sample
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT next_generation FROM b04_root_output_generation"
+                ).fetchone()[0],
+                5,
+            )
+        # A rollback to the old binary refuses version 260 even before a silent row exists.
+        with self.assertRaisesRegex(
+            MigrationChecksumError, "applied migration is missing"
+        ):
+            old.initialize()
+        silent = (
+            "root-silent",
+            "silent",
+            sample[2],
+            "completed",
+            "no_output",
+            "owner",
+            sample[6],
+            sample[7],
+            None,
+            None,
+            None,
+            sample[11],
+            5,
+        )
+        with closing(new.connect()) as db, db:
+            db.execute(
+                "INSERT INTO b04_root_outputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                silent,
+            )
+        with self.assertRaisesRegex(
+            MigrationChecksumError, "applied migration is missing"
+        ):
+            old.initialize()
+        with closing(new.connect()) as db:
+            self.assertEqual(
+                [
+                    tuple(row)
+                    for row in db.execute(
+                        "SELECT * FROM b04_root_outputs ORDER BY claim_generation"
+                    )
+                ],
+                [sample, silent],
+            )
+
     def test_schema_170_upgrade_preserves_existing_values_bindings_and_cas(
         self,
     ) -> None:
