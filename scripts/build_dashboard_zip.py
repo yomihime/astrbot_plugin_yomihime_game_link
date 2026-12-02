@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / "dist" / "astrbot_plugin_yomihime_game_link-local.zip"
 EXPECTED_WHEEL_SHA256 = (
-    "0d741c2d998c63df481ec2fe5670048f04b7170e822616a3d8fe6816527b0324"
+    "11d872100f47d3e69149797875e22ecad2c903397c22049ebf1e34dc8273a7c5"
 )
 EXPECTED_WHEEL_ENTRIES = {
     "yomihime_game_link_sdk/jobs.py",
@@ -65,6 +65,7 @@ ROOT_FILES = (
     "CHANGELOG.md",
     "requirements.txt",
     "requirements-news-screenshot.txt",
+    "requirements-player-issuer.txt",
     "ygl-plugin.json",
 )
 HOST_METADATA_FILES = (

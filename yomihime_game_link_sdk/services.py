@@ -87,6 +87,17 @@ class HttpRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerReadExpectation:
+    """Compare-only identity of the original credential and optional game role."""
+
+    account_id: str | None = field(repr=False)
+    credential_sha256: str = field(repr=False)
+    role_id: str | None = field(default=None, repr=False)
+    region: str | None = field(default=None, repr=False)
+    form_choice: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class HttpResponse:
     status_code: int
     headers: Mapping[str, str]
@@ -139,6 +150,10 @@ class AccountOperations(Protocol):
     async def status(self, invocation: InvocationView) -> GrantReference | None: ...
 
     async def begin_login(self, invocation: InvocationView) -> str: ...
+
+    async def confirm_player_login(
+        self, invocation: InvocationView, session_id: str, confirmation: str
+    ) -> GrantReference: ...
 
     async def bind(
         self, invocation: InvocationView, identity: ResolvedIdentity
@@ -241,6 +256,10 @@ class HttpBudgetStatus:
 
 class SourceHttp(Protocol):
     async def fetch(self, request: HttpRequest) -> HttpResponse: ...
+
+    async def fetch_player(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation | None = None
+    ) -> HttpResponse: ...
 
     async def budget(self, source_id: str) -> HttpBudgetStatus:
         """Shared local rolling-hour wire-attempt budget, excluding cache hits."""

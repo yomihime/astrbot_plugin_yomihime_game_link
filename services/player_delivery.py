@@ -1,0 +1,334 @@
+"""Host-only read assertions for a cooperating resource server."""
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import time
+from dataclasses import dataclass
+
+import aiohttp
+
+from ..infrastructure.http import CredentialLease
+from ..yomihime_game_link_sdk.services import PlayerReadExpectation
+from .player_form import PlayerAccountForm
+
+_ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/?"
+_APPLICATION_FIELDS = {
+    "User-Agent": r"[A-Za-z0-9][A-Za-z0-9 .,;_()/+-]{0,255}",
+    "Origin": _ORIGIN,
+    "Referer": _ORIGIN,
+    "X-Requested-With": r"[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+",
+    "X-App-Version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
+    "x-rpc-app_version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
+    "x-rpc-client_type": r"[0-9]{1,3}",
+    "x-rpc-language": r"[a-z]{2}(?:-[a-z]{2})?",
+}
+_DEVICE_FORMATS = {
+    "rpc": ("x-rpc-device_id", "x-rpc-device_fp", r"[0-9a-f]{13}"),
+    "app": ("X-App-Device-Id", "X-App-Device-Fingerprint", r"[0-9a-f]{64}"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerApplicationHeaders:
+    """Application metadata fixed by the host for one approved GET endpoint."""
+
+    constants: tuple[tuple[str, str], ...] = ()
+    issuer_device: bool = False
+    device_format: str = "rpc"
+
+    def __post_init__(self):
+        if (
+            type(self.constants) is not tuple
+            or len(self.constants) > len(_APPLICATION_FIELDS)
+            or type(self.issuer_device) is not bool
+            or type(self.device_format) is not str
+            or self.device_format not in _DEVICE_FORMATS
+            or (not self.issuer_device and self.device_format != "rpc")
+            or not (self.constants or self.issuer_device)
+        ):
+            raise ValueError("invalid player application profile")
+        seen = set()
+        for pair in self.constants:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ValueError("invalid player application header")
+            key, value = pair
+            if (
+                type(key) is not str
+                or key not in _APPLICATION_FIELDS
+                or key in seen
+                or type(value) is not str
+                or len(value) > 256
+                or not re.fullmatch(_APPLICATION_FIELDS[key], value)
+            ):
+                raise ValueError("invalid player application header")
+            seen.add(key)
+        object.__setattr__(self, "constants", tuple(sorted(self.constants)))
+
+    def contract(self):
+        contract = {
+            "constants": dict(self.constants),
+            "issuer_device": self.issuer_device,
+        }
+        if self.issuer_device:
+            contract["device_format"] = self.device_format
+        return contract
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerDelivery:
+    """A fixed account endpoint; an optional role endpoint shares its resource server."""
+
+    account_path: str
+    account_parameter: str = "uid"
+    cookie_names: tuple[str, ...] = ("__Host-ygl-read",)
+    proof_header: str = "X-YGL-Read-Proof"
+    account_headers: PlayerApplicationHeaders | None = None
+    role_headers: PlayerApplicationHeaders | None = None
+
+    def __post_init__(self):
+        if any(
+            p is not None and type(p) is not PlayerApplicationHeaders
+            for p in (self.account_headers, self.role_headers)
+        ):
+            raise TypeError("invalid player application profile")
+        if not re.fullmatch(
+            r"/[A-Za-z0-9_./-]+", self.account_path
+        ) or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.account_parameter):
+            raise ValueError("invalid player account endpoint")
+        if (
+            type(self.cookie_names) is not tuple
+            or not 1 <= len(self.cookie_names) <= 8
+            or not all(
+                type(n) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,47}", n)
+                for n in self.cookie_names
+            )
+            or len(set(self.cookie_names)) != len(self.cookie_names)
+            or type(self.proof_header) is not str
+            or not re.fullmatch(
+                r"(?:DS|Signature|X-(?:[A-Za-z0-9]+-){0,5}(?:Proof|Signature))",
+                self.proof_header,
+            )
+        ):
+            raise ValueError("invalid credential field policy")
+
+    def scope(self, policy):
+        role = policy.role_query
+        contract = [
+            policy.module_id,
+            policy.source_id,
+            policy.capability_id,
+            "GET",
+            policy.host,
+            self.account_path,
+            self.account_parameter,
+            policy.path,
+            [role.role_parameter, role.region_parameter, role.regions]
+            if role
+            else None,
+            self.cookie_names,
+            self.proof_header,
+        ]
+        if self.account_headers or self.role_headers:
+            contract.append(
+                [
+                    p.contract() if p else None
+                    for p in (self.account_headers, self.role_headers)
+                ]
+            )
+        encoded = json.dumps(contract, ensure_ascii=True, separators=(",", ":")).encode(
+            "ascii"
+        )
+        return "player-read-v1:" + hashlib.sha256(encoded).hexdigest()
+
+    def query(self, policy, path, expected, claims):
+        if (
+            type(expected) is not PlayerReadExpectation
+            or expected.form_choice is not None
+            or type(expected.account_id) is not str
+            or expected.account_id != claims["sub"]
+            or type(expected.credential_sha256) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", expected.credential_sha256)
+            or not hmac.compare_digest(
+                claims["credential_sha256"], expected.credential_sha256
+            )
+        ):
+            raise ValueError("unverified player credential")
+        if (
+            path == self.account_path
+            and expected.role_id is None
+            and expected.region is None
+        ):
+            return ((self.account_parameter, claims["sub"]),)
+        if path == policy.path and policy.role_query:
+            query = policy.role_query.from_claims(claims)
+            if (
+                type(expected.role_id) is str
+                and type(expected.region) is str
+                and (expected.role_id, expected.region) == (query[0][1], query[1][1])
+            ):
+                return query
+        raise ValueError("unverified player role")
+
+    @staticmethod
+    def check_expiry(expiry):
+        if time.time() >= expiry:
+            raise ValueError("expired player material")
+
+
+def distinct_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate material field")
+    return fields
+
+
+async def obtain_material(config, grant, token, path, query, expected, check):
+    """Obtain one request's material from the resource server over verified TLS."""
+    nonce = secrets.token_urlsafe(32)
+    target = {
+        "nonce": nonce,
+        "client_id": config.client_id,
+        "source": config.policy.source_id,
+        "module": config.policy.module_id,
+        "capability": config.policy.capability_id,
+        "purpose": config.scope,
+        "contract": config.policy.scope,
+        "method": "GET",
+        "origin": "https://" + config.policy.host,
+        "path": path,
+        "query": [list(pair) for pair in query],
+        "account": expected.account_id,
+        "credential_sha256": expected.credential_sha256,
+    }
+    policy = config.policy.delivery
+    form = type(policy) is PlayerAccountForm
+    if form:
+        target["method"] = "POST"
+        target["form"] = target["query"]
+        target["query"] = []
+        application = None
+    else:
+        application = (
+            policy.account_headers
+            if path == policy.account_path
+            else policy.role_headers
+        )
+    if application:
+        target["application"] = application.contract()
+    # The connector may queue after the grant was checked. Recheck immediately
+    # before aiohttp writes the request carrying the encrypted-store ticket.
+    trace = aiohttp.TraceConfig()
+
+    async def headers_sent(*_):
+        await check()
+
+    trace.on_request_headers_sent.append(headers_sent)
+    async with aiohttp.ClientSession(
+        cookie_jar=aiohttp.DummyCookieJar(),
+        trust_env=False,
+        auto_decompress=False,
+        timeout=aiohttp.ClientTimeout(total=5),
+        trace_configs=[trace],
+    ) as client:
+        async with client.post(
+            config.delivery_endpoint,
+            json=target,
+            headers={"Authorization": "Bearer " + token},
+            allow_redirects=False,
+            ssl=config.tls,
+        ) as response:
+            if response.status != 200 or response.content_type != "application/json":
+                raise ValueError("player material unavailable")
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(4096):
+                if len(data) + len(chunk) > 16384:
+                    raise ValueError("player material unavailable")
+                data.extend(chunk)
+    await check()
+    body = json.loads(data, object_pairs_hook=distinct_fields)
+    fields = (
+        {"target", "expires_at", "token", "device"}
+        if form
+        else {"target", "expires_at", "cookies", "proof"}
+    )
+    if application and application.issuer_device:
+        fields.add("device")
+    if (
+        type(body) is not dict
+        or set(body) != fields
+        or json.dumps(body["target"], sort_keys=True)
+        != json.dumps(target, sort_keys=True)
+    ):
+        raise ValueError("player material targets another request")
+    expiry = body["expires_at"]
+    now = time.time()
+    if type(expiry) is not int or not now < expiry <= now + 60:
+        raise ValueError("invalid player material lifetime")
+    if form:
+        headers, private = policy.wire_material(body, expected)
+        return CredentialLease(
+            "",
+            grant.revision,
+            grant.secret_ref.token,
+            headers=headers,
+            kind="static",
+            redactions=(token, expected.credential_sha256, *private),
+            exact_body=True,
+        ), expiry
+    cookies, proof = body["cookies"], body["proof"]
+    if (
+        type(cookies) is not dict
+        or set(cookies) != set(policy.cookie_names)
+        or not all(
+            type(v) is str and re.fullmatch(r"[A-Za-z0-9_./+=~-]{1,1024}", v)
+            for v in cookies.values()
+        )
+        or type(proof) is not str
+        or not re.fullmatch(r"[A-Za-z0-9_.,/+=:~-]{16,1024}", proof)
+    ):
+        raise ValueError("invalid player material")
+    # The compare-only account ID may itself be a public cookie field. Other
+    # cookie fields are secrets; redact each separately as well as the bundle.
+    private_values = tuple(v for v in cookies.values() if v != expected.account_id)
+    if not private_values:
+        raise ValueError("missing player credential")
+    cookie_header = "; ".join(f"{name}={cookies[name]}" for name in policy.cookie_names)
+    headers = [("Cookie", cookie_header), (policy.proof_header, proof)]
+    device_values = ()
+    if application:
+        headers.extend(application.constants)
+        if application.issuer_device:
+            device = body["device"]
+            id_name, fp_name, fp_format = _DEVICE_FORMATS[application.device_format]
+            if (
+                type(device) is not dict
+                or set(device) != {"id", "fp"}
+                or type(device["id"]) is not str
+                or not re.fullmatch(
+                    r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", device["id"]
+                )
+                or type(device["fp"]) is not str
+                or not re.fullmatch(fp_format, device["fp"])
+            ):
+                raise ValueError("invalid player device material")
+            device_values = (device["id"], device["fp"])
+            headers.extend(zip((id_name, fp_name), device_values))
+    result = CredentialLease(
+        "",
+        grant.revision,
+        grant.secret_ref.token,
+        headers=tuple(headers),
+        kind="static",
+        redactions=(
+            token,
+            cookie_header,
+            *private_values,
+            proof,
+            expected.credential_sha256,
+            *device_values,
+        ),
+    )
+    return result, expiry

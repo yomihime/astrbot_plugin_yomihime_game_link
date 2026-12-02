@@ -15,7 +15,7 @@ import json
 import math
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from time import monotonic
@@ -68,7 +68,11 @@ def _retry_after_seconds(response: HttpResponse) -> int | None:
 
 
 def _redact_response_body(
-    body: bytes, secrets: tuple[str, ...], *, json_response: bool = False
+    body: bytes,
+    secrets: tuple[str, ...],
+    *,
+    json_response: bool = False,
+    exact: bool = False,
 ) -> bytes:
     """Redact decoded JSON strings as well as literal non-JSON echoes.
 
@@ -89,6 +93,8 @@ def _redact_response_body(
     def redact(value):
         if isinstance(value, str):
             for secret in secrets:
+                if exact and secret in value:
+                    raise SourceHttpError("invalid_response")
                 value = value.replace(secret, "[redacted]")
             return value
         if isinstance(value, list):
@@ -105,6 +111,8 @@ def _redact_response_body(
         # raw-byte protection merely because JSON assigned them a scalar type.
         literal = json.dumps(value, allow_nan=False)
         if any(secret in literal for secret in secrets):
+            if exact:
+                raise SourceHttpError("invalid_response")
             return "[redacted]"
         return value
 
@@ -121,15 +129,18 @@ def _redact_response_body(
         raise SourceHttpError("invalid_response") from None
     else:
         try:
-            return json.dumps(
+            canonical = json.dumps(
                 redact(parsed),
                 ensure_ascii=False,
                 separators=(",", ":"),
                 allow_nan=False,
             ).encode("utf-8")
+            return body if exact else canonical
         except (ValueError, RecursionError, OverflowError):
             raise SourceHttpError("invalid_response") from None
     for secret in secrets:
+        if exact and secret.encode("utf-8") in body:
+            raise SourceHttpError("invalid_response")
         body = body.replace(secret.encode("utf-8"), b"[redacted]")
         escaped = json.dumps(secret, ensure_ascii=True)[1:-1].encode("ascii")
         body = body.replace(escaped, b"[redacted]")
@@ -193,6 +204,7 @@ class CredentialLease:
     body_fields: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     kind: str = "resource"
     redactions: tuple[str, ...] = field(default=(), repr=False)
+    exact_body: bool = False
 
     def __repr__(self) -> str:
         return f"CredentialLease(generation={self.generation})"
@@ -238,6 +250,9 @@ class _AuthenticatedRequestProof:
     authorization_digest: bytes = field(repr=False)
     timeout_seconds: float
     max_response_bytes: int
+    before_send: Callable[[], Awaitable[None]] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __repr__(self) -> str:
         return f"_AuthenticatedRequestProof(kind={self.kind!r})"
@@ -326,6 +341,7 @@ def _make_authenticated_request_proof(
     authorization: str,
     timeout_seconds: float,
     max_response_bytes: int,
+    before_send=None,
 ) -> _AuthenticatedRequestProof:
     if channel is None:
         raise SourceHttpError("credentials_unavailable") from None
@@ -344,6 +360,7 @@ def _make_authenticated_request_proof(
         _text_digest(authorization),
         timeout_seconds,
         max_response_bytes,
+        before_send,
     )
 
 
@@ -495,6 +512,7 @@ class SourceHttpService(SourceHttp):
         clock: Callable[[], float] = monotonic,
         module_id: str | None = None,
         credential_service: SourceCredentialAuthorizer | None = None,
+        player_policies=None,
         request_budget=None,
         budget_config=None,
     ) -> None:
@@ -545,6 +563,7 @@ class SourceHttpService(SourceHttp):
         self._clock = clock
         self._module_id = module_id
         self._credential_service = credential_service
+        self._player_policies = dict(player_policies or {})
         self._request_budget = request_budget
         self._budget_config = budget_config
         self._credential_channel = getattr(transport, "_credential_channel", None)
@@ -604,6 +623,7 @@ class SourceHttpService(SourceHttp):
         *,
         _check_authority: Callable[[], Awaitable[None]] | None = None,
         _authorization_request: bool = False,
+        _player=None,
     ) -> HttpResponse:
         """Fetch one request after enforcing the declared source policy."""
 
@@ -613,6 +633,8 @@ class SourceHttpService(SourceHttp):
             raise SourceHttpError("source_not_declared") from None
         if source.declaration.authorization_only and _authorization_request is not True:
             raise SourceHttpError("request_rejected") from None
+        if _player is not None and checked.source_id not in self._player_policies:
+            raise SourceHttpError("request_rejected")
         self._validate_limits(checked)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + float(source.declaration.timeout_seconds)
@@ -633,10 +655,41 @@ class SourceHttpService(SourceHttp):
             source_acquired = True
             await self._check_authority(_check_authority, deadline)
             diagnostic("http_quota")
-            lease = await self._credential_lease(source.declaration, checked, deadline)
+            player_policy = self._player_policies.get(checked.source_id)
+            before_send = None
+            if player_policy is None:
+                lease = await self._credential_lease(
+                    source.declaration, checked, deadline
+                )
+            else:
+                if _player is None or _check_authority is None:
+                    raise SourceHttpError("credentials_unavailable")
+                lease, still_granted, player_query = await self._wait_for_deadline(
+                    _player(player_policy, checked), deadline
+                )
+                if player_query:
+                    if checked.method == "POST":
+                        checked = self._validate_request(
+                            replace(
+                                checked, body=urlencode(player_query).encode("ascii")
+                            )
+                        )
+                    else:
+                        checked = self._validate_request(
+                            replace(checked, query=player_query)
+                        )
+                    self._validate_limits(checked)
+
+                async def before_send():
+                    try:
+                        await _check_authority()
+                        await still_granted()
+                    except Exception:
+                        raise SourceHttpError("request_rejected") from None
+
             await self._check_authority(_check_authority, deadline)
             result = await self._perform_resource_request(
-                source.declaration, checked, lease, deadline
+                source.declaration, checked, lease, deadline, before_send=before_send
             )
             response = self._validate_response(result)
             await self._check_authority(_check_authority, deadline)
@@ -646,7 +699,13 @@ class SourceHttpService(SourceHttp):
                 http_status=response.status_code,
             )
             self._ensure_remaining(deadline)
-            if response.status_code == 401 and lease is not None:
+            if before_send is not None:
+                await self._check_authority(before_send, deadline)
+            if (
+                response.status_code == 401
+                and lease is not None
+                and before_send is None
+            ):
                 await self._invalidate_credential(source.declaration, lease, deadline)
                 if checked.method == "GET":
                     refreshed = await self._credential_lease(
@@ -896,6 +955,8 @@ class SourceHttpService(SourceHttp):
         checked: HttpRequest,
         lease: CredentialLease | None,
         deadline: float,
+        *,
+        before_send=None,
     ) -> HttpResponse:
         validate_contract(declaration)
         validate_contract(checked)
@@ -942,6 +1003,7 @@ class SourceHttpService(SourceHttp):
                 authorization=lease.authorization,
                 timeout_seconds=remaining,
                 max_response_bytes=self._max_response_bytes,
+                before_send=before_send,
             )
         transport_request = TransportRequest(
             declaration.source_id,
@@ -966,6 +1028,8 @@ class SourceHttpService(SourceHttp):
             else:
                 await self._reserve_quota(source, deadline)
             diagnostic("http_transport")
+            if before_send is not None:
+                await self._check_authority(before_send, deadline)
             response = self._validate_response(
                 await self._wait_for_deadline(
                     self._invoke_transport(transport_request), deadline
@@ -979,6 +1043,7 @@ class SourceHttpService(SourceHttp):
                 safe_body = _redact_response_body(
                     response.body,
                     lease.redactions,
+                    exact=lease.exact_body,
                     json_response=any(
                         name.lower() == "content-type"
                         and (

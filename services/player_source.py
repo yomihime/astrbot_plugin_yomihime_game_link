@@ -1,0 +1,251 @@
+"""Host-approved bearer read of one fixed resource for the current player."""
+
+import re
+from dataclasses import dataclass, replace
+
+from ..core.contracts.validation_boundary import validate_contract
+from ..core.ports import SecretOwner, validate_module_id
+from ..infrastructure.http import CredentialLease
+from ..yomihime_game_link_sdk.contexts import (
+    InvocationConversationKind,
+    InvocationOrigin,
+)
+from ..yomihime_game_link_sdk.declarations import PrivacyFloor, SourceDeclaration
+from ..yomihime_game_link_sdk.errors import SourceHttpError
+from ..yomihime_game_link_sdk.services import HttpRequest, PlayerReadExpectation
+from ..yomihime_game_link_sdk.subscriptions import ConversationKind
+from .authorization import AuthorizationError
+from .player_delivery import PlayerDelivery
+from .player_form import PlayerAccountForm
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerRoleQuery:
+    """Host mapping of a single issuer-attested role and region to query fields."""
+
+    role_parameter: str
+    region_parameter: str
+    regions: tuple[str, ...]
+
+    def __post_init__(self):
+        names = (self.role_parameter, self.region_parameter)
+        if (
+            not all(
+                type(name) is str and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name)
+                for name in names
+            )
+            or names[0] == names[1]
+            or type(self.regions) is not tuple
+            or not 1 <= len(self.regions) <= 32
+            or not all(
+                type(r) is str and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", r)
+                for r in self.regions
+            )
+            or len(set(self.regions)) != len(self.regions)
+        ):
+            raise ValueError("invalid player role query mapping")
+
+    def from_claims(self, claims):
+        role, region = claims.get("role_id"), claims.get("region")
+        if (
+            type(role) is not str
+            or not re.fullmatch(r"[0-9]{1,32}", role)
+            or type(region) is not str
+            or region not in self.regions
+        ):
+            raise ValueError("invalid player role claims")
+        return ((self.role_parameter, role), (self.region_parameter, region))
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerReadPolicy:
+    module_id: str
+    source_id: str
+    host: str
+    path: str
+    capability_id: str
+    role_query: PlayerRoleQuery | None = None
+    delivery: PlayerDelivery | PlayerAccountForm | None = None
+
+    def __post_init__(self):
+        validate_module_id(self.module_id, "player source module")
+        validate_contract(SourceDeclaration(self.source_id, self.host, self.field))
+        validate_contract(HttpRequest(self.source_id, self.path))
+        if not self.capability_id or not re.fullmatch(r"/[A-Za-z0-9_./-]*", self.path):
+            raise ValueError("expected a fixed resource and capability")
+        if self.role_query is not None and type(self.role_query) is not PlayerRoleQuery:
+            raise TypeError("invalid player role policy")
+        if self.delivery is not None:
+            if type(self.delivery) is PlayerAccountForm:
+                if (
+                    self.role_query is not None
+                    or self.path != self.delivery.account_path
+                ):
+                    raise ValueError(
+                        "account form requires a single unambiguous resource"
+                    )
+                return
+            if type(self.delivery) is not PlayerDelivery:
+                raise TypeError("invalid player delivery policy")
+            if (self.path == self.delivery.account_path) != (self.role_query is None):
+                raise ValueError("account and role reads require distinct paths")
+            if self.delivery.role_headers is not None and self.role_query is None:
+                raise ValueError("a role application profile requires a role endpoint")
+            validate_contract(HttpRequest(self.source_id, self.delivery.account_path))
+
+    @property
+    def field(self):
+        return f"credential_{self.source_id}"
+
+    @property
+    def scope(self):
+        resource = f"GET https://{self.host}{self.path}"
+        if self.delivery:
+            return self.delivery.scope(self)
+        if self.role_query is None:
+            return resource
+        return (
+            f"{resource}?{self.role_query.role_parameter}={{role_id}}"
+            f"&{self.role_query.region_parameter}={{region}} [{self.capability_id}]"
+        )
+
+    def bind(self, manifest, source):
+        capability = next(
+            (c for c in manifest.capabilities if c.capability_id == self.capability_id),
+            None,
+        )
+        if (
+            source.credential_ref is not None
+            or source.authorization_only != bool(self.delivery)
+            or source.host != self.host
+            or capability is None
+            or self.source_id not in capability.required_sources
+            or capability.privacy_floor
+            not in (PrivacyFloor.PRIVATE, PrivacyFloor.OWNER)
+        ):
+            raise ValueError(
+                "player source does not match a declared private capability and host"
+            )
+        return validate_contract(
+            replace(
+                source,
+                credential_ref=self.field,
+                authorization_only=False,
+                max_redirects=0,
+                redirect_path_prefixes=(),
+            )
+        )
+
+    async def acquire(
+        self,
+        invocation,
+        request,
+        authorization,
+        repositories,
+        *,
+        owner_command,
+        expected=None,
+    ):
+        if (
+            (invocation.grant_id is None) != owner_command
+            or invocation.module_id != self.module_id
+            or invocation.capability_id != self.capability_id
+            or invocation.origin is not InvocationOrigin.COMMAND
+            or invocation.conversation_kind is not InvocationConversationKind.DIRECT
+            or invocation.parent_id is not None
+            or request.method
+            != ("POST" if type(self.delivery) is PlayerAccountForm else "GET")
+            or request.path
+            not in (
+                self.path,
+                self.delivery.account_path if self.delivery else self.path,
+            )
+            or (self.delivery is None) != (expected is None)
+            or request.source_id != self.source_id
+            or request.headers
+            or request.query
+            or request.body is not None
+        ):
+            raise SourceHttpError("request_rejected")
+
+        async def current():
+            room = await repositories.conversations.current(
+                invocation.adapter_id, invocation.conversation_id
+            )
+            if room is None or room.kind is not ConversationKind.DIRECT:
+                raise SourceHttpError("request_rejected")
+            try:
+                if invocation.grant_id is None:
+                    grant = await authorization.require_player_read_grant(
+                        invocation, source_scope=self.scope, credential_field=self.field
+                    )
+                else:
+                    grant = await authorization.require_current_grant(invocation)
+            except AuthorizationError:
+                raise SourceHttpError("credentials_unavailable") from None
+            if (
+                self.scope not in grant.scopes
+                or not grant.secret_ref
+                or grant.secret_ref.field != self.field
+            ):
+                raise SourceHttpError("credentials_unavailable")
+            return grant
+
+        grant = await current()
+        if (
+            type(self.delivery) is PlayerAccountForm
+            and type(expected) is PlayerReadExpectation
+            and expected.account_id is None
+        ):
+            # Discovery precedes role selection. Bind the subject from the current
+            # verified login; the module only compares its input credential bundle.
+            expected = replace(expected, account_id=grant.account_id)
+        ref = grant.secret_ref
+        material = await repositories.secret_store.read(
+            ref,
+            owner=SecretOwner(
+                grant.principal_id, self.module_id, self.field, ref.operation_id
+            ),
+        )
+        if type(material) is not bytes or not re.fullmatch(
+            rb"[A-Za-z0-9._~+/-]{1,2048}={0,2}", material
+        ):
+            raise SourceHttpError("credentials_unavailable")
+        token = material.decode("ascii")
+
+        def verified_query():
+            if self.delivery:
+                return authorization.player_query_for_grant(
+                    self, grant, token, path=request.path, expected=expected
+                )
+            if self.role_query is None:
+                return ()
+            try:
+                return authorization.player_query_for_grant(self, grant, token)
+            except AuthorizationError:
+                raise SourceHttpError("credentials_unavailable") from None
+
+        try:
+            query = verified_query()
+        except AuthorizationError:
+            raise SourceHttpError("credentials_unavailable") from None
+
+        async def grant_check():
+            if await current() != grant or verified_query() != query:
+                raise SourceHttpError("credentials_unavailable")
+
+        if self.delivery:
+            lease, expiry = await authorization.player_material_for_grant(
+                self, grant, token, request.path, query, expected, grant_check
+            )
+        else:
+            lease = CredentialLease(
+                f"Bearer {token}", grant.revision, ref.token, redactions=(token,)
+            )
+
+        async def check():
+            await grant_check()
+            if self.delivery:
+                PlayerDelivery.check_expiry(expiry)
+
+        return lease, check, query

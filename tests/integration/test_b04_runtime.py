@@ -2125,12 +2125,12 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "alice", minimum=2, mode="digest", digest_schedule=profile
         )
         await self.runtime.scheduler.create_digest_windows_page(
-            local_dates=(now.date(),)
+            local_dates=(due_at.date(),)
         )
         first_record = await self.runtime.repositories.subscriptions.current(
             first.subscription_id
         )
-        window = digest_window_for_date(first_record, now.date())
+        window = digest_window_for_date(first_record, due_at.date())
         self.assertIsNotNone(
             await self.runtime.repositories.windows.get(window.window_id)
         )
@@ -2474,12 +2474,12 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "alice", minimum=2, mode="digest", digest_schedule=profile
         )
         await self.runtime.scheduler.create_digest_windows_page(
-            local_dates=(now.date(),)
+            local_dates=(due_at.date(),)
         )
         first_record = await self.runtime.repositories.subscriptions.current(
             first.subscription_id
         )
-        window = digest_window_for_date(first_record, now.date())
+        window = digest_window_for_date(first_record, due_at.date())
         await self.runtime.scheduler.run_due_page()
 
         barrier = RenderBatchBarrier()
@@ -2490,7 +2490,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 window.window_id, first_record.recipient, now=self.clock()
             )
         )
-        await barrier.started.wait()
+        await asyncio.wait_for(barrier.started.wait(), timeout=10)
         await self.subscriptions.cancel(
             self.runtime.invocation("alice", "alice"),
             first.subscription_id,
@@ -2523,12 +2523,12 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "alice", minimum=2, mode="digest", digest_schedule=profile
         )
         await self.runtime.scheduler.create_digest_windows_page(
-            local_dates=(now.date(),)
+            local_dates=(due_at.date(),)
         )
         record = await self.runtime.repositories.subscriptions.current(
             first.subscription_id
         )
-        window = digest_window_for_date(record, now.date())
+        window = digest_window_for_date(record, due_at.date())
         await self.runtime.scheduler.run_due_page()
         await self.subscriptions.cancel(
             self.runtime.invocation("alice", "alice"),
