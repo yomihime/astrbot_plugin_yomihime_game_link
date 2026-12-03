@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 CLIS = ("scripts/configure_source_credentials.py", "scripts/admin_credentials.py")
-REVIEWED_RELEASE = "0.1.0a25.dev51"
+REVIEWED_RELEASE = "0.1.0a25.dev53"
 REVIEWED_WHEEL_SHA256 = (
-    "946d79cc859331762b39651910c8beace25b5f650bddf240d7d793cd10e26835"
+    "445d218e5de96fb16b78c67aa87d6e635423b05a0578ff74b687e2ab9f7fb6c0"
 )
 
 
@@ -147,7 +147,7 @@ class SDKReleasePinTests(unittest.TestCase):
                 else build_sdk_wheel(Path(temporary) / "build", ROOT)
             )
             self.assertEqual(
-                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev51-py3-none-any.whl"
+                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev53-py3-none-any.whl"
             )
             self.assertEqual(
                 hashlib.sha256(wheel.read_bytes()).hexdigest(), REVIEWED_WHEEL_SHA256

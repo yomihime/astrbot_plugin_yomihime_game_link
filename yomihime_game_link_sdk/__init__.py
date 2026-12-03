@@ -100,8 +100,10 @@ from .services import ModuleHandlers as ModuleHandlers
 from .services import ModuleInstance as ModuleInstance
 from .services import ModuleRecords as ModuleRecords
 from .services import ModuleServices as ModuleServices
+from .services import PlayerExchangeFieldsResult as PlayerExchangeFieldsResult
 from .services import PlayerExchangeResult as PlayerExchangeResult
 from .services import PlayerReadExpectation as PlayerReadExpectation
+from .services import PlayerReferenceField as PlayerReferenceField
 from .services import ResolvedIdentity as ResolvedIdentity
 from .services import ResourceAccess as ResourceAccess
 from .services import ResourceCacheClass as ResourceCacheClass
@@ -282,7 +284,9 @@ __all__ = [
     "HealthStatus",
     "HttpRequest",
     "PlayerReadExpectation",
+    "PlayerExchangeFieldsResult",
     "PlayerExchangeResult",
+    "PlayerReferenceField",
     "HttpResponse",
     "IdentityResolver",
     "InvocationServiceBinder",

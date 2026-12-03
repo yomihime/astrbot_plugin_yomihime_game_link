@@ -205,6 +205,9 @@ class BoundPlayerIssuer:
             from .player_live_exchange import permitted_inputs
 
             permitted_inputs(claims)
+            schema = self.policy.delivery.exchange_fields
+            if schema is not None:
+                schema.login_alias(claims)
         return claims
 
     def grant_claims(self, grant, token):

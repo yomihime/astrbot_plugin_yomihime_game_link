@@ -12,8 +12,13 @@ import aiohttp
 
 from ..core.ports import SecretOwner
 from ..yomihime_game_link_sdk.errors import SourceHttpError
-from ..yomihime_game_link_sdk.services import PlayerExchangeResult
+from ..yomihime_game_link_sdk.services import (
+    PlayerExchangeFieldsResult,
+    PlayerExchangeResult,
+    PlayerReferenceField,
+)
 from .player_delivery import distinct_fields
+from .player_fields import MAX_SIGNED_RECEIPT_BYTES
 
 
 def digest(value):
@@ -38,16 +43,33 @@ def permitted_inputs(claims):
     return data
 
 
-def outcome(claims, operation, kind):
+def outcome(claims, operation, kind, schema=None):
     result = claims.get("exchange_result")
     if (
         type(result) is not dict
-        or set(result) != {"operation", "parent", "code", "reference"}
+        or set(result)
+        != (
+            {
+                "operation",
+                "parent",
+                "code",
+                "fields",
+                "account_alias",
+                "territory",
+                "kind",
+            }
+            if schema
+            else {"operation", "parent", "code", "reference"}
+        )
         or result["operation"] != operation
         or type(result["parent"]) is not str
         or not re.fullmatch("[0-9a-f]{64}", result["parent"])
     ):
         raise ValueError("unverified exchange result")
+    if schema is not None:
+        if result["territory"] != schema.territory or result["kind"] != kind:
+            raise ValueError("unverified field exchange target")
+        return schema.result(result, claims)
     code, value = result["code"], result["reference"]
     if type(code) is int and -(2**31) <= code < 0 and value is None:
         return PlayerExchangeResult(code)
@@ -115,7 +137,7 @@ async def request_receipt(config, token, target, check, reserve):
             type(state) is not dict
             or set(state) != {"receipt"}
             or type(state["receipt"]) is not str
-            or len(state["receipt"]) > 6000
+            or len(state["receipt"]) > MAX_SIGNED_RECEIPT_BYTES
             or not re.fullmatch(
                 "[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", state["receipt"]
             )
@@ -124,7 +146,9 @@ async def request_receipt(config, token, target, check, reserve):
         return state["receipt"]
 
 
-async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha256):
+async def exchange(
+    auth, invocation, source_id, *, account_id, kind, input_sha256, fields=False
+):
     from .authorization import AuthorizationPermissionError
     from .player_issuer import BoundPlayerIssuer
 
@@ -145,6 +169,22 @@ async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha25
         or not re.fullmatch("[0-9a-f]{64}", input_sha256)
     ):
         raise AuthorizationPermissionError()
+
+    schema = policy.delivery.exchange_fields
+    if schema is not None and schema.kind != kind:
+        schema = None
+    if schema is not None and not fields:
+        raise AuthorizationPermissionError()
+
+    def project(result):
+        if not fields or schema is not None:
+            return result
+        items = (
+            (PlayerReferenceField(kind, 1, result.reference),)
+            if result.code == 0
+            else ()
+        )
+        return PlayerExchangeFieldsResult(result.code, items)
 
     async def current():
         return await auth.require_player_read_grant(
@@ -188,7 +228,7 @@ async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha25
     )
     previous = claims.get("exchange_result")
     if type(previous) is dict and previous.get("operation") == operation:
-        return outcome(claims, operation, kind)
+        return project(outcome(claims, operation, kind, schema))
     if not any(
         hmac.compare_digest(input_sha256, value)
         for value in claims["exchange_inputs"][kind]
@@ -206,6 +246,9 @@ async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha25
         "purpose": verifier.config.scope,
         "parent": digest(token),
     }
+    if schema is not None:
+        target["territory"] = schema.territory
+        target["result_format"] = "fields-v1"
     staged = None
     try:
 
@@ -226,23 +269,33 @@ async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha25
         receipt = await request_receipt(verifier.config, token, target, check, reserve)
         await check()
         fresh = verifier._verified_claims(receipt, claims["nonce"])
-        result = outcome(fresh, operation, kind)
+        result = outcome(fresh, operation, kind, schema)
         if (
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
             or any(fresh.get(k) != claims.get(k) for k in ("sub", "role_id", "region"))
+            or policy.delivery.exchange_fields is not None
+            and fresh.get("exchange_account_alias")
+            != claims.get("exchange_account_alias")
             or (kind != "cookie" or result.code != 0)
             and fresh["credential_sha256"] != claims["credential_sha256"]
         ):
             raise ValueError("issuer changed the exchange authority")
         for next_kind, values in fresh["exchange_inputs"].items():
             granted = set(claims["exchange_inputs"][next_kind])
-            if next_kind == "cookie" and kind == "session" and result.code == 0:
-                granted.add(digest(result.reference))
+            if next_kind == "cookie" and result.code == 0:
+                if schema is not None:
+                    granted.update(
+                        digest(item.reference)
+                        for item in result.fields
+                        if item.purpose == "session"
+                    )
+                elif kind == "session":
+                    granted.add(digest(result.reference))
             if not set(values) <= granted:
                 raise ValueError("issuer changed the exchange authority")
         if result.code != 0:
-            return result
+            return project(result)
         staged = SecretOwner(
             grant.principal_id,
             policy.module_id,
@@ -267,7 +320,9 @@ async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha25
         await verifier.recover_failed_attempt(
             old_owner, ValueError("superseded exchange receipt")
         )
-        return result
+        if await current() != committed:
+            raise AuthorizationPermissionError()
+        return project(result)
     except BaseException as failure:
         if staged is not None:
             await verifier.recover_failed_attempt(staged, failure)

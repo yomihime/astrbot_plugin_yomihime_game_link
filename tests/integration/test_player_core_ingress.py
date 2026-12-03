@@ -17,13 +17,13 @@ from ygl_test_subject.core.contracts.validation_boundary import validate_contrac
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
 from ygl_test_subject.services.core_runtime import CoreRuntime
 from ygl_test_subject.services.player_source import PlayerReadPolicy, PlayerRoleQuery
+from yomihime_game_link_sdk.display import DisplayLimits
 
 from tests.host.test_astrbot_runtime import _Event
 from tests.host.test_player_source_ingress import manifest, probe
 from tests.modules.minimal import test_formal_chain as minimal
 from tests.modules.minimal.test_formal_chain import OWNER, SOURCE
 from tests.services.test_admin_operations import _MessagePort, _Renderer
-from yomihime_game_link_sdk.display import DisplayLimits
 
 
 def synthetic_roles(count):
@@ -53,7 +53,9 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 data["modules"][0]["capabilities"][0]["required_sources"] = [
                     issuer.policy.source_id
                 ]
-            if getattr(issuer.policy.delivery, "session_path", None):
+            if getattr(issuer.policy.delivery, "session_path", None) or getattr(
+                issuer.policy.delivery, "exchange_path", None
+            ):
                 data["modules"][0]["capabilities"][0]["effect"] = "write"
             data["modules"][0]["commands"][0]["parameter_mapping"] = {
                 k: k for k in ("action", "code", "sid", "path")
@@ -330,7 +332,10 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 )
                 return seen[-1] if len(seen) > n else "denied:ingress"
 
-            for name, claims in (("alice", (first_role, "asia")), ("bob", (None, None))):
+            for name, claims in (
+                ("alice", (first_role, "asia")),
+                ("bob", (None, None)),
+            ):
                 sid = await send(name, "begin")
                 self.assertIs(
                     await send(

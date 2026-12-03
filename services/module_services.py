@@ -1270,6 +1270,19 @@ class _BoundHttp:
     async def exchange_player_reference(
         self, source_id: str, *, account_id: str, kind: str, input_sha256: str
     ):
+        return await self.__exchange(
+            source_id, account_id, kind, input_sha256, fields=False
+        )
+
+    @public_boundary("service")
+    async def exchange_player_fields(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ):
+        return await self.__exchange(
+            source_id, account_id, kind, input_sha256, fields=True
+        )
+
+    async def __exchange(self, source_id, account_id, kind, input_sha256, *, fields):
         if self.__references is None:
             raise SourceHttpError("request_rejected")
         await self.__check()
@@ -1280,13 +1293,19 @@ class _BoundHttp:
                 kind=kind,
                 input_sha256=input_sha256,
                 exchange=True,
+                fields=fields,
             )
         except PermissionError:
             raise SourceHttpError("credentials_unavailable") from None
         self.__check_sync()
-        from ..yomihime_game_link_sdk.services import PlayerExchangeResult
+        from ..yomihime_game_link_sdk.services import (
+            PlayerExchangeFieldsResult,
+            PlayerExchangeResult,
+        )
 
-        _canonical_input(result, PlayerExchangeResult)
+        _canonical_input(
+            result, PlayerExchangeFieldsResult if fields else PlayerExchangeResult
+        )
         return result
 
     @public_boundary("service")

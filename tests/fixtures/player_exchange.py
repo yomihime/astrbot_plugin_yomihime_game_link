@@ -16,6 +16,7 @@ class LiveIssuer:
         self.disconnect = False
         self.unconfirmed = False
         self.receipt_mutator = None
+        self.before_response = None
         with closing(sqlite3.connect(database)) as db:
             db.execute(
                 "CREATE TABLE exchanges(operation TEXT PRIMARY KEY, parent TEXT, permit TEXT, receipt TEXT)"
@@ -48,10 +49,19 @@ class LiveIssuer:
                 "purpose",
                 "parent",
             }
+            schema = policy.delivery.exchange_fields
+            typed = schema is not None and schema.kind == body.get("kind")
+            if typed:
+                keys |= {"territory", "result_format"}
             if action == "exchange":
                 keys.add("permit")
             if (
                 set(body) != keys
+                or typed
+                and (
+                    body["territory"] != schema.territory
+                    or body["result_format"] != "fields-v1"
+                )
                 or action not in ("exchange", "status")
                 or grant["sub"] != body["account"]
                 or grant["read_contract"] != body["contract"]
@@ -98,6 +108,11 @@ class LiveIssuer:
                 code, reference, inputs, credential = self.issue(
                     body["kind"], body["input_sha256"], grant
                 )
+                details = (
+                    {"territory": schema.territory, "kind": schema.kind, **reference}
+                    if typed
+                    else {"reference": reference}
+                )
                 fresh = dict(
                     grant,
                     exchange_inputs=inputs,
@@ -106,7 +121,7 @@ class LiveIssuer:
                         "parent": body["parent"],
                         "operation": body["operation"],
                         "code": code,
-                        "reference": reference,
+                        **details,
                     },
                 )
                 if self.receipt_mutator:
@@ -121,6 +136,8 @@ class LiveIssuer:
                 if self.disconnect or self.unconfirmed:
                     request.transport.close()
                     return web.Response(status=503)
+                if self.before_response is not None:
+                    await self.before_response()
                 return web.json_response({"receipt": receipt})
 
         app.router.add_post(peer.policy.delivery.exchange_path, dispatch)

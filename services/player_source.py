@@ -225,9 +225,21 @@ class PlayerReadPolicy:
                 grant.principal_id, self.module_id, self.field, ref.operation_id
             ),
         )
-        if type(material) is not bytes or not re.fullmatch(
-            rb"[A-Za-z0-9._~+/-]{1,2048}={0,2}", material
-        ):
+        if getattr(self.delivery, "exchange_fields", None) is not None:
+            from .player_fields import MAX_SIGNED_RECEIPT_BYTES
+
+            valid_material = (
+                type(material) is bytes
+                and len(material) <= MAX_SIGNED_RECEIPT_BYTES
+                and re.fullmatch(
+                    rb"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", material
+                )
+            )
+        else:
+            valid_material = type(material) is bytes and re.fullmatch(
+                rb"[A-Za-z0-9._~+/-]{1,2048}={0,2}", material
+            )
+        if not valid_material:
             raise SourceHttpError("credentials_unavailable")
         token = material.decode("ascii")
 

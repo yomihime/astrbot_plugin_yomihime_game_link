@@ -87,6 +87,24 @@ class HttpRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerReferenceField:
+    """Opaque issuer reference restricted to its signed field purpose and format."""
+
+    purpose: str
+    version: int
+    reference: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerExchangeFieldsResult:
+    """One confirmed, atomic set of issuer-private references."""
+
+    code: int
+    fields: tuple[PlayerReferenceField, ...] = ()
+    account_alias: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerExchangeResult:
     """Issuer-confirmed outcome of one account exchange."""
 
@@ -264,6 +282,12 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def exchange_player_fields(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> PlayerExchangeFieldsResult:
+        """Receive only the result shape selected by the host's granted issuer policy."""
+        ...
+
     async def exchange_player_reference(
         self, source_id: str, *, account_id: str, kind: str, input_sha256: str
     ) -> PlayerExchangeResult:

@@ -12,6 +12,7 @@ import aiohttp
 
 from ..infrastructure.http import CredentialLease
 from ..yomihime_game_link_sdk.services import PlayerReadExpectation
+from .player_fields import PlayerExchangeSchema
 from .player_form import PlayerAccountForm, role_session_response
 from .player_resources import resource_response
 
@@ -92,8 +93,14 @@ class PlayerDelivery:
     role_headers: PlayerApplicationHeaders | None = None
     issuer_references: bool = False
     exchange_path: str | None = None
+    exchange_fields: PlayerExchangeSchema | None = None
 
     def __post_init__(self):
+        if self.exchange_fields is not None and (
+            type(self.exchange_fields) is not PlayerExchangeSchema
+            or self.exchange_path is None
+        ):
+            raise ValueError("missing live exchange policy")
         if type(self.issuer_references) is not bool:
             raise ValueError("invalid issuer reference policy")
         if self.exchange_path is not None and (
@@ -114,7 +121,7 @@ class PlayerDelivery:
             raise ValueError("invalid player account endpoint")
         if (
             type(self.cookie_names) is not tuple
-            or not 1 <= len(self.cookie_names) <= 8
+            or not 1 <= len(self.cookie_names) <= (10 if self.exchange_fields else 8)
             or not all(
                 type(n) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,47}", n)
                 for n in self.cookie_names
@@ -149,6 +156,8 @@ class PlayerDelivery:
             contract.append("private-account-references-v1")
         if self.exchange_path is not None:
             contract.extend(("private-live-exchange-v1", self.exchange_path))
+        if self.exchange_fields is not None:
+            contract.append(self.exchange_fields.contract())
         if self.account_headers or self.role_headers:
             contract.append(
                 [
@@ -340,6 +349,8 @@ async def obtain_material(
     if not private_values:
         raise ValueError("missing player credential")
     cookie_header = "; ".join(f"{name}={cookies[name]}" for name in policy.cookie_names)
+    if len(policy.cookie_names) > 8 and len(cookie_header) > 8192:
+        raise ValueError("invalid player cookie header size")
     headers = [("Cookie", cookie_header), (policy.proof_header, proof)]
     device_values = ()
     if application:

@@ -49,10 +49,16 @@ from ...yomihime_game_link_sdk.services import ModuleInstance as ModuleInstance
 from ...yomihime_game_link_sdk.services import ModuleRecords as ModuleRecords
 from ...yomihime_game_link_sdk.services import ModuleServices as ModuleServices
 from ...yomihime_game_link_sdk.services import (
+    PlayerExchangeFieldsResult as PlayerExchangeFieldsResult,
+)
+from ...yomihime_game_link_sdk.services import (
     PlayerExchangeResult as PlayerExchangeResult,
 )
 from ...yomihime_game_link_sdk.services import (
     PlayerReadExpectation as PlayerReadExpectation,
+)
+from ...yomihime_game_link_sdk.services import (
+    PlayerReferenceField as PlayerReferenceField,
 )
 from ...yomihime_game_link_sdk.services import ResolvedIdentity as ResolvedIdentity
 from ...yomihime_game_link_sdk.services import ResourceAccess as ResourceAccess
@@ -264,6 +270,49 @@ def _safe_http_headers(headers: Mapping[str, str], *, response: bool = False):
         )
         raise ValueError(message)
     return result
+
+
+def check_PlayerReferenceField(self) -> None:
+    prefixes = {"session": "ygls1_", "login": "ygll1_", "cookie": "yglc1_"}
+    if (
+        type(self.purpose) is not str
+        or self.purpose not in prefixes
+        or type(self.version) is not int
+        or self.version not in (1, 2)
+        or type(self.reference) is not str
+    ):
+        raise ValueError("invalid issuer field")
+    prefix = ("v2_" if self.version == 2 else "") + prefixes[self.purpose]
+    if not re.fullmatch(prefix + "[0-9a-f]{64}", self.reference):
+        raise ValueError("invalid issuer field")
+
+
+def check_PlayerExchangeFieldsResult(self) -> None:
+    if (
+        type(self.code) is not int
+        or not -(2**31) <= self.code <= 0
+        or type(self.fields) is not tuple
+        or len(self.fields) > 3
+    ):
+        raise ValueError("invalid issuer outcome")
+    if self.code < 0:
+        if self.fields or self.account_alias is not None:
+            raise ValueError("unexpected rejected issuer fields")
+        return
+    if not self.fields or (
+        self.account_alias is not None
+        and (
+            type(self.account_alias) is not str
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.account_alias)
+        )
+    ):
+        raise ValueError("invalid issuer fields")
+    for item in self.fields:
+        if type(item) is not PlayerReferenceField:
+            raise ValueError("invalid issuer field")
+        check_PlayerReferenceField(item)
+    if len({item.purpose for item in self.fields}) != len(self.fields):
+        raise ValueError("duplicate issuer fields")
 
 
 def check_PlayerExchangeResult(self) -> None:
