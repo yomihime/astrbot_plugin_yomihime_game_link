@@ -205,6 +205,9 @@ class CredentialLease:
     kind: str = "resource"
     redactions: tuple[str, ...] = field(default=(), repr=False)
     exact_body: bool = False
+    project_response: Callable[[HttpResponse], HttpResponse] | None = field(
+        default=None, repr=False
+    )
 
     def __repr__(self) -> str:
         return f"CredentialLease(generation={self.generation})"
@@ -1063,6 +1066,13 @@ class SourceHttpService(SourceHttp):
                         if secret not in name
                     }
                 response = HttpResponse(response.status_code, safe_headers, safe_body)
+            if lease and lease.project_response and 200 <= response.status_code < 300:
+                response = lease.project_response(response)
+                # A publisher may encode an inner JSON document as a string.
+                # Check the decoded result after projection as well.
+                _redact_response_body(
+                    response.body, lease.redactions, exact=True, json_response=True
+                )
             return response
         except asyncio.CancelledError:
             raise

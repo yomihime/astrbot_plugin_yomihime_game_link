@@ -183,10 +183,12 @@ class BoundPlayerIssuer:
                 )
             ):
                 raise ValueError("unverified input credential")
-        from .player_form import PlayerAccountForm
+        from .player_form import PlayerAccountForm, granted_sessions
 
         if type(self.policy.delivery) is PlayerAccountForm:
             self.policy.delivery.granted_choices(claims)
+            if self.policy.delivery.session_path is not None:
+                granted_sessions(claims)
         if self.policy.role_query is not None and (
             not self.policy.delivery or "role_id" in claims or "region" in claims
         ):

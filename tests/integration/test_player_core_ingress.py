@@ -53,6 +53,8 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 data["modules"][0]["capabilities"][0]["required_sources"] = [
                     issuer.policy.source_id
                 ]
+            if getattr(issuer.policy.delivery, "session_path", None):
+                data["modules"][0]["capabilities"][0]["effect"] = "write"
             data["modules"][0]["commands"][0]["parameter_mapping"] = {
                 k: k for k in ("action", "code", "sid", "path")
             }

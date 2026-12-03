@@ -19,6 +19,7 @@ HOST = "roles.example.test"
 # This fixture stands in for the enrolled publisher. Only its enrollment registry
 # supplies material; the module receives and compares no raw credentials.
 class FormPeer(PlayerPeer):
+    region = "test-server"
     expected_host = HOST
     expected_user_agent = UA
 
@@ -146,7 +147,7 @@ class FormPeer(PlayerPeer):
                     "id": 1,
                     "userId": owner[0],
                     "gameId": 3,
-                    "serverId": "test-server",
+                    "serverId": self.region,
                     "roleId": owner[1],
                     "roleName": "测试旅人",
                 }

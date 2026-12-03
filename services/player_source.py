@@ -10,7 +10,11 @@ from ..yomihime_game_link_sdk.contexts import (
     InvocationConversationKind,
     InvocationOrigin,
 )
-from ..yomihime_game_link_sdk.declarations import PrivacyFloor, SourceDeclaration
+from ..yomihime_game_link_sdk.declarations import (
+    CapabilityEffect,
+    PrivacyFloor,
+    SourceDeclaration,
+)
 from ..yomihime_game_link_sdk.errors import SourceHttpError
 from ..yomihime_game_link_sdk.services import HttpRequest, PlayerReadExpectation
 from ..yomihime_game_link_sdk.subscriptions import ConversationKind
@@ -77,9 +81,8 @@ class PlayerReadPolicy:
             raise TypeError("invalid player role policy")
         if self.delivery is not None:
             if type(self.delivery) is PlayerAccountForm:
-                if (
-                    self.role_query is not None
-                    or self.path != self.delivery.account_path
+                if self.role_query is not None or self.path != (
+                    self.delivery.session_path or self.delivery.account_path
                 ):
                     raise ValueError(
                         "account form requires a single unambiguous resource"
@@ -119,6 +122,11 @@ class PlayerReadPolicy:
             or source.authorization_only != bool(self.delivery)
             or source.host != self.host
             or capability is None
+            or (
+                type(self.delivery) is PlayerAccountForm
+                and self.delivery.session_path is not None
+                and capability.effect is not CapabilityEffect.WRITE
+            )
             or self.source_id not in capability.required_sources
             or capability.privacy_floor
             not in (PrivacyFloor.PRIVATE, PrivacyFloor.OWNER)
@@ -144,6 +152,8 @@ class PlayerReadPolicy:
         repositories,
         *,
         owner_command,
+        reserve_session=None,
+        check_invocation=None,
         expected=None,
     ):
         if (
@@ -230,7 +240,22 @@ class PlayerReadPolicy:
         except AuthorizationError:
             raise SourceHttpError("credentials_unavailable") from None
 
+        session_form = (
+            type(self.delivery) is PlayerAccountForm
+            and request.path == self.delivery.session_path
+        )
+        if session_form and (
+            check_invocation is None
+            or reserve_session is None
+            or not reserve_session(
+                invocation, self.source_id, expected.role_id, expected.region
+            )
+        ):
+            raise SourceHttpError("request_rejected")
+
         async def grant_check():
+            if session_form:
+                await check_invocation()
             if await current() != grant or verified_query() != query:
                 raise SourceHttpError("credentials_unavailable")
 

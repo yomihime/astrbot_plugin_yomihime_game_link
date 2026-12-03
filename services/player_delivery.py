@@ -12,7 +12,7 @@ import aiohttp
 
 from ..infrastructure.http import CredentialLease
 from ..yomihime_game_link_sdk.services import PlayerReadExpectation
-from .player_form import PlayerAccountForm
+from .player_form import PlayerAccountForm, role_session_response
 
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/?"
 _APPLICATION_FIELDS = {
@@ -254,6 +254,9 @@ async def obtain_material(config, grant, token, path, query, expected, check):
         if form
         else {"target", "expires_at", "cookies", "proof"}
     )
+    session = form and path == policy.session_path
+    if session:
+        fields.add("client_metadata")
     if application and application.issuer_device:
         fields.add("device")
     if (
@@ -268,7 +271,7 @@ async def obtain_material(config, grant, token, path, query, expected, check):
     if type(expiry) is not int or not now < expiry <= now + 60:
         raise ValueError("invalid player material lifetime")
     if form:
-        headers, private = policy.wire_material(body, expected)
+        headers, private = policy.wire_material(body, expected, session=session)
         return CredentialLease(
             "",
             grant.revision,
@@ -277,6 +280,7 @@ async def obtain_material(config, grant, token, path, query, expected, check):
             kind="static",
             redactions=(token, expected.credential_sha256, *private),
             exact_body=True,
+            project_response=role_session_response if session else None,
         ), expiry
     cookies, proof = body["cookies"], body["proof"]
     if (

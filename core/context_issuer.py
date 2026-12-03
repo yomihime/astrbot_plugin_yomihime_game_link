@@ -83,6 +83,7 @@ class ContextIssuer:
         self._web_validator = public_web_validator
         self._web_deployment = deployment
         self._external_web_deployment = frozenset()
+        self._player_sessions = {}
         self._web_proofs: dict[str, tuple[object, PublicWebBinding]] = {}
         self._issued: dict[str, InvocationView] = {}
         self._messages: dict[str, _OwnedMessage] = {}
@@ -620,6 +621,16 @@ class ContextIssuer:
 
         return unsubscribe
 
+    def reserve_player_session(self, view, source, role, region):
+        """Consume this verified role operation even if its outcome becomes unknown."""
+        self.require(view)
+        seen = self._player_sessions.setdefault(view.invocation_id, set())
+        key = (source, role, region)
+        if key in seen or len(seen) >= 8:
+            return False
+        seen.add(key)
+        return True
+
     def release(self, view: InvocationView) -> None:
         """Release a completed request and its descendants, including expired ones."""
         try:
@@ -648,6 +659,7 @@ class ContextIssuer:
             pending.extend(self._children.pop(current_id, ()))
         observers = tuple(self._release_observers)
         for key in removed:
+            self._player_sessions.pop(key, None)
             released = self._issued.pop(key, None)
             self._leases.pop(key, None)
             self._messages.pop(key, None)
