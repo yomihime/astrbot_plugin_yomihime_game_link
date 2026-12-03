@@ -150,7 +150,9 @@ jobs:
           $temp = New-Item -ItemType Directory -Path (Join-Path $fixture.FullName 'tmp')
           git clone --local --no-hardlinks --no-checkout "$env:GITHUB_WORKSPACE" "$source"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git -C "$source" checkout --detach "$env:GITHUB_SHA"
+          $revision = git -C "$env:GITHUB_WORKSPACE" rev-parse HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" checkout --detach "$revision"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "YGL_WINDOWS_SOURCE=$source" >> $env:GITHUB_ENV
           "TEMP=$($temp.FullName)" >> $env:GITHUB_ENV
