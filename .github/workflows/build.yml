@@ -12,6 +12,10 @@ on:
         description: Optional release tag to validate against metadata.yaml
         required: false
         type: string
+      source_tag:
+        description: Existing tag to check out for a release rebuild (optional)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +31,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_tag && format('refs/tags/{0}', inputs.source_tag) || '' }}
 
       - name: Exclude independent Host test source from plugin checkout
         run: echo '/.architecture-refactor/host-contract/' >> .git/info/exclude
@@ -129,6 +135,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_tag && format('refs/tags/{0}', inputs.source_tag) || '' }}
 
       - name: Prepare NTFS checkout for native filesystem tests
         shell: pwsh
@@ -202,6 +210,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_tag && format('refs/tags/{0}', inputs.source_tag) || '' }}
 
       - name: Exclude independent Host test source from plugin checkout
         run: echo '/.architecture-refactor/host-contract/' >> .git/info/exclude
@@ -268,7 +278,7 @@ jobs:
 
       - name: Build ordinary AstrBot Core ZIP
         env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || inputs.source_tag }}
         shell: bash
         run: |
           # Build from the tested commit. Frontend and Host tests may leave
