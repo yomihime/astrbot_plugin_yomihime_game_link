@@ -109,6 +109,7 @@ class SourceHttpError(RuntimeError):
         "transport_failed": "HTTP source transport failed",
         "invalid_response": "HTTP source returned an invalid response",
         "upstream_error": "HTTP source returned an upstream error",
+        "outcome_unknown": "Issuer exchange outcome is not yet known",
         "redirect_disallowed": "HTTP source redirect is not allowed",
     }
 

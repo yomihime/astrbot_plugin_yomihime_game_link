@@ -91,10 +91,18 @@ class PlayerDelivery:
     account_headers: PlayerApplicationHeaders | None = None
     role_headers: PlayerApplicationHeaders | None = None
     issuer_references: bool = False
+    exchange_path: str | None = None
 
     def __post_init__(self):
         if type(self.issuer_references) is not bool:
             raise ValueError("invalid issuer reference policy")
+        if self.exchange_path is not None and (
+            self.issuer_references
+            or type(self.exchange_path) is not str
+            or len(self.exchange_path) > 128
+            or not re.fullmatch(r"(?:/[a-z][a-z0-9_-]*)+", self.exchange_path)
+        ):
+            raise ValueError("invalid live exchange policy")
         if any(
             p is not None and type(p) is not PlayerApplicationHeaders
             for p in (self.account_headers, self.role_headers)
@@ -139,6 +147,8 @@ class PlayerDelivery:
         ]
         if self.issuer_references is True:
             contract.append("private-account-references-v1")
+        if self.exchange_path is not None:
+            contract.extend(("private-live-exchange-v1", self.exchange_path))
         if self.account_headers or self.role_headers:
             contract.append(
                 [

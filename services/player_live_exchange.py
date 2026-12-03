@@ -1,0 +1,276 @@
+"""Exchange one issuer-approved opaque input against its registered HTTPS service."""
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import aiohttp
+
+from ..core.ports import SecretOwner
+from ..yomihime_game_link_sdk.errors import SourceHttpError
+from ..yomihime_game_link_sdk.services import PlayerExchangeResult
+from .player_delivery import distinct_fields
+
+
+def digest(value):
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def permitted_inputs(claims):
+    data = claims.get("exchange_inputs")
+    if type(data) is not dict or set(data) != {"session", "cookie"}:
+        raise ValueError("issuer did not authorize live exchange")
+    for values in data.values():
+        if (
+            type(values) is not list
+            or len(values) > 8
+            or any(
+                type(v) is not str or not re.fullmatch("[0-9a-f]{64}", v)
+                for v in values
+            )
+            or len(set(values)) != len(values)
+        ):
+            raise ValueError("invalid live exchange grant")
+    return data
+
+
+def outcome(claims, operation, kind):
+    result = claims.get("exchange_result")
+    if (
+        type(result) is not dict
+        or set(result) != {"operation", "parent", "code", "reference"}
+        or result["operation"] != operation
+        or type(result["parent"]) is not str
+        or not re.fullmatch("[0-9a-f]{64}", result["parent"])
+    ):
+        raise ValueError("unverified exchange result")
+    code, value = result["code"], result["reference"]
+    if type(code) is int and -(2**31) <= code < 0 and value is None:
+        return PlayerExchangeResult(code)
+    prefix = "ygls1_" if kind == "session" else "yglc1_"
+    if (
+        type(code) is not int
+        or code != 0
+        or type(value) is not str
+        or not re.fullmatch(prefix + "[0-9a-f]{64}", value)
+    ):
+        raise ValueError("unverified exchange result")
+    return PlayerExchangeResult(0, value)
+
+
+async def request_receipt(config, token, target, check, reserve):
+    """Look up the operation, then fence any actual submission at the transport."""
+    endpoint = config.issuer.rstrip("/") + config.policy.delivery.exchange_path
+    trace = aiohttp.TraceConfig()
+
+    async def check_transport(session, context, params):
+        await check()
+        if context.trace_request_ctx == "exchange":
+            await reserve()
+
+    trace.on_request_headers_sent.append(check_transport)
+    async with aiohttp.ClientSession(
+        cookie_jar=aiohttp.DummyCookieJar(),
+        trust_env=False,
+        auto_decompress=False,
+        timeout=aiohttp.ClientTimeout(total=5),
+        trace_configs=[trace],
+    ) as client:
+
+        async def post(action, **extra):
+            await check()
+            async with client.post(
+                endpoint,
+                ssl=config.tls,
+                allow_redirects=False,
+                headers={"Authorization": "Bearer " + token},
+                json={"action": action, **target, **extra},
+                trace_request_ctx=action,
+            ) as response:
+                if (
+                    response.status != 200
+                    or response.content_type != "application/json"
+                ):
+                    raise ValueError("unconfirmed exchange")
+                raw = bytearray()
+                async for chunk in response.content.iter_chunked(4096):
+                    if len(raw) + len(chunk) > 8192:
+                        raise ValueError("invalid issuer outcome")
+                    raw.extend(chunk)
+                return json.loads(raw, object_pairs_hook=distinct_fields)
+
+        state = await post("status")
+        if (
+            type(state) is dict
+            and set(state) == {"permit"}
+            and type(state["permit"]) is str
+            and re.fullmatch("[A-Za-z0-9_-]{32,128}", state["permit"])
+        ):
+            state = await post("exchange", permit=state["permit"])
+        if (
+            type(state) is not dict
+            or set(state) != {"receipt"}
+            or type(state["receipt"]) is not str
+            or len(state["receipt"]) > 6000
+            or not re.fullmatch(
+                "[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", state["receipt"]
+            )
+        ):
+            raise ValueError("unconfirmed exchange")
+        return state["receipt"]
+
+
+async def exchange(auth, invocation, source_id, *, account_id, kind, input_sha256):
+    from .authorization import AuthorizationPermissionError
+    from .player_issuer import BoundPlayerIssuer
+
+    verifier = auth._exchange_verifier
+    if not isinstance(verifier, BoundPlayerIssuer) or auth._secret_store is None:
+        raise AuthorizationPermissionError()
+    policy = verifier.policy
+    if (
+        source_id != policy.source_id
+        or invocation.module_id != policy.module_id
+        or invocation.capability_id != policy.capability_id
+        or not getattr(policy.delivery, "exchange_path", None)
+        or type(account_id) is not str
+        or not re.fullmatch("[0-9]{1,32}", account_id)
+        or type(kind) is not str
+        or kind not in {"cookie", "session"}
+        or type(input_sha256) is not str
+        or not re.fullmatch("[0-9a-f]{64}", input_sha256)
+    ):
+        raise AuthorizationPermissionError()
+
+    async def current():
+        return await auth.require_player_read_grant(
+            invocation, source_scope=policy.scope, credential_field=policy.field
+        )
+
+    grant = await current()
+
+    async def check():
+        if await current() != grant:
+            raise AuthorizationPermissionError()
+
+    ref = grant.secret_ref
+    old_owner = SecretOwner(
+        grant.principal_id, policy.module_id, policy.field, ref.operation_id
+    )
+    raw = await auth._secret_store.read(ref, owner=old_owner)
+    await check()
+    if type(raw) is not bytes or grant.account_id != account_id:
+        raise AuthorizationPermissionError()
+    try:
+        token = raw.decode("ascii")
+        claims = verifier.grant_claims(grant, token)
+    except Exception:
+        raise AuthorizationPermissionError() from None
+    # One business exchange per login grant, operation and original input.
+    # Covers concurrent commands, process restart and delivery lost after CAS.
+    operation = digest(
+        json.dumps(
+            [
+                grant.grant_id,
+                claims["nonce"],
+                policy.scope,
+                account_id,
+                kind,
+                input_sha256,
+            ],
+            ensure_ascii=True,
+            separators=(",", ":"),
+        )
+    )
+    previous = claims.get("exchange_result")
+    if type(previous) is dict and previous.get("operation") == operation:
+        return outcome(claims, operation, kind)
+    if not any(
+        hmac.compare_digest(input_sha256, value)
+        for value in claims["exchange_inputs"][kind]
+    ):
+        raise AuthorizationPermissionError()
+    target = {
+        "operation": operation,
+        "account": account_id,
+        "kind": kind,
+        "input_sha256": input_sha256,
+        "source": source_id,
+        "module": policy.module_id,
+        "capability": policy.capability_id,
+        "contract": policy.scope,
+        "purpose": verifier.config.scope,
+        "parent": digest(token),
+    }
+    staged = None
+    try:
+
+        async def reserve():
+            attempt = secrets.token_hex(16)
+            try:
+                fresh = await auth._grants.reserve_player_exchange(
+                    grant, operation, attempt
+                )
+            except BaseException:
+                # This callback still holds the request's header write. Release
+                # only this attempt if SQLite committed before cancellation.
+                await auth._grants.cancel_unsent_player_exchange(operation, attempt)
+                raise
+            if not fresh:
+                raise SourceHttpError("outcome_unknown")
+
+        receipt = await request_receipt(verifier.config, token, target, check, reserve)
+        await check()
+        fresh = verifier._verified_claims(receipt, claims["nonce"])
+        result = outcome(fresh, operation, kind)
+        if (
+            fresh["exchange_result"]["parent"] != target["parent"]
+            or fresh["exp"] > claims["exp"]
+            or any(fresh.get(k) != claims.get(k) for k in ("sub", "role_id", "region"))
+            or (kind != "cookie" or result.code != 0)
+            and fresh["credential_sha256"] != claims["credential_sha256"]
+        ):
+            raise ValueError("issuer changed the exchange authority")
+        for next_kind, values in fresh["exchange_inputs"].items():
+            granted = set(claims["exchange_inputs"][next_kind])
+            if next_kind == "cookie" and kind == "session" and result.code == 0:
+                granted.add(digest(result.reference))
+            if not set(values) <= granted:
+                raise ValueError("issuer changed the exchange authority")
+        if result.code != 0:
+            return result
+        staged = SecretOwner(
+            grant.principal_id,
+            policy.module_id,
+            policy.field,
+            claims["nonce"] + "." + secrets.token_hex(16),
+        )
+        stored = await auth._secret_store.put(receipt.encode("ascii"), owner=staged)
+        await check()
+        successor = replace(
+            grant,
+            secret_ref=stored.secret_ref,
+            expires_at=datetime.fromtimestamp(fresh["exp"], UTC),
+        )
+        committed = await auth._grants.rotate_grant(
+            successor, expected_revision=grant.revision
+        )
+        # The successful CAS transfers ownership of the staged reference.
+        # Later cancellation or revocation cannot turn it back into a draft.
+        staged = None
+        if await current() != committed:
+            raise AuthorizationPermissionError()
+        await verifier.recover_failed_attempt(
+            old_owner, ValueError("superseded exchange receipt")
+        )
+        return result
+    except BaseException as failure:
+        if staged is not None:
+            await verifier.recover_failed_attempt(staged, failure)
+        if isinstance(failure, Exception) and not isinstance(failure, PermissionError):
+            raise SourceHttpError("outcome_unknown") from None
+        raise

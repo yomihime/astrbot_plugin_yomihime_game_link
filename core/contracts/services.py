@@ -48,7 +48,12 @@ from ...yomihime_game_link_sdk.services import ModuleHandlers as ModuleHandlers
 from ...yomihime_game_link_sdk.services import ModuleInstance as ModuleInstance
 from ...yomihime_game_link_sdk.services import ModuleRecords as ModuleRecords
 from ...yomihime_game_link_sdk.services import ModuleServices as ModuleServices
-from ...yomihime_game_link_sdk.services import PlayerReadExpectation as PlayerReadExpectation
+from ...yomihime_game_link_sdk.services import (
+    PlayerExchangeResult as PlayerExchangeResult,
+)
+from ...yomihime_game_link_sdk.services import (
+    PlayerReadExpectation as PlayerReadExpectation,
+)
 from ...yomihime_game_link_sdk.services import ResolvedIdentity as ResolvedIdentity
 from ...yomihime_game_link_sdk.services import ResourceAccess as ResourceAccess
 from ...yomihime_game_link_sdk.services import ResourceCacheStats as ResourceCacheStats
@@ -261,12 +266,28 @@ def _safe_http_headers(headers: Mapping[str, str], *, response: bool = False):
     return result
 
 
+def check_PlayerExchangeResult(self) -> None:
+    if type(self.code) is not int or not -(2**31) <= self.code <= 0:
+        raise ValueError("invalid issuer outcome")
+    if self.code < 0 and self.reference is None:
+        return
+    if (
+        self.code
+        or type(self.reference) is not str
+        or not re.fullmatch("ygl[sc]1_[0-9a-f]{64}", self.reference)
+    ):
+        raise ValueError("invalid issuer outcome")
+
+
 def check_PlayerReadExpectation(self) -> None:
     """Policy-level grant matching follows the canonical DTO shape check."""
     if type(self.credential_sha256) is not str or any(
         value is not None and type(value) is not str
         for value in (
-            self.account_id, self.role_id, self.region, self.form_choice,
+            self.account_id,
+            self.role_id,
+            self.region,
+            self.form_choice,
             self.application_sha256,
         )
     ):

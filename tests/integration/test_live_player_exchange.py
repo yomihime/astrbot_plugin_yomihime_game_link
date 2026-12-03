@@ -1,0 +1,178 @@
+import asyncio
+import secrets
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
+from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
+from ygl_test_subject.services.player_delivery import PlayerDelivery
+from ygl_test_subject.services.player_live_exchange import digest, exchange
+from ygl_test_subject.services.player_source import PlayerReadPolicy
+
+from tests.fixtures.b03_runtime import build_runtime
+from tests.fixtures.player_delivery import player_peer
+from tests.fixtures.player_exchange import LiveIssuer
+from yomihime_game_link_sdk import SourceHttpError
+
+
+class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        runtime = await build_runtime(root)
+        self.addAsyncCleanup(runtime.database.executor.close)
+        self.grants = runtime.repositories.authorization
+        encryption_key = secrets.token_bytes(32)
+        self.store = SQLiteSecretStore(
+            runtime.database,
+            root / "private",
+            codec=AESGCMSecretCodec(SimpleNamespace(get_key=lambda: encryption_key)),
+        )
+        self.selector = digest("unit input")
+        self.reference = "yglc1_" + secrets.token_hex(32)
+        policy = PlayerReadPolicy(
+            "sample/alpha",
+            "catalog",
+            "record.example.test",
+            "/items",
+            "private.read",
+            delivery=PlayerDelivery("/items", exchange_path="/exchange"),
+        )
+        self.issued = 0
+
+        def issue(kind, selector, claims):
+            self.assertEqual((kind, selector), ("cookie", self.selector))
+            self.issued += 1
+            return 0, self.reference, claims["exchange_inputs"], digest(self.reference)
+
+        self.live = LiveIssuer(root / "partner.sqlite", issue)
+        peer = await self.enterAsyncContext(
+            player_peer(policy, configure_app=self.live.configure)
+        )
+        self.issuer = peer.config.verifier(self.store, self.grants)
+        session = SimpleNamespace(
+            module_id=policy.module_id,
+            principal_id="alice",
+            session_id=secrets.token_hex(16),
+        )
+        code = peer.confirm(session.session_id, "19", b"initial signed read")
+        peer.codes[code][1]["exchange_inputs"] = {
+            "session": [],
+            "cookie": [self.selector],
+        }
+        initial = await self.issuer(session, code)
+        self.grant = await self.grants.create_grant(initial, expected_revision=0)
+
+        async def current(invocation, **kw):
+            return await self.grants.current_grant(self.grant.grant_id)
+
+        self.auth = SimpleNamespace(
+            _exchange_verifier=self.issuer,
+            _secret_store=self.store,
+            _grants=self.grants,
+            require_player_read_grant=current,
+        )
+        self.invocation = SimpleNamespace(
+            module_id=policy.module_id, capability_id=policy.capability_id
+        )
+
+    async def run_exchange(self):
+        return await exchange(
+            self.auth,
+            self.invocation,
+            "catalog",
+            account_id="19",
+            kind="cookie",
+            input_sha256=self.selector,
+        )
+
+    async def test_cancel_before_business_transport_can_retry(self):
+        accepted = self.grants.reserve_player_exchange
+
+        async def abort(grant, operation, attempt):
+            self.assertTrue(await accepted(grant, operation, attempt))
+            raise asyncio.CancelledError()
+
+        with (
+            patch.object(self.grants, "reserve_player_exchange", abort),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.run_exchange()
+        self.assertEqual(self.issued, 0)
+        self.assertEqual((await self.run_exchange()).reference, self.reference)
+        self.assertEqual(self.issued, 1)
+
+    async def test_cancel_after_committed_rotation_keeps_successor(self):
+        commit = self.grants.rotate_grant
+
+        async def abort(grant, *, expected_revision):
+            await commit(grant, expected_revision=expected_revision)
+            raise asyncio.CancelledError()
+
+        with (
+            patch.object(self.grants, "rotate_grant", abort),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.run_exchange()
+        self.auth._exchange_verifier = self.issuer.config.verifier(
+            self.store, self.grants
+        )
+        self.assertEqual((await self.run_exchange()).reference, self.reference)
+        self.assertEqual(self.issued, 1)
+
+    async def test_post_commit_cleanup_failure_keeps_successor(self):
+        async def fail(*_):
+            raise RuntimeError("simulated recovery failure")
+
+        with patch.object(self.issuer, "recover_failed_attempt", fail):
+            with self.assertRaises(SourceHttpError) as cm:
+                await self.run_exchange()
+            self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual((await self.run_exchange()).reference, self.reference)
+        self.assertEqual(self.issued, 1)
+
+    async def test_missing_receipt_even_if_peer_offers_new_permit_never_resubmits(self):
+        self.live.unconfirmed = True
+        with self.assertRaises(SourceHttpError):
+            await self.run_exchange()
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(self.live.database)) as db:
+            db.execute("DELETE FROM exchanges")
+            db.commit()
+        self.live.unconfirmed = False
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.run_exchange()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(self.issued, 1)
+
+    async def test_concurrent_same_input_rotates_once(self):
+        replies = await asyncio.gather(
+            self.run_exchange(), self.run_exchange(), return_exceptions=True
+        )
+        self.assertTrue(
+            any(
+                getattr(result, "reference", None) == self.reference
+                for result in replies
+            )
+        )
+        self.assertEqual((await self.run_exchange()).reference, self.reference)
+        self.assertEqual(self.issued, 1)
+        self.assertEqual(
+            (await self.grants.current_grant(self.grant.grant_id)).revision,
+            self.grant.revision + 1,
+        )
+
+    async def test_signed_outcome_cannot_extend_the_scope(self):
+        self.live.receipt_mutator = lambda data: data["exchange_inputs"][
+            "cookie"
+        ].append(digest("another input"))
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.run_exchange()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(
+            await self.grants.current_grant(self.grant.grant_id), self.grant
+        )

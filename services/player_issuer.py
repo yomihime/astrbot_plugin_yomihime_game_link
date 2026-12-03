@@ -133,6 +133,10 @@ class BoundPlayerIssuer:
         ):
             raise ValueError("player verification rejected")
         claims = self._verified_claims(token, session.session_id)
+        if getattr(self.policy.delivery, "exchange_path", None) is not None and (
+            "exchange_result" in claims or "private_references" in claims
+        ):
+            raise ValueError("login cannot preissue an exchange result")
         owner = SecretOwner(
             session.principal_id,
             session.module_id,
@@ -197,6 +201,10 @@ class BoundPlayerIssuer:
             from .player_references import issuer_references
 
             issuer_references(claims)
+        if getattr(self.policy.delivery, "exchange_path", None) is not None:
+            from .player_live_exchange import permitted_inputs
+
+            permitted_inputs(claims)
         return claims
 
     def grant_claims(self, grant, token):

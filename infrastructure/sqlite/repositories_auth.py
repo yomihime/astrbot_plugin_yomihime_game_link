@@ -207,6 +207,54 @@ class SQLiteGrantStore:
             _worker, begin_mode="IMMEDIATE"
         )
 
+    async def reserve_player_exchange(
+        self, grant: Grant, operation: str, attempt: str
+    ) -> bool:
+        import re
+
+        if (
+            not re.fullmatch("[a-f0-9]{64}", operation)
+            or not re.fullmatch("[a-f0-9]{32}", attempt)
+            or grant.expires_at is None
+        ):
+            raise ValueError("invalid exchange reservation")
+
+        def reserve(unit):
+            now = datetime.now(UTC)
+            row = unit.execute(
+                "SELECT * FROM grants WHERE grant_id=?", (grant.grant_id,)
+            ).fetchone()
+            if (
+                row is None
+                or _grant(row) != grant
+                or grant.status is not GrantStatus.ACTIVE
+                or grant.expires_at <= now
+            ):
+                raise RevisionConflict("grant", grant.revision, 0)
+            unit.execute(
+                "DELETE FROM player_exchange_submissions WHERE expires_at <= ?",
+                (int(now.timestamp()),),
+            )
+            cursor = unit.execute(
+                "INSERT INTO player_exchange_submissions(operation,attempt,expires_at) VALUES (?,?,?) "
+                "ON CONFLICT(operation) DO NOTHING",
+                (operation, attempt, int(grant.expires_at.timestamp())),
+            )
+            return cursor.rowcount == 1
+
+        return await self.database.executor.run_transaction(
+            reserve, begin_mode="IMMEDIATE"
+        )
+
+    async def cancel_unsent_player_exchange(self, operation: str, attempt: str) -> None:
+        def release(unit):
+            unit.execute(
+                "DELETE FROM player_exchange_submissions WHERE operation=? AND attempt=?",
+                (operation, attempt),
+            )
+
+        await self.database.executor.run_transaction(release, begin_mode="IMMEDIATE")
+
     async def list_for(self, principal_id: str, module_id: str) -> tuple[Grant, ...]:
         _bounded(principal_id, "principal_id")
         _module_id(module_id)

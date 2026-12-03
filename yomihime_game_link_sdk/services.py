@@ -87,6 +87,14 @@ class HttpRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerExchangeResult:
+    """Issuer-confirmed outcome of one account exchange."""
+
+    code: int
+    reference: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerReadExpectation:
     """Compare-only identity of the original credential and optional game role."""
 
@@ -256,6 +264,12 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def exchange_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> PlayerExchangeResult:
+        """Call the configured consenting issuer, comparing only an input fingerprint."""
+        ...
+
     async def resolve_player_reference(
         self, source_id: str, *, account_id: str, kind: str, input_sha256: str
     ) -> str:

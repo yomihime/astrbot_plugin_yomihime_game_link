@@ -1255,11 +1255,38 @@ class _BoundHttp:
         await self.__check()
         try:
             result = await self.__references(
-                source_id, account_id=account_id, kind=kind, input_sha256=input_sha256
+                source_id,
+                account_id=account_id,
+                kind=kind,
+                input_sha256=input_sha256,
+                exchange=False,
             )
         except PermissionError:
             raise SourceHttpError("credentials_unavailable") from None
         self.__check_sync()
+        return result
+
+    @public_boundary("service")
+    async def exchange_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ):
+        if self.__references is None:
+            raise SourceHttpError("request_rejected")
+        await self.__check()
+        try:
+            result = await self.__references(
+                source_id,
+                account_id=account_id,
+                kind=kind,
+                input_sha256=input_sha256,
+                exchange=True,
+            )
+        except PermissionError:
+            raise SourceHttpError("credentials_unavailable") from None
+        self.__check_sync()
+        from ..yomihime_game_link_sdk.services import PlayerExchangeResult
+
+        _canonical_input(result, PlayerExchangeResult)
         return result
 
     @public_boundary("service")
@@ -1855,12 +1882,16 @@ class InvocationServiceBinder:
             else self._lifecycle.scope(module.module_id)
         )
 
-        async def resolve_reference(source_id, **fields):
+        async def resolve_reference(source_id, *, exchange, **fields):
             if (
                 type(source_id) is not str
                 or source_id not in owner_capability.required_sources
             ):
                 raise SourceHttpError("request_rejected")
+            if exchange:
+                return await self._authorization.exchange_player_reference(
+                    invocation, source_id, **fields
+                )
             return await self._authorization.resolve_player_reference(
                 invocation, source_id, **fields
             )

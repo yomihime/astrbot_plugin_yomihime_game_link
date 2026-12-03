@@ -1817,6 +1817,16 @@ class BindingRepository(Protocol):
 
 
 class GrantStore(Protocol):
+    async def reserve_player_exchange(
+        self, grant: Grant, operation: str, attempt: str
+    ) -> bool:
+        """Reserve submission once on this exact current grant, including after restart."""
+        ...
+
+    async def cancel_unsent_player_exchange(self, operation: str, attempt: str) -> None:
+        """Release a fence only if its own transport never started writing."""
+        ...
+
     async def current_grant(self, grant_id: str) -> Grant | None: ...
 
     async def list_for(

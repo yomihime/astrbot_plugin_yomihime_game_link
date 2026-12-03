@@ -10,7 +10,7 @@ class ThinSDKSurfaceTests(unittest.TestCase):
         ports = importlib.import_module("ygl_test_subject.core.ports")
         self.assertIs(sdk.RevisionConflict, ports.RevisionConflict)
         self.assertIs(sdk.UniqueConstraintViolation, ports.UniqueConstraintViolation)
-        self.assertEqual(sdk.__version__, "0.1.0a25.dev50")
+        self.assertEqual(sdk.__version__, "0.1.0a25.dev51")
         for name in (
             "CacheRepository",
             "PersistedConfigPatch",
@@ -50,6 +50,37 @@ class CoreReceivingBoundaryTests(unittest.TestCase):
         result = sdk.CapabilityResult("bad", sdk.ResultStatus.SUCCESS)
         with self.assertRaises((ValueError, TypeError)):
             Gateway._valid_result(result, expected_privacy=sdk.Privacy.PUBLIC)
+
+    def test_player_exchange_result_exposes_only_a_confirmed_reference_or_rejection(self):
+        from hashlib import sha256
+
+        import yomihime_game_link_sdk as sdk
+        from ygl_test_subject.core.contracts.validation_boundary import validate_contract
+
+        digest = sha256(b"public SDK outcome fixture").hexdigest()
+        for prefix in ("ygls1_", "yglc1_"):
+            value = prefix + digest
+            result = sdk.PlayerExchangeResult(0, value)
+            self.assertIs(validate_contract(result), result)
+            self.assertNotIn(value, repr(result))
+        for code in (-1, -(2**31)):
+            result = sdk.PlayerExchangeResult(code)
+            self.assertIs(validate_contract(result), result)
+        for code, reference in (
+            (None, None),
+            (True, None),
+            (False, value),
+            (1, None),
+            (-(2**31) - 1, None),
+            (0, None),
+            (0, digest),
+            (0, "ygls1_" + digest.upper()),
+            (-1, value),
+        ):
+            with self.subTest(code=code, reference_set=reference is not None):
+                with self.assertRaises((TypeError, ValueError)):
+                    validate_contract(sdk.PlayerExchangeResult(code, reference))
+        self.assertEqual(sdk.SourceHttpError("outcome_unknown").code, "outcome_unknown")
 
     def test_all_public_dataclass_subclasses_and_missing_fields_rejected(self):
         from dataclasses import is_dataclass
