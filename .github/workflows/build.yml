@@ -271,15 +271,22 @@ jobs:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
         shell: bash
         run: |
-          if [[ -z "$RELEASE_TAG" ]]; then
-            python scripts/build_release.py
-          else
-            python scripts/build_release.py --tag "$RELEASE_TAG"
+          # Build from the tested commit. Frontend and Host tests may leave
+          # extra generated files in the runner's verification checkout.
+          git worktree add --detach "$RUNNER_TEMP/ygl-release-source" HEAD
+          cd "$RUNNER_TEMP/ygl-release-source"
+          args=(--output-dir "$GITHUB_WORKSPACE/dist")
+          if [[ -n "$RELEASE_TAG" ]]; then
+            args+=(--tag "$RELEASE_TAG")
           fi
+          python scripts/build_release.py "${args[@]}"
 
       - name: Verify the GitHub repository installation archive
         shell: bash
-        run: python scripts/repository_archive.py dist/*.zip
+        run: |
+          python scripts/repository_archive.py dist/*.zip
+          unzip -p dist/*.zip BUILD.json | jq -e --arg commit "$(git rev-parse HEAD)" \
+            '.source_commit == $commit and .dirty == false and .development_candidate == false'
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
