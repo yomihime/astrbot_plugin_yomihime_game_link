@@ -21,6 +21,7 @@ from ..yomihime_game_link_sdk.subscriptions import ConversationKind
 from .authorization import AuthorizationError
 from .player_delivery import PlayerDelivery
 from .player_form import PlayerAccountForm
+from .player_resources import session_outcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +154,7 @@ class PlayerReadPolicy:
         *,
         owner_command,
         reserve_session=None,
+        finish_request=None,
         check_invocation=None,
         expected=None,
     ):
@@ -165,10 +167,16 @@ class PlayerReadPolicy:
             or invocation.parent_id is not None
             or request.method
             != ("POST" if type(self.delivery) is PlayerAccountForm else "GET")
-            or request.path
-            not in (
-                self.path,
-                self.delivery.account_path if self.delivery else self.path,
+            or (
+                request.path
+                not in (
+                    self.path,
+                    self.delivery.account_path if self.delivery else self.path,
+                )
+                and not (
+                    type(self.delivery) is PlayerAccountForm
+                    and self.delivery.resource(request.path)
+                )
             )
             or (self.delivery is None) != (expected is None)
             or request.source_id != self.source_id
@@ -244,17 +252,28 @@ class PlayerReadPolicy:
             type(self.delivery) is PlayerAccountForm
             and request.path == self.delivery.session_path
         )
-        if session_form and (
+        resource = (
+            self.delivery.resource(request.path)
+            if type(self.delivery) is PlayerAccountForm
+            else None
+        )
+        protected = session_form or bool(resource)
+        if protected and (
             check_invocation is None
             or reserve_session is None
+            or finish_request is None
             or not reserve_session(
-                invocation, self.source_id, expected.role_id, expected.region
+                invocation,
+                self.source_id,
+                expected.role_id,
+                expected.region,
+                request.path,
             )
         ):
             raise SourceHttpError("request_rejected")
 
         async def grant_check():
-            if session_form:
+            if protected:
                 await check_invocation()
             if await current() != grant or verified_query() != query:
                 raise SourceHttpError("credentials_unavailable")
@@ -267,6 +286,22 @@ class PlayerReadPolicy:
             lease = CredentialLease(
                 f"Bearer {token}", grant.revision, ref.token, redactions=(token,)
             )
+
+        if protected:
+            session_value = dict(lease.headers).get("b-at")
+
+            def complete(response):
+                finish_request(
+                    invocation,
+                    self.source_id,
+                    expected.role_id,
+                    expected.region,
+                    request.path,
+                    session_form,
+                    *session_outcome(response, session_form, session_value),
+                )
+
+            lease = replace(lease, completed=complete)
 
         async def check():
             await grant_check()

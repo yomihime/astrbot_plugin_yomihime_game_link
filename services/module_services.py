@@ -1863,6 +1863,7 @@ class InvocationServiceBinder:
                     self._repositories,
                     owner_command=is_owner,
                     reserve_session=self._issuer.reserve_player_session,
+                    finish_request=self._issuer.finish_player_request,
                     check_invocation=check,
                     expected=expected,
                 ),

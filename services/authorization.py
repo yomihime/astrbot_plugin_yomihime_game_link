@@ -915,7 +915,16 @@ class AuthorizationService:
             raise SourceHttpError("credentials_unavailable")
         try:
             return await obtain_material(
-                verifier.config, grant, token, path, query, expected, check
+                verifier.config,
+                grant,
+                token,
+                path,
+                query,
+                expected,
+                check,
+                enrolled=lambda: verifier.grant_claims(grant, token)[
+                    "credential_sha256"
+                ],
             )
         except Exception:
             raise SourceHttpError("credentials_unavailable") from None

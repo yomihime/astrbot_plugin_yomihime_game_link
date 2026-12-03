@@ -195,7 +195,7 @@ class BoundPlayerIssuer:
             self.policy.role_query.from_claims(claims)
         return claims
 
-    def grant_query(self, grant, token, *, path=None, expected=None):
+    def grant_claims(self, grant, token):
         # Re-check the encrypted ticket with the currently configured issuer.
         # The secret's per-attempt owner preserves the original login nonce.
         nonce, _, attempt = grant.secret_ref.operation_id.rpartition(".")
@@ -204,6 +204,10 @@ class BoundPlayerIssuer:
         claims = self._verified_claims(token, nonce)
         if claims["sub"] != grant.account_id:
             raise ValueError("invalid player credential ownership")
+        return claims
+
+    def grant_query(self, grant, token, *, path=None, expected=None):
+        claims = self.grant_claims(grant, token)
         if self.policy.delivery:
             return self.policy.delivery.query(self.policy, path, expected, claims)
         return self.policy.role_query.from_claims(claims)

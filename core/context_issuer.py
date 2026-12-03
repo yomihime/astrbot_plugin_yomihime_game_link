@@ -621,15 +621,41 @@ class ContextIssuer:
 
         return unsubscribe
 
-    def reserve_player_session(self, view, source, role, region):
-        """Consume this verified role operation even if its outcome becomes unknown."""
+    def reserve_player_session(self, view, source, role, region, path):
         self.require(view)
-        seen = self._player_sessions.setdefault(view.invocation_id, set())
-        key = (source, role, region)
-        if key in seen or len(seen) >= 8:
+        state = self._player_sessions.setdefault(view.invocation_id, {})
+        key = (source, role, region, path)
+        attempts, phase, _ = state.get(key, (0, "ready", None))
+        if phase != "ready" or attempts >= 8 or (key not in state and len(state) >= 32):
             return False
-        seen.add(key)
+        state[key] = (attempts + 1, "pending", None)
         return True
+
+    def finish_player_request(
+        self,
+        view,
+        source,
+        role,
+        region,
+        path,
+        issuing,
+        issued_fingerprint,
+        expired_fingerprint,
+    ):
+        """A confirmed resource response can reopen only the session it consumed."""
+        self.require(view)
+        state = self._player_sessions[view.invocation_id]
+        key = (source, role, region, path)
+        attempts, _, _ = state[key]
+        state[key] = (attempts, "issued" if issuing else "ready", issued_fingerprint)
+        if expired_fingerprint is not None:
+            for other, (count, phase, enrolled) in tuple(state.items()):
+                if (
+                    other[:3] == key[:3]
+                    and phase == "issued"
+                    and enrolled == expired_fingerprint
+                ):
+                    state[other] = (count, "ready", None)
 
     def release(self, view: InvocationView) -> None:
         """Release a completed request and its descendants, including expired ones."""

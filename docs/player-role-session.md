@@ -23,3 +23,21 @@ Core resolves the account from the active private grant. It constructs the order
 The private result exposes only the numeric business code and the target's derived accessToken on success. Extra headers and fields are discarded. Input credential echoes and malformed session values fail closed. The material grant's lifetime is separate from the lifetime of an issued role token. The publisher must impose its role, audience, scope and expiry in its own token service. Core cannot revoke an already returned publisher token. No public game publisher login or production deployment is part of this contract test.
 
 Run the integration fixture with python -m unittest tests.integration.test_role_session_form. It uses the real Core login and grant store and temporary loopback TLS endpoints. The recorded observations contain hashes and equality checks.
+
+## Protected publisher forms
+
+A trusted host may add a tuple of `PlayerResourceForm(path, mode, value)` to the existing private write command's `PlayerAccountForm.resources`. The signed policy scope includes every path, mode and value. A prior list or role-session grant conveys no resource permission. Registration of a new route requires fresh enrollment. The source, TLS host, module, command and publisher are unchanged throughout one operation. Public capabilities, jobs and child calls cannot use it.
+
+| Mode | Issuer consent entry | Host-constructed form and credentials |
+| --- | --- | --- |
+| account-status | path | Empty form, enrolled token and device, constant version |
+| role-data | path, role_id, region | Fixed gameId, signed region and role, bound device, client metadata and publisher session |
+| role-widget | path, role_id, region | Same role form with fixed type=2, sizeType=1 and the enrolled token |
+
+The issuer's signed ticket grants those entries through `resource_forms`. Its authenticated material service resolves the actual account and its current role session. It must verify that the session came from its issuance registry and belongs to the confirmed subject, role, region and purpose. Core checks the subject's original enrolled token and device digest, the material's short expiry, and the exact nonce and target. It sends the account token on the two layouts that require it. The resource response omits upstream headers and checks both the wire JSON and its decoded business content for input credential echoes.
+
+The module supplies only the empty POST and the existing `PlayerReadExpectation`. The expected digest hashes the compact ASCII JSON array `["player-resource-form-v1", path, headerTokenOrNull, enrolledDevice, devCode, sessionOrNull]`. Role and region are supplied separately for role resources. The status check uses the enrolled device for devCode and null for the session. On the role routes devCode is the attested address followed by comma, space and the policy user agent.
+
+One invocation may perform a completed protected read again. A pending or indeterminate operation remains consumed until that invocation ends. For a second session issuance, a verified role response must explicitly report that the session this invocation previously obtained for that same role is invalid. Core compares the session fingerprints. A new issuance always requires a separate explicit module request. The same invocation is bounded to 32 operation keys and eight attempts per key. Revocation invalidates outstanding responses. The separate account login, ST exchange and game-vendor signing infrastructure are outside these form layouts.
+
+Run `python -m unittest tests.integration.test_player_resource_forms tests.integration.test_role_session_form tests.integration.test_fixed_player_form tests.integration.test_player_core_ingress`. The fixtures generate their test identities and isolate issuer and resource calls on loopback TLS.

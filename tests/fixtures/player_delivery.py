@@ -247,6 +247,8 @@ async def player_peer(
             app.router.add_post(policy.path, peer.resource)
             if policy.path != policy.delivery.account_path:
                 app.router.add_post(policy.delivery.account_path, peer.resource)
+            for r in getattr(policy.delivery,'resources',()):
+                app.router.add_post(r.path,peer.resource)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         stack.push_async_callback(runner.cleanup)

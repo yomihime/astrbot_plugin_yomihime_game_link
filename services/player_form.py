@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from ..yomihime_game_link_sdk.errors import SourceHttpError
 from ..yomihime_game_link_sdk.services import HttpResponse, PlayerReadExpectation
+from .player_resources import PlayerResourceForm
 
 # Only these reviewed wire fields can carry issuer material. Module input never
 # supplies these names or values. New secret layouts require host-side review.
@@ -106,8 +107,24 @@ class PlayerAccountForm:
     user_agent: str
     source_label: str
     session_path: str | None = None
+    resources: tuple[PlayerResourceForm, ...] = ()
+
+    def resource(self, path):
+        return next((r for r in self.resources if r.path == path), None)
 
     def __post_init__(self):
+        if (
+            type(self.resources) is not tuple
+            or len(self.resources) > 8
+            or any(type(r) is not PlayerResourceForm for r in self.resources)
+            or len({r.path for r in self.resources}) != len(self.resources)
+            or any(
+                r.path in (self.account_path, self.session_path) for r in self.resources
+            )
+            or self.resources
+            and not self.session_path
+        ):
+            raise ValueError("invalid protected resource policy")
         if self.session_path is not None and (
             type(self.session_path) is not str
             or not re.fullmatch(r"/[A-Za-z0-9_/-]+", self.session_path)
@@ -164,6 +181,13 @@ class PlayerAccountForm:
                     "",
                 ]
             )
+        if self.resources:
+            contract.append(
+                [
+                    "protected-form-v1",
+                    sorted((r.path, r.mode, r.value) for r in self.resources),
+                ]
+            )
         raw = json.dumps(contract, ensure_ascii=True, separators=(",", ":")).encode(
             "ascii"
         )
@@ -181,6 +205,9 @@ class PlayerAccountForm:
         return choices
 
     def query(self, policy, path, expected, claims):
+        resource = self.resource(path)
+        if resource:
+            return resource.query(expected, claims)
         if self.session_path is not None and path == self.session_path:
             if (
                 type(expected) is not PlayerReadExpectation

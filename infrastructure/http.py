@@ -209,6 +209,8 @@ class CredentialLease:
         default=None, repr=False
     )
 
+    completed: Callable[[HttpResponse], None] | None = field(default=None, repr=False)
+
     def __repr__(self) -> str:
         return f"CredentialLease(generation={self.generation})"
 
@@ -773,7 +775,7 @@ class SourceHttpService(SourceHttp):
             )
             # The service owns this provenance. Never trust a transport's URL,
             # and never expose a query that could contain upstream secrets.
-            return self._validate_response(
+            response = self._validate_response(
                 HttpResponse(
                     response.status_code,
                     response.headers,
@@ -781,6 +783,9 @@ class SourceHttpService(SourceHttp):
                     f"https://{source.declaration.host}{checked.path}",
                 )
             )
+            if lease and lease.completed:
+                lease.completed(response)
+            return response
         except asyncio.CancelledError:
             diagnostic("http_end", source=checked.source_id, code="cancelled")
             raise
