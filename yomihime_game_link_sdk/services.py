@@ -174,9 +174,13 @@ class IdentityResolver(Protocol):
 class AccountOperations(Protocol):
     """Command-authorized account operations; the issuer validates provenance."""
 
-    async def status(self, invocation: InvocationView, *, source_id: str | None = None) -> GrantReference | None: ...
+    async def status(
+        self, invocation: InvocationView, *, source_id: str | None = None
+    ) -> GrantReference | None: ...
 
-    async def begin_login(self, invocation: InvocationView, *, source_id: str | None = None) -> str: ...
+    async def begin_login(
+        self, invocation: InvocationView, *, source_id: str | None = None
+    ) -> str: ...
 
     async def confirm_player_login(
         self, invocation: InvocationView, session_id: str, confirmation: str

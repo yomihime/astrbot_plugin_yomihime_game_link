@@ -126,7 +126,10 @@ class FormIngress(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await get("alice", "91", "2"), {"code": 200, "data": []})
             self.assertEqual(
                 await get("bob", "92", "3"),
-                {"code": 200, "data": [dict(alice_role, userId=4, roleId=peer.roles["92"])]},
+                {
+                    "code": 200,
+                    "data": [dict(alice_role, userId=4, roleId=peer.roles["92"])],
+                },
             )
             self.assertEqual(await get("bob", "92", "2"), "denied:SourceHttpError")
             self.assertEqual(

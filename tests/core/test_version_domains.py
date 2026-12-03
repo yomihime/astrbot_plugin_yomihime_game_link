@@ -874,7 +874,9 @@ sys.exit(not r.wasSuccessful())
                             "pyproject.toml",
                             "yomihime_game_link_sdk/version.py",
                         ):
-                            altered = payload.replace(b"0.1.0a25.dev55", release.encode())
+                            altered = payload.replace(
+                                b"0.1.0a25.dev55", release.encode()
+                            )
                             self.assertNotEqual(altered, payload)
                             destination.write_bytes(altered)
                             changed.append(entry["path"])

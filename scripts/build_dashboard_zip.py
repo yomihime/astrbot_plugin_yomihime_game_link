@@ -468,7 +468,10 @@ def validate_wheel(path: Path) -> dict[str, bytes]:
             .decode("utf-8")
             .splitlines()
         )
-        if not {"Name: yomihime-game-link-sdk", "Version: 0.1.0a25.dev55"} <= metadata_lines:
+        if (
+            not {"Name: yomihime-game-link-sdk", "Version: 0.1.0a25.dev55"}
+            <= metadata_lines
+        ):
             raise ValueError("SDK wheel distribution metadata is unsupported")
         package = {name: wheel.read(name) for name in sorted(PACKAGE_ENTRY_NAMES)}
     return package

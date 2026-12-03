@@ -26,8 +26,10 @@ class FormPeer(PlayerPeer):
     def __init__(self, *args):
         super().__init__(*args)
         # These role identifiers exist only for this loopback server instance.
-        self.roles = {subject: str(slot * 100_000_000 + secrets.randbelow(100_000_000))
-                      for slot, subject in enumerate(("91", "92"), start=1)}
+        self.roles = {
+            subject: str(slot * 100_000_000 + secrets.randbelow(100_000_000))
+            for slot, subject in enumerate(("91", "92"), start=1)
+        }
         self.known = {
             "91": (secrets.token_urlsafe(32), secrets.token_hex(16), ("3", "2")),
             "92": (secrets.token_urlsafe(32), secrets.token_hex(16), ("3",)),

@@ -18,13 +18,13 @@ from ygl_test_subject.services.player_delivery import (
 )
 from ygl_test_subject.services.player_live_exchange import digest
 from ygl_test_subject.services.player_source import PlayerReadPolicy
-from yomihime_game_link_sdk import PlayerExchangeFieldsResult, PlayerReferenceField
 
 from tests.fixtures.player_delivery import player_peer
 from tests.fixtures.player_exchange import LiveIssuer
 from tests.host.test_astrbot_runtime import _Event
 from tests.integration import test_player_core_ingress as ingress_tests
 from tests.modules.minimal.test_formal_chain import OWNER
+from yomihime_game_link_sdk import PlayerExchangeFieldsResult, PlayerReferenceField
 
 
 def plugin(source):

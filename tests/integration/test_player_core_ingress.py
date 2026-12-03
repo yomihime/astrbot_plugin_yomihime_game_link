@@ -17,13 +17,13 @@ from ygl_test_subject.core.contracts.validation_boundary import validate_contrac
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
 from ygl_test_subject.services.core_runtime import CoreRuntime
 from ygl_test_subject.services.player_source import PlayerReadPolicy, PlayerRoleQuery
-from yomihime_game_link_sdk.display import DisplayLimits
 
 from tests.host.test_astrbot_runtime import _Event
 from tests.host.test_player_source_ingress import manifest, probe
 from tests.modules.minimal import test_formal_chain as minimal
 from tests.modules.minimal.test_formal_chain import OWNER, SOURCE
 from tests.services.test_admin_operations import _MessagePort, _Renderer
+from yomihime_game_link_sdk.display import DisplayLimits
 
 
 def synthetic_roles(count):

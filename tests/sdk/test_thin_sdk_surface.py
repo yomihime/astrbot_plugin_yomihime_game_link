@@ -51,11 +51,16 @@ class CoreReceivingBoundaryTests(unittest.TestCase):
         with self.assertRaises((ValueError, TypeError)):
             Gateway._valid_result(result, expected_privacy=sdk.Privacy.PUBLIC)
 
-    def test_player_exchange_result_exposes_only_a_confirmed_reference_or_rejection(self):
+    def test_player_exchange_result_exposes_only_a_confirmed_reference_or_rejection(
+        self,
+    ):
         from hashlib import sha256
 
+        from ygl_test_subject.core.contracts.validation_boundary import (
+            validate_contract,
+        )
+
         import yomihime_game_link_sdk as sdk
-        from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 
         digest = sha256(b"public SDK outcome fixture").hexdigest()
         for prefix in ("ygls1_", "yglc1_"):
