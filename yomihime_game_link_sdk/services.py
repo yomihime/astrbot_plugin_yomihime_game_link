@@ -87,6 +87,44 @@ class HttpRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerReferenceField:
+    """Opaque issuer reference restricted to its signed field purpose and format."""
+
+    purpose: str
+    version: int
+    reference: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerExchangeFieldsResult:
+    """One confirmed, atomic set of issuer-private references."""
+
+    code: int
+    fields: tuple[PlayerReferenceField, ...] = ()
+    account_alias: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerExchangeResult:
+    """Issuer-confirmed outcome of one account exchange."""
+
+    code: int
+    reference: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerReadExpectation:
+    """Compare-only identity of the original credential and optional game role."""
+
+    account_id: str | None = field(repr=False)
+    credential_sha256: str = field(repr=False)
+    role_id: str | None = field(default=None, repr=False)
+    region: str | None = field(default=None, repr=False)
+    form_choice: str | None = field(default=None, repr=False)
+    application_sha256: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class HttpResponse:
     status_code: int
     headers: Mapping[str, str]
@@ -136,9 +174,17 @@ class IdentityResolver(Protocol):
 class AccountOperations(Protocol):
     """Command-authorized account operations; the issuer validates provenance."""
 
-    async def status(self, invocation: InvocationView) -> GrantReference | None: ...
+    async def status(
+        self, invocation: InvocationView, *, source_id: str | None = None
+    ) -> GrantReference | None: ...
 
-    async def begin_login(self, invocation: InvocationView) -> str: ...
+    async def begin_login(
+        self, invocation: InvocationView, *, source_id: str | None = None
+    ) -> str: ...
+
+    async def confirm_player_login(
+        self, invocation: InvocationView, session_id: str, confirmation: str
+    ) -> GrantReference: ...
 
     async def bind(
         self, invocation: InvocationView, identity: ResolvedIdentity
@@ -240,7 +286,29 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def exchange_player_fields(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> PlayerExchangeFieldsResult:
+        """Receive only the result shape selected by the host's granted issuer policy."""
+        ...
+
+    async def exchange_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> PlayerExchangeResult:
+        """Call the configured consenting issuer, comparing only an input fingerprint."""
+        ...
+
+    async def resolve_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> str:
+        """Resolve a digest-bound private account reference attested at owner login."""
+        ...
+
     async def fetch(self, request: HttpRequest) -> HttpResponse: ...
+
+    async def fetch_player(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation | None = None
+    ) -> HttpResponse: ...
 
     async def budget(self, source_id: str) -> HttpBudgetStatus:
         """Shared local rolling-hour wire-attempt budget, excluding cache hits."""

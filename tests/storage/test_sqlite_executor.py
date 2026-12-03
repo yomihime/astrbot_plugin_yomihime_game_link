@@ -91,7 +91,7 @@ class SQLiteExecutorTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             version = await self.executor.initialize()
-            self.assertEqual(version, 250)
+            self.assertEqual(version, 270)
             await self.executor.run_transaction(
                 lambda unit: _execute_statement(
                     unit, "CREATE TABLE worker_probe(value TEXT)"

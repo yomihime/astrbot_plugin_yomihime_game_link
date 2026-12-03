@@ -165,6 +165,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
             sys.meta_path.insert(0, BuildDependencyFinder())
             assert find_spec("yomihime_game_link_sdk") is None
+            assert find_spec("aiohttp") is None
             tool = runpy.run_path(str(root / "scripts" / "build_dashboard_zip.py"))
             initial_path = list(sys.path)
             with tool["_checkout_imports"]():
@@ -179,6 +180,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 assert "yomihime_game_link_sdk" not in sys.modules
                 assert not any(name.startswith("_ygl_release_build") for name in sys.modules)
             assert len(payloads) == 1
+            assert "aiohttp" not in sys.modules
             package_root, payload = payloads[0]
             assert package_root == root / "modules" / "ff14"
             assert {
@@ -652,7 +654,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_reused_sdk_wheel_still_requires_the_independent_pin(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-wheel-") as work:
             root = Path(work)
-            wheel = root / "yomihime_game_link_sdk-0.1.0a24-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
             wheel.write_bytes(b"not the reviewed wheel")
             output = root / "artifacts"
 
