@@ -1218,8 +1218,11 @@ class Grant:
     secret_ref: SecretRef | None
     status: GrantStatus
     expires_at: datetime | None = None
+    source_id: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_id is not None:
+            _manifest_identifier(self.source_id, "player authorization source")
         for field in ("grant_id", "principal_id", "account_id"):
             value = getattr(self, field)
             if (
@@ -1278,8 +1281,11 @@ class LoginSession:
     generation: int
     status: LoginSessionStatus
     expires_at: datetime
+    source_id: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_id is not None:
+            _manifest_identifier(self.source_id, "player authorization source")
         for field in ("session_id", "principal_id"):
             value = getattr(self, field)
             if (

@@ -170,6 +170,7 @@ class AuthorizationService:
         "_secret_store",
         "_secret_available",
         "_exchange_verifier",
+        "_player_verifiers",
         "_generations",
         "_current_sessions",
         "_session_conversations",
@@ -192,6 +193,7 @@ class AuthorizationService:
         principal_resolver: InvocationPrincipalResolver | None = None,
         secret_store: object | None = None,
         secret_available: SecretAvailability | None = None,
+        player_verifiers=None,
         exchange_verifier: Callable[..., Grant | Awaitable[Grant]] | None = None,
         max_generation_retries: int = 8,
         admission: AdmissionPort | None = None,
@@ -278,8 +280,11 @@ class AuthorizationService:
         self._secret_store = secret_store
         self._secret_available = secret_available
         self._exchange_verifier = exchange_verifier
-        self._generations: dict[tuple[str, str], int] = {}
-        self._current_sessions: dict[tuple[str, str], str] = {}
+        self._player_verifiers = dict(player_verifiers or {})
+        if self._player_verifiers and exchange_verifier is not None:
+            raise ValueError("ambiguous player credential authority")
+        self._generations: dict[tuple[str, str, str | None], int] = {}
+        self._current_sessions: dict[tuple[str, str, str | None], str] = {}
         self._session_conversations: dict[str, tuple[str, str]] = {}
         self._max_generation_retries = max_generation_retries
         self._admission = admission
@@ -381,25 +386,88 @@ class AuthorizationService:
         async with self._admission.mutation(owner):
             yield
 
-    async def begin_login(self, invocation: InvocationView) -> str:
+    def _player_verifier(self, source_id):
+        if type(source_id) is not str:
+            return None
+        return self._player_verifiers.get(source_id)
+
+    async def _login_source(self, invocation, source_id):
+        if source_id is None and not self._player_verifiers:
+            return None
+        if source_id is None and len(self._player_verifiers) == 1:
+            source_id = next(iter(self._player_verifiers))
+        verifier = self._player_verifier(source_id)
+        if (
+            verifier is None
+            or verifier.policy.module_id != invocation.module_id
+            or verifier.policy.capability_id != invocation.capability_id
+        ):
+            raise AuthorizationPermissionError()
+        await self._check_player_command(invocation)
+        return source_id
+
+    async def _check_player_command(self, invocation):
+        from ..yomihime_game_link_sdk.contexts import InvocationConversationKind
+        from ..yomihime_game_link_sdk.subscriptions import ConversationKind
+
+        if (
+            invocation.origin is not InvocationOrigin.COMMAND
+            or invocation.conversation_kind is not InvocationConversationKind.DIRECT
+            or invocation.parent_id is not None
+            or invocation.grant_id is not None
+            or self._conversation_repository is None
+        ):
+            raise AuthorizationPermissionError()
+        room = await self._conversation_repository.current(
+            invocation.adapter_id, invocation.conversation_id
+        )
+        if room is None or room.kind is not ConversationKind.DIRECT:
+            raise AuthorizationPermissionError()
+        self._check_live(invocation)
+
+    async def _require_no_legacy_player_grant(self, principal_id, module_id, source_id):
+        if source_id is None:
+            return
+        rows = await self._grants.list_for(principal_id, module_id)
+        for grant in rows:
+            if not isinstance(grant, Grant):
+                raise AuthorizationUnavailable("grant authority returned invalid state")
+            if (
+                grant.principal_id == principal_id
+                and grant.module_id == module_id
+                and grant.source_id is None
+                and grant.status is GrantStatus.ACTIVE
+                and (grant.expires_at is None or grant.expires_at > self._utc_now())
+            ):
+                raise AuthorizationConflict()
+
+    async def begin_login(self, invocation: InvocationView, *, source_id=None) -> str:
         """Start a new login generation and return only its opaque session id."""
 
         validate_contract(invocation)
         checked, principal_id, module_id = await self._scope(invocation)
         async with self._mutation(f"authorization-login:{module_id}"):
             self._check_live(checked)
-            return await self._begin_login_locked(checked, principal_id, module_id)
+            source = await self._login_source(checked, source_id)
+            await self._require_no_legacy_player_grant(principal_id, module_id, source)
+            self._check_live(checked)
+            return await self._begin_login_locked(
+                checked, principal_id, module_id, source
+            )
 
     async def _begin_login_locked(
-        self, checked: InvocationView, principal_id: str, module_id: str
+        self, checked: InvocationView, principal_id: str, module_id: str, source_id=None
     ) -> str:
         validate_contract(checked)
-        key = (principal_id, module_id)
+        key = (principal_id, module_id, source_id)
         expected = self._generations.get(key, 0)
         for _ in range(self._max_generation_retries):
             try:
                 session = await self._sessions.next_generation(
-                    principal_id, module_id, expected_generation=expected
+                    principal_id,
+                    module_id,
+                    expected_generation=expected,
+                    **({"source_id": source_id} if source_id is not None else {}),
                 )
             except RevisionConflict as error:
                 if error.resource != "login_session_generation":
@@ -417,6 +485,7 @@ class AuthorizationService:
                 session.principal_id != principal_id
                 or session.module_id != module_id
                 or session.status is not LoginSessionStatus.PENDING
+                or session.source_id != source_id
             ):
                 raise AuthorizationUnavailable("login session is invalid")
             self._check_live(checked)
@@ -495,11 +564,18 @@ class AuthorizationService:
         except Exception:
             return False
 
-    async def status_details(self, invocation: InvocationView) -> AuthorizationStatus:
+    async def status_details(
+        self, invocation: InvocationView, *, source_id=None
+    ) -> AuthorizationStatus:
         """Read current redacted login/grant status for a command invocation."""
 
         validate_contract(invocation)
         _, principal_id, module_id = await self._scope(invocation)
+        verifier = None
+        if source_id is not None:
+            verifier = self._player_verifier(
+                await self._login_source(invocation, source_id)
+            )
         try:
             grants = await self._grants.list_for(principal_id, module_id)
         except Exception:
@@ -510,9 +586,16 @@ class AuthorizationService:
                 raise AuthorizationUnavailable("grant authority returned invalid state")
             if grant.principal_id != principal_id or grant.module_id != module_id:
                 continue
+            if source_id is not None and grant.source_id not in (None, source_id):
+                continue
             matching.append(grant)
         login_status: LoginSessionStatus | None = None
-        session_id = self._current_sessions.get((principal_id, module_id))
+        pending_source = source_id
+        if pending_source is None and len(self._player_verifiers) == 1:
+            pending_source = next(iter(self._player_verifiers))
+        session_id = self._current_sessions.get(
+            (principal_id, module_id, pending_source)
+        )
         if session_id is not None:
             try:
                 session = await self._sessions.current(session_id)
@@ -527,7 +610,33 @@ class AuthorizationService:
                 continue
             if grant.expires_at is not None and grant.expires_at <= now:
                 continue
-            if await self._has_secret(grant):
+            if verifier is not None:
+                ref = grant.secret_ref
+                if (
+                    ref is None
+                    or ref.field != verifier.policy.field
+                    or verifier.policy.scope not in grant.scopes
+                    or self._secret_store is None
+                ):
+                    continue
+                try:
+                    ticket = await self._secret_store.read(
+                        ref,
+                        owner=SecretOwner(
+                            grant.principal_id,
+                            grant.module_id,
+                            ref.field,
+                            ref.operation_id,
+                        ),
+                    )
+                    verifier.grant_claims(grant, ticket.decode("ascii"))
+                    if await self._grants.current_grant(grant.grant_id) != grant:
+                        continue
+                except Exception:
+                    continue
+                self._check_live(invocation)
+                usable.append(grant)
+            elif await self._has_secret(grant):
                 usable.append(grant)
         # The repository permits one active owner/module grant. If legacy or
         # corrupt data violates that rule, fail closed instead of comparing
@@ -545,11 +654,13 @@ class AuthorizationService:
             None,
         )
 
-    async def status(self, invocation: InvocationView) -> GrantReference | None:
+    async def status(
+        self, invocation: InvocationView, *, source_id=None
+    ) -> GrantReference | None:
         """Return a current usable grant reference, never its secret."""
 
         validate_contract(invocation)
-        snapshot = await self.status_details(invocation)
+        snapshot = await self.status_details(invocation, source_id=source_id)
         return snapshot.grant if snapshot.grant_status is GrantStatus.ACTIVE else None
 
     async def require_current_grant(self, invocation: InvocationView) -> Grant:
@@ -871,7 +982,11 @@ class AuthorizationService:
         return current
 
     async def _verify_exchange(self, session: LoginSession, exchange: object) -> Grant:
-        verifier = self._exchange_verifier
+        verifier = (
+            self._player_verifier(session.source_id)
+            if session.source_id is not None
+            else self._exchange_verifier
+        )
         if verifier is None:
             raise AuthorizationPermissionError("authorization exchange is unverified")
         else:
@@ -898,7 +1013,7 @@ class AuthorizationService:
         from .player_issuer import BoundPlayerIssuer
         from .player_references import resolve_reference
 
-        verifier = self._exchange_verifier
+        verifier = self._player_verifier(source_id)
         if not isinstance(verifier, BoundPlayerIssuer) or self._secret_store is None:
             raise AuthorizationPermissionError()
         policy = verifier.policy
@@ -955,7 +1070,7 @@ class AuthorizationService:
         """Host-only projection from the same verifier used for player login."""
         from .player_issuer import BoundPlayerIssuer
 
-        verifier = self._exchange_verifier
+        verifier = self._player_verifier(policy.source_id)
         if not isinstance(verifier, BoundPlayerIssuer) or verifier.policy != policy:
             raise AuthorizationPermissionError()
         try:
@@ -970,7 +1085,7 @@ class AuthorizationService:
         from .player_delivery import obtain_material
         from .player_issuer import BoundPlayerIssuer
 
-        verifier = self._exchange_verifier
+        verifier = self._player_verifier(policy.source_id)
         if not isinstance(verifier, BoundPlayerIssuer) or verifier.policy != policy:
             raise SourceHttpError("credentials_unavailable")
         try:
@@ -991,39 +1106,32 @@ class AuthorizationService:
 
     async def confirm_player_login(self, invocation, session_id, confirmation):
         """Complete only a host-registered player issuer's direct root command."""
-        from ..yomihime_game_link_sdk.contexts import InvocationConversationKind
-        from ..yomihime_game_link_sdk.subscriptions import ConversationKind
         from .player_issuer import BoundPlayerIssuer
 
-        checked, _, module = await self._scope(invocation)
-        verifier = self._exchange_verifier
+        checked, principal, module = await self._scope(invocation)
+        await self._check_player_command(checked)
+        if type(session_id) is not str or not 1 <= len(session_id) <= 256:
+            raise AuthorizationPermissionError()
+        session = await self._sessions.current(session_id)
+        if (
+            session is None
+            or session.principal_id != principal
+            or session.module_id != module
+        ):
+            raise AuthorizationPermissionError()
+        verifier = self._player_verifier(session.source_id)
         if (
             not isinstance(verifier, BoundPlayerIssuer)
             or module != verifier.policy.module_id
             or checked.capability_id != verifier.policy.capability_id
-            or checked.conversation_kind is not InvocationConversationKind.DIRECT
-            or checked.origin is not InvocationOrigin.COMMAND
-            or checked.parent_id is not None
-            or checked.grant_id is not None
-            or self._conversation_repository is None
         ):
-            raise AuthorizationPermissionError()
-        room = await self._conversation_repository.current(
-            checked.adapter_id, checked.conversation_id
-        )
-        if room is None or room.kind is not ConversationKind.DIRECT:
             raise AuthorizationPermissionError()
         async with self._mutation(f"authorization-complete:{module}"):
             staged = []
 
             async def before_commit():
                 check, _, _ = await self._scope(checked)
-                room = await self._conversation_repository.current(
-                    check.adapter_id, check.conversation_id
-                )
-                if room is None or room.kind is not ConversationKind.DIRECT:
-                    raise AuthorizationPermissionError()
-                self._check_live(check)
+                await self._check_player_command(check)
 
             try:
                 return await self._complete_login_locked(
@@ -1094,7 +1202,7 @@ class AuthorizationService:
             or (generation is not None and generation != session.generation)
         ):
             raise LoginSessionExpired()
-        key = (principal_id, module_id)
+        key = (principal_id, module_id, session.source_id)
         if (
             self._current_sessions.get(key) != session.session_id
             or self._generations.get(key) != session.generation
@@ -1108,12 +1216,17 @@ class AuthorizationService:
             checked.conversation_id,
         ):
             raise AuthorizationPermissionError()
+        await self._require_no_legacy_player_grant(
+            principal_id, module_id, session.source_id
+        )
+        self._check_live(checked)
         grant = await self._verify_exchange(session, exchange)
         if staged is not None:
             staged.append(grant)
         if (
             grant.principal_id != principal_id
             or grant.module_id != module_id
+            or grant.source_id != session.source_id
             or grant.status is not GrantStatus.ACTIVE
             or not await self._has_secret(grant)
         ):
@@ -1130,10 +1243,13 @@ class AuthorizationService:
             session.generation,
             LoginSessionStatus.COMPLETED,
             session.expires_at,
+            session.source_id,
         )
         expected_grant_revision: int | None = None
         if existing is not None and (
-            existing.principal_id != principal_id or existing.module_id != module_id
+            existing.principal_id != principal_id
+            or existing.module_id != module_id
+            or existing.source_id != grant.source_id
         ):
             raise AuthorizationConflict()
 
@@ -1149,6 +1265,7 @@ class AuthorizationService:
                 grant.secret_ref,
                 grant.status,
                 grant.expires_at,
+                grant.source_id,
             )
         else:
             # A revoked grant remains the durable unique row for its account.
@@ -1169,6 +1286,7 @@ class AuthorizationService:
                 if item.principal_id == principal_id
                 and item.module_id == module_id
                 and item.account_id == grant.account_id
+                and item.source_id == grant.source_id
             ]
             if len(account_rows) > 1:
                 raise AuthorizationConflict()
@@ -1187,6 +1305,7 @@ class AuthorizationService:
                     grant.secret_ref,
                     grant.status,
                     grant.expires_at,
+                    grant.source_id,
                 )
             elif existing is not None:
                 raise AuthorizationConflict()
@@ -1213,8 +1332,10 @@ class AuthorizationService:
             not isinstance(persisted_session, LoginSession)
             or persisted_session.session_id != session.session_id
             or persisted_session.generation != session.generation
+            or persisted_session.source_id != session.source_id
             or persisted_session.status is not LoginSessionStatus.COMPLETED
             or not isinstance(persisted, Grant)
+            or persisted.source_id != session.source_id
             or persisted.status is not GrantStatus.ACTIVE
             or persisted.principal_id != principal_id
             or persisted.module_id != module_id
@@ -1277,7 +1398,7 @@ class AuthorizationService:
             or revoked.revision != current.revision + 1
         ):
             raise AuthorizationUnavailable("grant authority returned invalid state")
-        key = (principal_id, module_id)
+        key = (principal_id, module_id, current.source_id)
         session_id = self._current_sessions.pop(key, None)
         if session_id is not None:
             self._session_conversations.pop(session_id, None)

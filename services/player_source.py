@@ -202,7 +202,8 @@ class PlayerReadPolicy:
             except AuthorizationError:
                 raise SourceHttpError("credentials_unavailable") from None
             if (
-                self.scope not in grant.scopes
+                grant.source_id not in (None, self.source_id)
+                or self.scope not in grant.scopes
                 or not grant.secret_ref
                 or grant.secret_ref.field != self.field
             ):

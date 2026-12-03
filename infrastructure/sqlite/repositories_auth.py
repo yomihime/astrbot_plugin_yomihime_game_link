@@ -86,6 +86,7 @@ def _grant(row: sqlite3.Row) -> Grant:
         secret,
         GrantStatus(row["status"]),
         _datetime(row["expires_at"]),
+        row["source_id"] or None,
     )
 
 
@@ -97,6 +98,7 @@ def _session(row: sqlite3.Row) -> LoginSession:
         int(row["generation"]),
         LoginSessionStatus(row["status"]),
         _datetime(row["expires_at"]),
+        row["source_id"] or None,
     )
 
 
@@ -200,6 +202,7 @@ class SQLiteGrantStore:
                     grant.secret_ref,
                     GrantStatus.EXPIRED,
                     grant.expires_at,
+                    grant.source_id,
                 )
             return grant
 
@@ -283,6 +286,7 @@ class SQLiteGrantStore:
             grant.secret_ref,
             grant.status,
             grant.expires_at,
+            grant.source_id,
         )
         ref = grant.secret_ref
         return (
@@ -321,9 +325,10 @@ class SQLiteGrantStore:
         current = _grant(row)
         if current.revision != expected_revision:
             raise RevisionConflict("grant", expected_revision, current.revision)
-        if (grant.principal_id, grant.module_id) != (
+        if (grant.principal_id, grant.module_id, grant.source_id) != (
             current.principal_id,
             current.module_id,
+            current.source_id,
         ):
             raise ValueError("grant owner cannot change")
         if require_exact_grant and current != grant:
@@ -348,6 +353,7 @@ class SQLiteGrantStore:
             current.secret_ref,
             GrantStatus.REVOKED,
             current.expires_at,
+            current.source_id,
         )
         params = SQLiteGrantStore._grant_params(revoked)
         cursor = unit.execute(
@@ -361,8 +367,8 @@ class SQLiteGrantStore:
             raise RevisionConflict("grant", expected_revision, current.revision)
         unit.execute(
             "UPDATE login_sessions SET status='cancelled' WHERE principal_id=? "
-            "AND module_id=? AND status='pending'",
-            (current.principal_id, current.module_id),
+            "AND module_id=? AND source_id=? AND status='pending'",
+            (current.principal_id, current.module_id, current.source_id or ""),
         )
         return revoked
 
@@ -378,9 +384,9 @@ class SQLiteGrantStore:
                 unit.execute(
                     "INSERT INTO grants (grant_id, revision, principal_id, module_id, account_id, "
                     "scopes_json, secret_token, secret_principal_id, secret_module_id, "
-                    "secret_field, secret_operation_id, status, expires_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    params,
+                    "secret_field, secret_operation_id, status, expires_at, source_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (*params, grant.source_id or ""),
                 )
             except sqlite3.IntegrityError as exc:
                 if "unique" in str(exc).lower() or "primary key" in str(exc).lower():
@@ -408,9 +414,10 @@ class SQLiteGrantStore:
             current = _grant(row)
             if current.revision != expected_revision:
                 raise RevisionConflict("grant", expected_revision, current.revision)
-            if (grant.principal_id, grant.module_id) != (
+            if (grant.principal_id, grant.module_id, grant.source_id) != (
                 current.principal_id,
                 current.module_id,
+                current.source_id,
             ):
                 raise ValueError("grant owner cannot change")
             desired = Grant(
@@ -423,6 +430,7 @@ class SQLiteGrantStore:
                 grant.secret_ref,
                 status or grant.status,
                 grant.expires_at,
+                grant.source_id,
             )
             params = self._grant_params(desired)
             cursor = unit.execute(
@@ -484,6 +492,7 @@ class SQLiteLoginSessionRepository:
                     session.generation,
                     LoginSessionStatus.EXPIRED,
                     session.expires_at,
+                    session.source_id,
                 )
             return session
 
@@ -492,7 +501,12 @@ class SQLiteLoginSessionRepository:
         )
 
     async def next_generation(
-        self, principal_id: str, module_id: str, *, expected_generation: int
+        self,
+        principal_id: str,
+        module_id: str,
+        *,
+        expected_generation: int,
+        source_id: str | None = None,
     ) -> LoginSession:
         _bounded(principal_id, "principal_id")
         _module_id(module_id)
@@ -520,8 +534,8 @@ class SQLiteLoginSessionRepository:
 
             expiry += timedelta(minutes=10)
             unit.execute(
-                "UPDATE login_sessions SET status='cancelled' WHERE principal_id=? AND module_id=? AND status='pending'",
-                (principal_id, module_id),
+                "UPDATE login_sessions SET status='cancelled' WHERE principal_id=? AND module_id=? AND source_id=? AND status='pending'",
+                (principal_id, module_id, source_id or ""),
             )
             session = LoginSession(
                 session_id,
@@ -530,9 +544,10 @@ class SQLiteLoginSessionRepository:
                 generation,
                 LoginSessionStatus.PENDING,
                 expiry,
+                source_id,
             )
             unit.execute(
-                "INSERT INTO login_sessions(session_id,principal_id,module_id,generation,status,expires_at) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO login_sessions(session_id,principal_id,module_id,generation,status,expires_at,source_id) VALUES(?,?,?,?,?,?,?)",
                 (
                     session.session_id,
                     session.principal_id,
@@ -540,6 +555,7 @@ class SQLiteLoginSessionRepository:
                     session.generation,
                     session.status.value,
                     _iso(session.expires_at),
+                    session.source_id or "",
                 ),
             )
             return session
@@ -558,6 +574,7 @@ class SQLiteLoginSessionRepository:
             session.generation,
             session.status,
             session.expires_at,
+            session.source_id,
         )
         if (
             isinstance(expected_generation, bool)
@@ -575,7 +592,7 @@ class SQLiteLoginSessionRepository:
                 if expected_generation != 0 or session.generation != 1:
                     raise RevisionConflict("login_session", expected_generation, 0)
                 unit.execute(
-                    "INSERT INTO login_sessions(session_id,principal_id,module_id,generation,status,expires_at) VALUES(?,?,?,?,?,?)",
+                    "INSERT INTO login_sessions(session_id,principal_id,module_id,generation,status,expires_at,source_id) VALUES(?,?,?,?,?,?,?)",
                     (
                         session.session_id,
                         session.principal_id,
@@ -583,6 +600,7 @@ class SQLiteLoginSessionRepository:
                         session.generation,
                         session.status.value,
                         _iso(session.expires_at),
+                        session.source_id or "",
                     ),
                 )
                 return session, False
@@ -595,12 +613,13 @@ class SQLiteLoginSessionRepository:
             if (
                 row["principal_id"] != session.principal_id
                 or row["module_id"] != session.module_id
+                or row["source_id"] != (session.source_id or "")
             ):
                 raise ValueError("login session owner cannot change")
             latest = unit.execute(
                 "SELECT COALESCE(MAX(generation), 0) AS generation FROM login_sessions "
-                "WHERE principal_id=? AND module_id=?",
-                (row["principal_id"], row["module_id"]),
+                "WHERE principal_id=? AND module_id=? AND source_id=?",
+                (row["principal_id"], row["module_id"], row["source_id"]),
             ).fetchone()
             if int(latest["generation"]) != actual:
                 raise RevisionConflict(
@@ -636,6 +655,7 @@ class SQLiteLoginSessionRepository:
                     session.generation,
                     LoginSessionStatus.EXPIRED,
                     persisted_expiry,
+                    session.source_id,
                 )
                 return expired, True
             if (
@@ -679,8 +699,15 @@ class SQLiteLoginSessionRepository:
 
         def _worker(unit):
             unit.execute(
-                "UPDATE login_sessions SET status='cancelled' WHERE principal_id=? AND module_id=? AND status='pending' AND generation<>?",
-                (principal_id, module_id, generation),
+                "UPDATE login_sessions SET status='cancelled' WHERE principal_id=? AND module_id=? AND status='pending' AND generation<>? AND source_id=COALESCE((SELECT source_id FROM login_sessions WHERE principal_id=? AND module_id=? AND generation=?),'')",
+                (
+                    principal_id,
+                    module_id,
+                    generation,
+                    principal_id,
+                    module_id,
+                    generation,
+                ),
             )
 
         return await self.database.executor.run_transaction(
@@ -759,6 +786,7 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
             session.generation,
             session.status,
             session.expires_at,
+            session.source_id,
         )
         grant = Grant(
             grant.grant_id,
@@ -770,6 +798,7 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
             grant.secret_ref,
             grant.status,
             grant.expires_at,
+            grant.source_id,
         )
         if (
             isinstance(expected_generation, bool)
@@ -793,9 +822,10 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
             raise RevisionConflict("grant", 1, grant.revision)
         if grant.status is not GrantStatus.ACTIVE:
             raise ValueError("active grant is required")
-        if (grant.principal_id, grant.module_id) != (
+        if (grant.principal_id, grant.module_id, grant.source_id) != (
             session.principal_id,
             session.module_id,
+            session.source_id,
         ):
             raise ValueError("grant owner does not match login session")
 
@@ -819,12 +849,18 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
             if (
                 persisted["principal_id"] != session.principal_id
                 or persisted["module_id"] != session.module_id
+                or persisted["source_id"] != (session.source_id or "")
+                or grant.source_id != session.source_id
             ):
                 raise ValueError("login session owner cannot change")
             latest = unit.execute(
                 "SELECT COALESCE(MAX(generation), 0) AS generation "
-                "FROM login_sessions WHERE principal_id=? AND module_id=?",
-                (persisted["principal_id"], persisted["module_id"]),
+                "FROM login_sessions WHERE principal_id=? AND module_id=? AND source_id=?",
+                (
+                    persisted["principal_id"],
+                    persisted["module_id"],
+                    persisted["source_id"],
+                ),
             ).fetchone()
             latest_generation = int(latest["generation"])
             if latest_generation != expected_generation:
@@ -845,21 +881,33 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
                 )
 
             grant_params = self._grant_params(grant)
+            # Preserve the legacy owner-wide exclusion for unclassified grants.
+            # Scoped issuers have one current account per approved source.
+            source = grant.source_id or ""
+            active = unit.execute(
+                "SELECT revision FROM grants WHERE principal_id=? AND module_id=? "
+                "AND (source_id=? OR source_id='' OR ?='') AND grant_id<>? "
+                "AND status='active' AND (expires_at IS NULL OR expires_at>?)",
+                (
+                    grant.principal_id,
+                    grant.module_id,
+                    source,
+                    source,
+                    grant.grant_id,
+                    _iso(now),
+                ),
+            ).fetchone()
+            if active is not None:
+                raise RevisionConflict(
+                    "grant", expected_grant_revision or 0, int(active["revision"])
+                )
             if expected_grant_revision is None:
-                active = unit.execute(
-                    "SELECT grant_id, revision FROM grants WHERE principal_id=? "
-                    "AND module_id=? AND status='active' "
-                    "AND (expires_at IS NULL OR expires_at>?)",
-                    (grant.principal_id, grant.module_id, _iso(now)),
-                ).fetchone()
-                if active is not None:
-                    raise RevisionConflict("grant", 0, int(active["revision"]))
                 unit.execute(
                     "INSERT INTO grants (grant_id, revision, principal_id, module_id, account_id, "
                     "scopes_json, secret_token, secret_principal_id, secret_module_id, "
-                    "secret_field, secret_operation_id, status, expires_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    grant_params,
+                    "secret_field, secret_operation_id, status, expires_at, source_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (*grant_params, grant.source_id or ""),
                 )
             else:
                 current_row = unit.execute(
@@ -872,9 +920,10 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
                     raise RevisionConflict(
                         "grant", expected_grant_revision, current.revision
                     )
-                if (current.principal_id, current.module_id) != (
+                if (current.principal_id, current.module_id, current.source_id) != (
                     grant.principal_id,
                     grant.module_id,
+                    grant.source_id,
                 ):
                     raise ValueError("grant owner cannot change")
                 reauthorizing_revoked = current.status is GrantStatus.REVOKED
@@ -932,6 +981,7 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
                 expected_generation,
                 LoginSessionStatus.COMPLETED,
                 persisted_expiry,
+                session.source_id,
             )
             return completed_session, grant
 

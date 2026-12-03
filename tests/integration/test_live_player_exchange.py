@@ -53,6 +53,7 @@ class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.issuer = peer.config.verifier(self.store, self.grants)
         session = SimpleNamespace(
+            source_id=policy.source_id,
             module_id=policy.module_id,
             principal_id="alice",
             session_id=secrets.token_hex(16),
@@ -69,7 +70,9 @@ class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
             return await self.grants.current_grant(self.grant.grant_id)
 
         self.auth = SimpleNamespace(
-            _exchange_verifier=self.issuer,
+            _player_verifier=lambda source: self.issuer
+            if source == policy.source_id
+            else None,
             _secret_store=self.store,
             _grants=self.grants,
             require_player_read_grant=current,
@@ -116,9 +119,7 @@ class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(asyncio.CancelledError),
         ):
             await self.run_exchange()
-        self.auth._exchange_verifier = self.issuer.config.verifier(
-            self.store, self.grants
-        )
+        self.issuer = self.issuer.config.verifier(self.store, self.grants)
         self.assertEqual((await self.run_exchange()).reference, self.reference)
         self.assertEqual(self.issued, 1)
 

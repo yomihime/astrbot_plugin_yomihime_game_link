@@ -152,7 +152,7 @@ async def exchange(
     from .authorization import AuthorizationPermissionError
     from .player_issuer import BoundPlayerIssuer
 
-    verifier = auth._exchange_verifier
+    verifier = auth._player_verifier(source_id)
     if not isinstance(verifier, BoundPlayerIssuer) or auth._secret_store is None:
         raise AuthorizationPermissionError()
     policy = verifier.policy

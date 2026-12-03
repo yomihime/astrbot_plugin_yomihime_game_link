@@ -26,6 +26,7 @@ class PlayerPeer:
     def __init__(self, policy, reply, material):
         self.policy, self.reply, self.material = policy, reply, material
         self.codes = {}
+        self.login_attempts = []
         self.pending = {}
         self.receipts = []
         self.key = ed25519.Ed25519PrivateKey.generate()
@@ -49,6 +50,7 @@ class PlayerPeer:
 
     async def login(self, request):
         form = await request.post()
+        self.login_attempts.append(True)
         value = self.codes.pop(form.get("code"), None)
         if (
             value is None
@@ -206,6 +208,7 @@ async def player_peer(
     issuer_host="identity.example.test",
     peer_class=PlayerPeer,
     configure_app=None,
+    local_routes=None,
 ):
     hosts = {issuer_host, policy.host}
     peer = peer_class(policy, reply, material)
@@ -259,14 +262,22 @@ async def player_peer(
         await site.start()
         port = runner.addresses[0][1]
 
+        if local_routes is not None:
+            for host in hosts:
+                if host in local_routes:
+                    raise ValueError("duplicate test issuer or host")
+                local_routes[host] = (port, certfile)
+            for _, public_cert in local_routes.values():
+                client.load_verify_locations(cafile=str(public_cert))
+
         async def resolve(connector, host, port_arg, traces=None):
-            if host not in hosts:
+            if host not in (local_routes if local_routes is not None else hosts):
                 raise AssertionError("unexpected test origin")
             return [
                 dict(
                     hostname=host,
                     host="127.0.0.1",
-                    port=port,
+                    port=local_routes[host][0] if local_routes is not None else port,
                     family=socket.AF_INET,
                     proto=socket.IPPROTO_TCP,
                     flags=0,

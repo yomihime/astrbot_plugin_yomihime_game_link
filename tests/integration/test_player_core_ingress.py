@@ -34,7 +34,9 @@ def synthetic_roles(count):
 class CoreIngress(unittest.IsolatedAsyncioTestCase):
     enable = minimal.MinimalFormalChainTests.enable
 
-    async def prepare(self, transform=probe, issuer=None, transport_override=None):
+    async def prepare(
+        self, transform=probe, issuer=None, transport_override=None, *, other_issuers=()
+    ):
         tmp = self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd()))
         root = Path(tmp)
         pkg = root / "extensions/minimal"
@@ -53,6 +55,17 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 data["modules"][0]["capabilities"][0]["required_sources"] = [
                     issuer.policy.source_id
                 ]
+            for additional in other_issuers:
+                data["modules"][0]["sources"].append(
+                    dict(
+                        data["modules"][0]["sources"][0],
+                        source_id=additional.policy.source_id,
+                        host=additional.policy.host,
+                    )
+                )
+                data["modules"][0]["capabilities"][0]["required_sources"].append(
+                    additional.policy.source_id
+                )
             if getattr(issuer.policy.delivery, "session_path", None) or getattr(
                 issuer.policy.delivery, "exchange_path", None
             ):
@@ -96,9 +109,12 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
         from yomihime_game_link_sdk.services import CapabilityHealth, HealthStatus
 
         async def source_health(module, source):
-            self.assertEqual(
-                (module, source),
-                (OWNER, issuer.policy.source_id if issuer else "catalog"),
+            self.assertEqual(module, OWNER)
+            self.assertIn(
+                source,
+                {i.policy.source_id for i in ((issuer,) + other_issuers)}
+                if issuer
+                else {"catalog"},
             )
             return CapabilityHealth(HealthStatus.AVAILABLE)
 
@@ -128,13 +144,14 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
             pump_interval=3600,
             cleanup_timeout=1,
             managed_module_owners={OWNER},
-            player_issuers=(issuer,) if issuer else (),
+            player_issuers=(issuer,) + other_issuers if issuer else (),
             player_read_policies=(
                 issuer.policy
                 if issuer
                 else PlayerReadPolicy(
                     OWNER, "catalog", "source.example.test", "/profile", "status"
                 ),
+                *(i.policy for i in other_issuers),
             ),
         )
 

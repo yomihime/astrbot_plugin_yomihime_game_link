@@ -1852,7 +1852,12 @@ class LoginSessionRepository(Protocol):
     async def current(self, session_id: str) -> LoginSession | None: ...
 
     async def next_generation(
-        self, principal_id: str, module_id: str, *, expected_generation: int
+        self,
+        principal_id: str,
+        module_id: str,
+        *,
+        expected_generation: int,
+        source_id: str | None = None,
     ) -> LoginSession: ...
 
     async def save(

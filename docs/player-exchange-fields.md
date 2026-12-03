@@ -1,5 +1,7 @@
 # Confirmed player exchange fields
 
+Modules that serve independently authorized sources can bind a login session to a specific issuer before confirming it. See [selecting a player issuer](player-issuer-selection.md).
+
 A trusted deployment can register a cooperating HTTPS issuer to return several private references in one confirmed exchange. A module calls `scope.http.exchange_player_fields(source_id, *, account_id, kind, input_sha256)` from its bound private owner command with write access. The caller supplies the fingerprint of its current input. Core chooses the registered issuer and validates the private grant, account, authorized fingerprint and source. The operation does not return the stored issuer ticket, Cookie or signing material.
 
 ```python

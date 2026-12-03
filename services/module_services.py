@@ -468,13 +468,15 @@ class _AccountOperations(AccountOperations):
         self._bindings = bindings
         self._authorization = authorization
 
-    async def status(self, invocation: InvocationView) -> GrantReference | None:
+    async def status(
+        self, invocation: InvocationView, *, source_id=None
+    ) -> GrantReference | None:
         validate_contract(invocation)
-        return await self._authorization.status(invocation)
+        return await self._authorization.status(invocation, source_id=source_id)
 
-    async def begin_login(self, invocation: InvocationView) -> str:
+    async def begin_login(self, invocation: InvocationView, *, source_id=None) -> str:
         validate_contract(invocation)
-        return await self._authorization.begin_login(invocation)
+        return await self._authorization.begin_login(invocation, source_id=source_id)
 
     async def confirm_player_login(self, invocation, session_id, confirmation):
         return await self._authorization.confirm_player_login(
@@ -554,13 +556,13 @@ class _BoundAccountOperations(AccountOperations):
         _account_output(name, result)
         return result
 
-    async def status(self, invocation: InvocationView):
+    async def status(self, invocation: InvocationView, *, source_id=None):
         proof(validate_contract, invocation)
-        return await self._call("status", invocation)
+        return await self._call("status", invocation, source_id=source_id)
 
-    async def begin_login(self, invocation: InvocationView):
+    async def begin_login(self, invocation: InvocationView, *, source_id=None):
         proof(validate_contract, invocation)
-        return await self._call("begin_login", invocation)
+        return await self._call("begin_login", invocation, source_id=source_id)
 
     @public_boundary("service")
     async def confirm_player_login(self, invocation, session_id, confirmation):
@@ -2137,10 +2139,12 @@ class ModuleServicesFactory:
         if issuers and exchange_verifier is not None:
             raise ValueError("ambiguous player credential authority")
         if any(i.policy not in player_policies for i in issuers) or len(
-            {i.policy.module_id for i in issuers}
+            {(i.policy.module_id, i.policy.source_id) for i in issuers}
         ) != len(issuers):
             raise ValueError("player issuer needs one approved module policy")
-        self._player_issuers = {i.policy.module_id: i for i in issuers}
+        self._player_issuers = {
+            (i.policy.module_id, i.policy.source_id): i for i in issuers
+        }
         self._exchange_verifier = exchange_verifier
         self._caller_issuer = _IssuerCallerCapabilityIssuer(issuer, registry)
         self._service_lifetimes: WeakSet[_ServiceLifetime] = WeakSet()
@@ -2214,13 +2218,14 @@ class ModuleServicesFactory:
             principal_resolver=self._principal_resolver,
             secret_store=self._repositories.secret_store,
             secret_available=self._secret_available,
-            exchange_verifier=(
-                self._player_issuers[module_id].verifier(
+            exchange_verifier=self._exchange_verifier,
+            player_verifiers={
+                source: issuer.verifier(
                     self._repositories.secret_store, self._repositories.authorization
                 )
-                if module_id in self._player_issuers
-                else self._exchange_verifier
-            ),
+                for (module, source), issuer in self._player_issuers.items()
+                if module == module_id
+            },
             admission=self._lifecycle.admission,
             now=self._utc_clock,
         )
@@ -2376,13 +2381,13 @@ class ModuleServicesFactory:
                 for (module, source), policy in self._player_read_policies.items()
                 if module == module_id
             }
-            issuer = self._player_issuers.get(module_id)
-            if issuer is not None and not any(
-                cap.capability_id == issuer.policy.capability_id
-                and cap.privacy_floor is PrivacyFloor.OWNER
-                for cap in manifest.capabilities
-            ):
-                raise ValueError("player issuer requires an owner capability")
+            for (module, source), issuer in self._player_issuers.items():
+                if module == module_id and not any(
+                    cap.capability_id == issuer.policy.capability_id
+                    and cap.privacy_floor is PrivacyFloor.OWNER
+                    for cap in manifest.capabilities
+                ):
+                    raise ValueError("player issuer requires an owner capability")
             if player.keys() - {source.source_id for source in effective_sources}:
                 raise ValueError("missing declared player source")
             effective_sources = tuple(

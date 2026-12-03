@@ -90,7 +90,8 @@ class BoundPlayerIssuer:
     async def __call__(self, session, confirmation):
         cfg = self.config
         if (
-            session.module_id != self.policy.module_id
+            session.source_id != self.policy.source_id
+            or session.module_id != self.policy.module_id
             or type(confirmation) is not str
             or not re.fullmatch(r"[A-Za-z0-9_-]{20,160}", confirmation)
         ):
@@ -217,7 +218,10 @@ class BoundPlayerIssuer:
         if not nonce or not re.fullmatch(r"[a-f0-9]{32}", attempt):
             raise ValueError("invalid player credential ownership")
         claims = self._verified_claims(token, nonce)
-        if claims["sub"] != grant.account_id:
+        if (
+            grant.source_id not in (None, self.policy.source_id)
+            or claims["sub"] != grant.account_id
+        ):
             raise ValueError("invalid player credential ownership")
         return claims
 
@@ -240,6 +244,7 @@ class BoundPlayerIssuer:
                 receipt.secret_ref,
                 GrantStatus.ACTIVE,
                 datetime.fromtimestamp(claims["exp"], UTC),
+                self.policy.source_id,
             )
         except BaseException as failure:
             await self.recover_failed_attempt(owner, failure)
