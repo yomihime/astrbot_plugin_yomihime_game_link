@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_WHEEL_SHA256 = (
-    "42de9118e361b0e4c8a0c74f01b9cd32e709e6eaa68e28c1dd06820c2c824291"
+    "cda3ea947ffc36c17aa137f1ad65b4039a8d48c0d996d5358c00c43ffb68a999"
 )
 
 
