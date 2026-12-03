@@ -8,8 +8,6 @@ import secrets
 import time
 from dataclasses import dataclass
 
-import aiohttp
-
 from ..infrastructure.http import CredentialLease
 from ..yomihime_game_link_sdk.services import PlayerReadExpectation
 from .player_fields import PlayerExchangeSchema
@@ -226,6 +224,8 @@ async def obtain_material(
     config, grant, token, path, query, expected, check, *, enrolled=None
 ):
     """Obtain one request's material from the resource server over verified TLS."""
+    import aiohttp
+
     nonce = secrets.token_urlsafe(32)
     target = {
         "nonce": nonce,
