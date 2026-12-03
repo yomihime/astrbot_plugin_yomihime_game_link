@@ -1217,7 +1217,14 @@ class _BoundResources:
 
 
 class _BoundHttp:
-    __slots__ = ("__http", "__check_sync", "__check", "__read_only", "__player")
+    __slots__ = (
+        "__http",
+        "__check_sync",
+        "__check",
+        "__read_only",
+        "__player",
+        "__references",
+    )
 
     def __init__(
         self,
@@ -1226,9 +1233,11 @@ class _BoundHttp:
         check: Callable[[], Awaitable[None]],
         read_only: bool = False,
         player=None,
+        references=None,
     ) -> None:
         object.__setattr__(self, "_BoundHttp__http", http)
         object.__setattr__(self, "_BoundHttp__player", player)
+        object.__setattr__(self, "_BoundHttp__references", references)
         object.__setattr__(self, "_BoundHttp__read_only", read_only)
         object.__setattr__(self, "_BoundHttp__check_sync", check_sync)
         object.__setattr__(self, "_BoundHttp__check", check)
@@ -1236,6 +1245,22 @@ class _BoundHttp:
     @public_boundary("service")
     async def fetch(self, request: HttpRequest) -> HttpResponse:
         return await self.__fetch(request, player=None)
+
+    @public_boundary("service")
+    async def resolve_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> str:
+        if self.__references is None:
+            raise SourceHttpError("request_rejected")
+        await self.__check()
+        try:
+            result = await self.__references(
+                source_id, account_id=account_id, kind=kind, input_sha256=input_sha256
+            )
+        except PermissionError:
+            raise SourceHttpError("credentials_unavailable") from None
+        self.__check_sync()
+        return result
 
     @public_boundary("service")
     async def fetch_player(
@@ -1246,12 +1271,17 @@ class _BoundHttp:
         ):
             raise SourceHttpError("request_rejected")
         if expected is not None:
+            try:
+                validate_contract(expected)
+            except (TypeError, ValueError):
+                raise SourceHttpError("request_rejected") from None
             expected = PlayerReadExpectation(
                 expected.account_id,
                 expected.credential_sha256,
                 expected.role_id,
                 expected.region,
                 expected.form_choice,
+                expected.application_sha256,
             )
         return await self.__fetch(
             request, player=lambda policy, req: self.__player(policy, req, expected)
@@ -1824,6 +1854,17 @@ class InvocationServiceBinder:
             if is_job
             else self._lifecycle.scope(module.module_id)
         )
+
+        async def resolve_reference(source_id, **fields):
+            if (
+                type(source_id) is not str
+                or source_id not in owner_capability.required_sources
+            ):
+                raise SourceHttpError("request_rejected")
+            return await self._authorization.resolve_player_reference(
+                invocation, source_id, **fields
+            )
+
         bound = _InvocationServices(
             invocation=invocation,
             message=_BoundMessage(self._issuer, invocation, check_sync, check),
@@ -1856,6 +1897,9 @@ class InvocationServiceBinder:
                 check_sync,
                 check,
                 read_only=is_job,
+                references=resolve_reference
+                if is_owner and owner_capability.effect is CapabilityEffect.WRITE
+                else None,
                 player=lambda policy, request, expected: policy.acquire(
                     invocation,
                     request,

@@ -95,6 +95,7 @@ class PlayerReadExpectation:
     role_id: str | None = field(default=None, repr=False)
     region: str | None = field(default=None, repr=False)
     form_choice: str | None = field(default=None, repr=False)
+    application_sha256: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +256,12 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def resolve_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> str:
+        """Resolve a digest-bound private account reference attested at owner login."""
+        ...
+
     async def fetch(self, request: HttpRequest) -> HttpResponse: ...
 
     async def fetch_player(

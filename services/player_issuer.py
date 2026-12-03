@@ -193,6 +193,10 @@ class BoundPlayerIssuer:
             not self.policy.delivery or "role_id" in claims or "region" in claims
         ):
             self.policy.role_query.from_claims(claims)
+        if getattr(self.policy.delivery, "issuer_references", False) is True:
+            from .player_references import issuer_references
+
+            issuer_references(claims)
         return claims
 
     def grant_claims(self, grant, token):

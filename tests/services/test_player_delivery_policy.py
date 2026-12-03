@@ -7,6 +7,7 @@ from ygl_test_subject.services.player_delivery import (
     PlayerDelivery,
 )
 from ygl_test_subject.services.player_issuer import PlayerTicketIssuer
+from ygl_test_subject.services.player_references import resolve_reference
 from ygl_test_subject.services.player_source import PlayerReadPolicy, PlayerRoleQuery
 
 from yomihime_game_link_sdk import PlayerReadExpectation
@@ -64,6 +65,84 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
         ):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 replace(issuer, delivery_endpoint=url)
+
+    def test_private_reference_is_subject_operation_and_input_bound(self):
+        session = "ygls1_" + "1" * 64
+        cookie = "yglc1_" + "2" * 64
+        ticket_input = hashlib.sha256(b"fixture ticket").hexdigest()
+        session_input = hashlib.sha256(b"fixture session").hexdigest()
+        claims = {
+            "sub": "19",
+            "private_references": {
+                "ticket_sha256": ticket_input,
+                "session_sha256": session_input,
+                "session": session,
+                "cookie": cookie,
+            },
+        }
+        self.assertEqual(
+            resolve_reference(claims, "19", "session", ticket_input), session
+        )
+        self.assertEqual(
+            resolve_reference(claims, "19", "cookie", session_input), cookie
+        )
+        self.assertEqual(
+            resolve_reference(
+                claims, "19", "cookie", hashlib.sha256(session.encode()).hexdigest()
+            ),
+            cookie,
+        )
+        for target in (
+            ("20", "session", ticket_input),
+            ("19", "cookie", ticket_input),
+            ("19", "session", session_input),
+            ("19", "other", session_input),
+        ):
+            with self.subTest(target=target[:2]), self.assertRaises(ValueError):
+                resolve_reference(claims, *target)
+        with self.assertRaises(ValueError):
+            resolve_reference({"sub": "19"}, "19", "cookie", session_input)
+        with self.assertRaises(ValueError):
+            resolve_reference(
+                {
+                    **claims,
+                    "private_references": {
+                        **claims["private_references"],
+                        "cookie": "raw",
+                    },
+                },
+                "19",
+                "cookie",
+                session_input,
+            )
+        self.assertNotEqual(
+            self.policy.scope,
+            replace(
+                self.policy, delivery=replace(self.delivery, issuer_references=True)
+            ).scope,
+        )
+
+    def test_application_comparison_requires_destination_profile(self):
+        digest = hashlib.sha256(b"fixture credential").hexdigest()
+        expectation = PlayerReadExpectation("19", digest, application_sha256="0" * 64)
+        claims = {"sub": "19", "credential_sha256": digest}
+        with self.assertRaises(ValueError):
+            self.delivery.query(self.policy, "/account", expectation, claims)
+        configured = replace(
+            self.delivery,
+            account_headers=PlayerApplicationHeaders((("User-Agent", "Sample"),)),
+        )
+        self.assertEqual(
+            configured.query(self.policy, "/account", expectation, claims),
+            (("uid", "19"),),
+        )
+        with self.assertRaises(ValueError):
+            configured.query(
+                self.policy,
+                "/account",
+                replace(expectation, application_sha256="bad"),
+                claims,
+            )
 
     def test_only_bounded_application_fields_and_values_are_accepted(self):
         allowed = (

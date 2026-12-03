@@ -205,6 +205,11 @@ class PlayerAccountForm:
         return choices
 
     def query(self, policy, path, expected, claims):
+        if (
+            type(expected) is PlayerReadExpectation
+            and expected.application_sha256 is not None
+        ):
+            raise ValueError("unexpected application profile for a form")
         resource = self.resource(path)
         if resource:
             return resource.query(expected, claims)

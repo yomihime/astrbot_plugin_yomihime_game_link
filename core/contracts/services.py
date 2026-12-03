@@ -48,6 +48,7 @@ from ...yomihime_game_link_sdk.services import ModuleHandlers as ModuleHandlers
 from ...yomihime_game_link_sdk.services import ModuleInstance as ModuleInstance
 from ...yomihime_game_link_sdk.services import ModuleRecords as ModuleRecords
 from ...yomihime_game_link_sdk.services import ModuleServices as ModuleServices
+from ...yomihime_game_link_sdk.services import PlayerReadExpectation as PlayerReadExpectation
 from ...yomihime_game_link_sdk.services import ResolvedIdentity as ResolvedIdentity
 from ...yomihime_game_link_sdk.services import ResourceAccess as ResourceAccess
 from ...yomihime_game_link_sdk.services import ResourceCacheStats as ResourceCacheStats
@@ -258,6 +259,18 @@ def _safe_http_headers(headers: Mapping[str, str], *, response: bool = False):
         )
         raise ValueError(message)
     return result
+
+
+def check_PlayerReadExpectation(self) -> None:
+    """Policy-level grant matching follows the canonical DTO shape check."""
+    if type(self.credential_sha256) is not str or any(
+        value is not None and type(value) is not str
+        for value in (
+            self.account_id, self.role_id, self.region, self.form_choice,
+            self.application_sha256,
+        )
+    ):
+        raise TypeError("invalid player expectation fields")
 
 
 def check_HttpRequest(self) -> None:

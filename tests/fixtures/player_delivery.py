@@ -205,6 +205,7 @@ async def player_peer(
     material=None,
     issuer_host="identity.example.test",
     peer_class=PlayerPeer,
+    configure_app=None,
 ):
     hosts = {issuer_host, policy.host}
     peer = peer_class(policy, reply, material)
@@ -239,6 +240,8 @@ async def player_peer(
         server.load_cert_chain(certfile, keyfile)
         client = ssl.create_default_context(cafile=str(certfile))
         app = web.Application()
+        if configure_app is not None:
+            configure_app(app, peer)
         app.router.add_post("/confirm", peer.login)
         app.router.add_post("/delivery", peer.issue)
         if peer_class is PlayerPeer:

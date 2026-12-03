@@ -891,6 +891,51 @@ class AuthorizationService:
             raise AuthorizationPermissionError("authorization exchange is unverified")
         return result
 
+    async def resolve_player_reference(
+        self, invocation, source_id, *, account_id, kind, input_sha256
+    ):
+        """Read a pre-authorized private reference from this owner's signed login."""
+        from .player_issuer import BoundPlayerIssuer
+        from .player_references import resolve_reference
+
+        verifier = self._exchange_verifier
+        if not isinstance(verifier, BoundPlayerIssuer) or self._secret_store is None:
+            raise AuthorizationPermissionError()
+        policy = verifier.policy
+        if (
+            type(source_id) is not str
+            or source_id != policy.source_id
+            or invocation.module_id != policy.module_id
+            or invocation.capability_id != policy.capability_id
+            or getattr(policy.delivery, "issuer_references", False) is not True
+        ):
+            raise AuthorizationPermissionError()
+
+        async def current():
+            return await self.require_player_read_grant(
+                invocation, source_scope=policy.scope, credential_field=policy.field
+            )
+
+        grant = await current()
+        ref = grant.secret_ref
+        token = await self._secret_store.read(
+            ref,
+            owner=SecretOwner(
+                grant.principal_id, policy.module_id, policy.field, ref.operation_id
+            ),
+        )
+        if type(token) is not bytes or await current() != grant:
+            raise AuthorizationPermissionError()
+        try:
+            return resolve_reference(
+                verifier.grant_claims(grant, token.decode("ascii")),
+                account_id,
+                kind,
+                input_sha256,
+            )
+        except Exception:
+            raise AuthorizationPermissionError() from None
+
     def player_query_for_grant(self, policy, grant, token, **target):
         """Host-only projection from the same verifier used for player login."""
         from .player_issuer import BoundPlayerIssuer

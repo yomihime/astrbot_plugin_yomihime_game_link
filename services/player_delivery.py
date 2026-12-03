@@ -25,6 +25,8 @@ _APPLICATION_FIELDS = {
     "x-rpc-app_version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
     "x-rpc-client_type": r"[0-9]{1,3}",
     "x-rpc-language": r"[a-z]{2}(?:-[a-z]{2})?",
+    "x-rpc-device_model": r"[A-Za-z0-9][ A-Za-z0-9_-]{0,47}",
+    "x-rpc-sys_version": r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,2}",
 }
 _DEVICE_FORMATS = {
     "rpc": ("x-rpc-device_id", "x-rpc-device_fp", r"[0-9a-f]{13}"),
@@ -88,8 +90,11 @@ class PlayerDelivery:
     proof_header: str = "X-YGL-Read-Proof"
     account_headers: PlayerApplicationHeaders | None = None
     role_headers: PlayerApplicationHeaders | None = None
+    issuer_references: bool = False
 
     def __post_init__(self):
+        if type(self.issuer_references) is not bool:
+            raise ValueError("invalid issuer reference policy")
         if any(
             p is not None and type(p) is not PlayerApplicationHeaders
             for p in (self.account_headers, self.role_headers)
@@ -132,6 +137,8 @@ class PlayerDelivery:
             self.cookie_names,
             self.proof_header,
         ]
+        if self.issuer_references is True:
+            contract.append("private-account-references-v1")
         if self.account_headers or self.role_headers:
             contract.append(
                 [
@@ -157,6 +164,16 @@ class PlayerDelivery:
             )
         ):
             raise ValueError("unverified player credential")
+        if expected.application_sha256 is not None:
+            application = (
+                self.account_headers if path == self.account_path else self.role_headers
+            )
+            if (
+                application is None
+                or type(expected.application_sha256) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", expected.application_sha256)
+            ):
+                raise ValueError("unverified application profile")
         if (
             path == self.account_path
             and expected.role_id is None
@@ -333,6 +350,17 @@ async def obtain_material(
                 raise ValueError("invalid player device material")
             device_values = (device["id"], device["fp"])
             headers.extend(zip((id_name, fp_name), device_values))
+    if expected.application_sha256 is not None:
+        values = sorted((name.lower(), value) for name, value in headers[2:])
+        encoded = json.dumps(
+            [policy.proof_header.lower(), values],
+            ensure_ascii=True,
+            separators=(",", ":"),
+        ).encode("ascii")
+        if not hmac.compare_digest(
+            hashlib.sha256(encoded).hexdigest(), expected.application_sha256
+        ):
+            raise ValueError("unverified application profile")
     result = CredentialLease(
         "",
         grant.revision,
