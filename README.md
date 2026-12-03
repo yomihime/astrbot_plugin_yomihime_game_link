@@ -2,7 +2,7 @@
 
 面向 AstrBot 的游戏信息插件，当前仍处于开发阶段。插件介绍、安装包和开发说明也可查看[仓库](https://github.com/yomihime/astrbot_plugin_yomihime_game_link)。
 
-> Windows 存储：全新且没有旧库存的实例会在运行身份的 KnownFolder LocalAppData 下选择专属私密存储，不要求先修改整个 AstrBot 数据目录的 ACL。现有布局保留原位；只有权威根和数据库安全性确认后才可隔离不安全凭据子树。若凭据存储进入 `blocked/unknown`，不读取环境密钥、不降级到其他目录或新库，秘密读写均关闭；部署者修复运行身份/访问条件后，正常冷重启同一 Host。不要清 selector、改真实 ACL 或重填旧密钥。CLI 仅提供迁移计划，当前不支持生产旧库迁移；Windows 本地证据与 Ubuntu CI 分开，详见下方[Windows 资格](#windows-原生文件系统资格)。
+> Windows 存储：全新且没有旧库存的实例会在运行身份的 KnownFolder LocalAppData 下选择专属私密存储，不要求先修改整个 AstrBot 数据目录的 ACL。现有布局保留原位；只有权威根和数据库安全性确认后才可隔离不安全凭据子树。若凭据存储进入 `blocked/unknown`，不读取环境密钥、不降级到其他目录或新库，秘密读写均关闭；部署者修复运行身份/访问条件后，正常冷重启同一 Host。不要清 selector、改真实 ACL 或重填旧密钥。CLI 仅提供迁移计划，当前不支持生产旧库迁移；Windows 本地证据与 Ubuntu CI 分开，详见下方[Windows 文件系统要求](#windows-文件系统要求)。
 
 游戏连结可通过 AstrBot 的插件管理安装和更新。Steam DLC 单独安装，Core 就绪且通过兼容性检查后，DLC 会自动接入。
 
@@ -103,13 +103,18 @@ python -m astrbot_plugin_yomihime_game_link.scripts.configure_source_credentials
 
 首次使用先对 Host 已选中的现有数据库 bootstrap 独立管理员凭据；不要把保留的旧 source 数据库当成迁移后的当前库。凭据仅通过隐藏提示输入。FFLogs 客户端 ID 和密钥也使用隐藏提示，可按区域分别设置；清除区域凭据使用对应命令并将 `set` 改为 `clear`。凭据维护命令持有选中存储的本地维护锁和私密目录 guard，使用其持久主密钥；托管来源无需另设环境变量，高级环境来源必须在 AstrBot 与维护命令中显式提供同一份 `YGL_SECRET_KEY`（base64 编码的 32 字节密钥）。缺失、错误或冲突的来源、选择器冲突、未知／旧 schema、fenced epoch 或权限不足均拒绝，不创建空数据库、不自动迁移、重置或回退到旧 source。Windows 存储解析可能建立空私密目录脚手架，不会因此创建数据库或密钥。迁移 CLI 只允许读取 plan；管理页只有计划查看，没有执行按钮，后端 execute 请求也会安全拒绝。当前没有生产旧部署 supervisor；停止 Host 不能使迁移 execute 可用，详见[存储迁移监督边界](docs/storage-migration-supervision.md)。不要把密钥或凭据放在命令行参数中。工具要求数据库、脚本和父目录权限受限。维护进程本身不启动业务 Core，也不执行网络查询；完成配置后由管理员重新启动 AstrBot。
 
-POSIX 入口保留交互终端和文件所有者检查；Windows 仅接受已资格的运行环境与受限 NTFS 目录。身份、权限或文件状态无法确认时拒绝执行。操作者须先停止 AstrBot，工具不负责停止宿主。环境范围见下方资格说明及[贡献指南](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/blob/master/CONTRIBUTING.md)。
+POSIX 入口保留交互终端和文件所有者检查；Windows 入口检查运行身份与 NTFS 目录访问权限。身份、权限或文件状态无法确认时拒绝执行。操作者须先停止 AstrBot，工具不负责停止宿主。文件系统要求见下文及[贡献指南](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/blob/master/CONTRIBUTING.md)。
 
 ## 安装
 
-在 AstrBot 的插件管理页上传并启用游戏连结的完整 ZIP。更新时在同一入口上传新版本。安装 Steam DLC 时，请另外上传并启用它的完整 ZIP。两个插件可以按任意顺序安装，兼容的 Steam DLC 会在 Core 就绪后自动接入。普通 ZIP 无需额外审批。
+在 AstrBot 的插件管理页任选一种方式安装 Core：
 
-下载后可用 `SHA256SUMS` 核对完整安装包。如果从 GitHub Actions 下载工件，请先解开外层归档，再上传其中的插件 ZIP。GitHub 自动生成的 `Source code.zip` 缺少安装所需的生成文件，无法直接安装。
+- **从链接安装**。粘贴仓库地址 `https://github.com/yomihime/astrbot_plugin_yomihime_game_link`。AstrBot 会下载默认分支中的插件和已构建页面。
+- **上传 ZIP**。从 [GitHub Releases](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/releases) 下载对应版本的 `astrbot_plugin_yomihime_game_link-v版本号.zip`，在插件管理页直接上传。
+
+安装后启用 Core。Steam DLC 单独安装，兼容的扩展会在 Core 就绪后接入。
+
+Release 附带的 `SHA256SUMS` 可用于核对下载的安装包。
 
 如果 AstrBot 插件市场提供完整安装包，也可从市场更新。上传后可在模块管理中查看已安装版本和运行状态。
 
@@ -131,14 +136,16 @@ Core、Host、SDK、FF14 的职责与模块入口见[模块维护速查](https:/
 
 ## 当前安装边界
 
-最低宿主版本通过官方 `astrbot_version: ">=4.29.1"` 元数据声明，当前以 AstrBot 4.29.1 的正式插件页面接口验证。只安装构建生成的完整 ZIP；源码 checkout 缺少生成的发布清单和静态资产，不能直接加载。外部运行依赖声明最低版本，私有 SDK 纳入发布全文件清单。
+最低宿主版本为 AstrBot 4.29.0（Python 3.12 及以上），安装时由 AstrBot 检查插件元数据。仓库链接和 Release ZIP 均附带管理页面及文件清单。当前页面使用 4.29.0 引入的 Dashboard 桥接和资源令牌接口。
+
+已验证环境为 Windows 10.0.26300 x64、Python 3.13.9、AstrBot 4.29.0，覆盖安装、启动、管理页和热更新。其他环境可以直接尝试。遇到问题可在仓库提交 issue，附宿主、Python 和系统版本，以及出错的操作。
 
 管理入口要求当前请求应用自有 adapter 上绑定的同步 Dashboard token 验证方法，并逐次检查同源、身份、有效期、POST 与精确路径；接口缺失或返回合同不匹配时拒绝授权。宿主版本标签不代替接口验证，离线源码合同回归不代表已在目标实例安装验收。
 
 全新空库存会在受限插件数据目录建立持久托管主密钥，普通用户可从设置页配置 FFLogs；设置页“凭据存储”只显示安全状态，不显示密钥。备份须对一致的数据库、`secrets` 与私有 `keys` 文件做受保护的完整保存，不能只复制数据库。已明确为 `needs_restore` 且库存可核对时，才按面板状态执行原密钥恢复；若状态为 `unknown/blocked`、库存数量/摘要未知或安全边界未确认，不读取环境密钥、不重填旧密钥、不清 selector、不新建存储或重置。由部署者修正运行身份或访问条件后，正常冷重启同一 Host。高级环境来源 `YGL_SECRET_KEY` 需要标准 Base64 编码的 32 字节 AES 密钥；显式提供空值、坏值或与已选托管密钥冲突时保持阻断。普通设置、帮助和无需凭据的功能可继续使用。不要把密钥写入聊天或日志。
 
-### Windows 原生文件系统资格
+### Windows 文件系统要求
 
-宿主 4.29.1 兼容与 Windows 原生底层资格分别验证。当前限定 Windows 10.0.26200/10.0.26300、x64 CPython（GIL）3.13.9、3.12.10 或 3.12.14；数据/插件目录须为本地 NTFS 的盘符绝对路径。UNC、junction/reparse 和硬链接拒绝。未资格环境会显示 `unsupported_environment`，不会降低句柄身份与竞态保护。其它 Windows/Python 组合需要对应原生安全测试，Linux 云回归不能代替实机资格。
+Windows 下，数据和插件目录使用本地 NTFS 盘符路径。Core 使用 Win32 文件句柄校验文件身份、链接与访问权限，并在调用前检查所需的原生结构布局。32 位和 64 位 Python 3.13.9 均已实测原生文件操作。完整宿主的验证环境见上文。UNC 路径、重解析点和硬链接仍受现有文件操作限制。
 
-全新且无旧数据库、密钥或秘密库存的 Windows 实例由存储选择器在运行身份的 KnownFolder LocalAppData 下建立实例专属私密目录，敏感数据库、密钥及相关临时和恢复文件使用选中的布局；不信任 `LOCALAPPDATA` 环境变量，也不先改整个 AstrBot 数据目录的 ACL。对现有布局，Host 先核验权威存储根和数据库；通过后才尝试隔离凭据子树。若子树权限不合格，安全状态会显示 blocked/unknown，环境密钥和库存摘要保持未知，所有秘密读写被锁存拒绝。身份或访问条件修正后需正常冷重启同一 Host；selector、数据库及原密钥保留。不要用手动改 ACL、清 selector、删除数据或重填原密钥排障。CLI 只提供只读计划，生产旧库迁移 adapter 尚不支持。原有目录 ACL 不会被自动修复；Windows 原生测试与 CI/真实 Host 资格分别看待，详见[凭据存储合同](docs/credential-storage.md)和[Windows 资格](#windows-原生文件系统资格)。
+全新且无旧数据库、密钥或秘密库存的 Windows 实例由存储选择器在运行身份的 KnownFolder LocalAppData 下建立实例专属私密目录，敏感数据库、密钥及相关临时和恢复文件使用选中的布局；不信任 `LOCALAPPDATA` 环境变量，也不先改整个 AstrBot 数据目录的 ACL。对现有布局，Host 先核验权威存储根和数据库；通过后才尝试隔离凭据子树。若子树权限不合格，安全状态会显示 blocked/unknown，环境密钥和库存摘要保持未知，所有秘密读写被锁存拒绝。身份或访问条件修正后需正常冷重启同一 Host；selector、数据库及原密钥保留。不要用手动改 ACL、清 selector、删除数据或重填原密钥排障。CLI 只提供只读计划，生产旧库迁移 adapter 尚不支持。原有目录 ACL 不会被自动修复；详见[凭据存储合同](docs/credential-storage.md)和[Windows 文件系统要求](#windows-文件系统要求)。

@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: AstrBotDevs/AstrBot
-          ref: dffe922773725e9c178392c423676ad65044748c
+          ref: db4ce0c4b0ae94f443c641f0f78cc9228ddabbeb
           path: .architecture-refactor/host-contract
           sparse-checkout: |
             astrbot/api
@@ -64,7 +64,9 @@ jobs:
         run: npm run build --prefix pages/frontend
 
       - name: Verify reproducible frontend projections
-        run: python scripts/verify_frontend_build.py
+        run: |
+          python scripts/verify_frontend_build.py
+          git diff --exit-code HEAD -- pages/00-game-link modules/ff14/pages modules/ff14/yomihime.manifest.json
 
       - name: Install build and test dependencies
         run: >-
@@ -123,17 +125,33 @@ jobs:
           retention-days: 7
 
   windows-boundaries:
-    # Hosted Server is outside the production workstation qualification matrix.
-    # Run real Win32 ACL decoding and filesystem refusals without changing it.
     runs-on: windows-2025
     steps:
       - name: Check out source
         uses: actions/checkout@v6
 
-      - name: Set up Python 3.13.9
+      - name: Prepare NTFS checkout for native filesystem tests
+        shell: pwsh
+        run: |
+          $base = [Environment]::GetFolderPath('LocalApplicationData')
+          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($base))
+          Write-Host "Native test volume $($drive.Name) uses $($drive.DriveFormat)"
+          if ($drive.DriveFormat -ne 'NTFS') { throw "Native tests require an NTFS fixture volume" }
+          $fixture = New-Item -ItemType Directory -Path (Join-Path $base "ygl-${{ github.run_id }}-${{ github.run_attempt }}")
+          $source = Join-Path $fixture.FullName 'src'
+          $temp = New-Item -ItemType Directory -Path (Join-Path $fixture.FullName 'tmp')
+          git clone --local --no-hardlinks --no-checkout "$env:GITHUB_WORKSPACE" "$source"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$source" checkout --detach "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "YGL_WINDOWS_SOURCE=$source" >> $env:GITHUB_ENV
+          "TEMP=$($temp.FullName)" >> $env:GITHUB_ENV
+          "TMP=$($temp.FullName)" >> $env:GITHUB_ENV
+
+      - name: Set up Python 3.13
         uses: actions/setup-python@v6
         with:
-          python-version: "3.13.9"
+          python-version: "3.13"
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v7
@@ -146,16 +164,18 @@ jobs:
           python -m pip install --disable-pip-version-check
           setuptools==80.9.0 wheel==0.45.1 -r requirements.txt
 
-      - name: Verify native primitives, selector retention and migration authority refusal
-        # Hosted Server qualification remains refused by the native contract.
+      - name: Run native NTFS scans, file identity and ACL tests
+        working-directory: ${{ env.YGL_WINDOWS_SOURCE }}
         run: >-
           python -m unittest -v
+          tests.extensions.test_windows_fs
+          tests.extensions.test_windows_capture_identity
+          tests.host.test_bundled_extensions.BundledExtensionTests.test_native_source_scan_reports_missing_api_and_volume_failures
           tests.storage.test_windows_ci_boundaries
           tests.integration.test_managed_key_acl_boundaries
 
-      - name: Verify output filesystem safety without bypassing workstation qualification
-        # Actual module projection runs in verify and qualified workstation tests.
-        # These destination checks do not need the workstation-only module scanner.
+      - name: Verify output filesystem safety
+        working-directory: ${{ env.YGL_WINDOWS_SOURCE }}
         run: >-
           python -m unittest -v
           tests.packaging.test_build_output_safety.BuildOutputSafetyTests.test_release_reuses_same_path_wheel_without_copy_or_write
@@ -171,12 +191,11 @@ jobs:
           tests.packaging.test_build_output_safety.BuildOutputSafetyTests.test_checksums_reject_artifact_overlap
 
       - name: Verify atomic frontend output and native junction refusal
+        working-directory: ${{ env.YGL_WINDOWS_SOURCE }}
         run: node --test tests/packaging/build-output.test.mjs
 
   build:
     needs: [verify, windows-boundaries]
-    # Hosted Windows Server images are outside the native NTFS qualification matrix.
-    # Build the same platform-neutral ZIP through the reviewed POSIX path.
     runs-on: ubuntu-24.04
     env:
       YGL_TEST_ASTRBOT_SOURCE: ${{ github.workspace }}/.architecture-refactor/host-contract/astrbot
@@ -257,6 +276,10 @@ jobs:
           else
             python scripts/build_release.py --tag "$RELEASE_TAG"
           fi
+
+      - name: Verify the GitHub repository installation archive
+        shell: bash
+        run: python scripts/repository_archive.py dist/*.zip
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

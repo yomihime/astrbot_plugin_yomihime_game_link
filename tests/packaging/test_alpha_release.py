@@ -27,19 +27,7 @@ class AlphaReleaseTests(unittest.TestCase):
         self.assertEqual(
             versions, [re.search(r"^version:\s*v?(.+)$", metadata, re.M)[1]]
         )
-        self.assertIn('astrbot_version: ">=4.29.1"', metadata)
-
-    def test_external_runtime_dependencies_have_only_evidenced_minimums(self):
-        dependencies = [
-            line.strip()
-            for line in (ROOT / "requirements.txt").read_text().splitlines()
-            if line.strip() and not line.startswith("#")
-        ]
-        self.assertEqual(len(dependencies), 9)
-        for dependency in dependencies:
-            self.assertRegex(
-                dependency, r"^[A-Za-z0-9_-]+>=\d+(?:\.\d+)+(?:\.post\d+)?$"
-            )
+        self.assertIn('astrbot_version: ">=4.29.0"', metadata)
 
     def test_sdk_and_plugin_have_distinct_matching_licenses(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]

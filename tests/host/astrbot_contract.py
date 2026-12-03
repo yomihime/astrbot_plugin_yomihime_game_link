@@ -20,11 +20,9 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 SOURCE_ENV = "YGL_TEST_ASTRBOT_SOURCE"
-HOST_VERSION = "4.29.1"
-HOST_COMMIT = "dffe922773725e9c178392c423676ad65044748c"
 HOST_REPOSITORY = "https://github.com/AstrBotDevs/AstrBot"
 # SHA256 of UTF-8 source with universal newlines (LF), identical on Windows/Linux.
-SOURCE_SHA256 = {
+SOURCE_SHA256_4291 = {
     "astrbot/core/utils/upload.py": "211c23524bee41187ac4e350ad48430113bf5491043e1e8a3518dcfd5d2b4518",
     "astrbot/dashboard/services/config_service.py": "8775d098b2eb4c521106da14c2860844bea85c62467542b66810448796c203b8",
     "astrbot/core/pipeline/process_stage/stage.py": "b4e83a1d81955351a863ddb56016153b531333b6b9e4cd0df2e07db4ea13a268",
@@ -66,6 +64,20 @@ SOURCE_OBJECT_SHA256 = {
     "dashboard/src/components/shared/AstrBotConfig.vue": "48332387d458377c1dc278b09328124ef787ebc33a6423338797117b4d7c4ebc",
     "dashboard/src/views/ExtensionPage.vue": "abdc929ada08aaa2304509673e62bdd887b5a43045c496191cbe368ecb1d53d7",
 }
+# The remaining working-tree files and both Git objects match in 4.29.0.
+SOURCE_SHA256_4290 = {
+    **SOURCE_SHA256_4291,
+    "astrbot/dashboard/services/config_service.py": "8087901499c20c8354923a0eb12d339484ac7fecb8bcf8f82b0d195a1e43a200",
+    "astrbot/core/tools/computer_tools/fs.py": "e90c98f3d360d9ea67371bff6f07951e1d60d2015b3d275b18b979706c2cfe94",
+    "astrbot/core/astr_main_agent.py": "fe295b8a3ecb149c353e0a5be9d3294cf6626251a3b8885e61623cef4e1af1a1",
+    "astrbot/core/config/astrbot_config.py": "60869202ffe5d01a915e6955958b0413f7fdfa503119b58c42cfc911448624a3",
+    "pyproject.toml": "6a85e4ead5599ba62ecf93ecb202fada43213d6a8f33b97ae49cb0d64387f03f",
+    "astrbot/__init__.py": "9bf9e46c484babde8a94df9fd4eabaf18c399e518108321c929fe5a79e4425a2",
+}
+HOST_REVISIONS = {
+    "db4ce0c4b0ae94f443c641f0f78cc9228ddabbeb": ("4.29.0", SOURCE_SHA256_4290),
+    "dffe922773725e9c178392c423676ad65044748c": ("4.29.1", SOURCE_SHA256_4291),
+}
 
 TEST_DEPENDENCIES = {
     "PyJWT": "2.10.1",
@@ -82,9 +94,12 @@ class HostContractEnvironmentError(RuntimeError):
 
 
 def _environment_error(detail):
+    revisions = " or ".join(
+        f"v{version} at {commit}" for commit, (version, _) in HOST_REVISIONS.items()
+    )
     return HostContractEnvironmentError(
         f"AstrBot contract test environment: {detail}. "
-        f"Prepare {HOST_REPOSITORY} v{HOST_VERSION} at {HOST_COMMIT}, "
+        f"Prepare {HOST_REPOSITORY} {revisions}, "
         f"set {SOURCE_ENV} to its astrbot directory and install "
         "requirements-test.txt; see CONTRIBUTING.md."
     )
@@ -131,12 +146,12 @@ def validate_host_source():
             "source must belong to its own independent Git checkout"
         )
     commit = _git(root, "rev-parse", "HEAD")
-    if commit != HOST_COMMIT:
-        raise _environment_error(
-            f"Host commit mismatch: expected {HOST_COMMIT}, got {commit}"
-        )
+    pinned = HOST_REVISIONS.get(commit)
+    if pinned is None:
+        raise _environment_error(f"Host commit mismatch: got {commit}")
+    version, digests = pinned
     sources = {}
-    for relative in SOURCE_SHA256:
+    for relative in digests:
         try:
             sources[relative] = (root / relative).read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
@@ -150,13 +165,13 @@ def validate_host_source():
         )
     except (ValueError, SyntaxError, KeyError) as exc:
         raise _environment_error("Host version metadata is invalid") from exc
-    if project_version != HOST_VERSION or package_version != HOST_VERSION:
-        raise _environment_error(f"Host version mismatch: expected {HOST_VERSION}")
-    for relative, expected in SOURCE_SHA256.items():
+    if project_version != version or package_version != version:
+        raise _environment_error(f"Host version mismatch: expected {version}")
+    for relative, expected in digests.items():
         if hashlib.sha256(sources[relative].encode("utf-8")).hexdigest() != expected:
             raise _environment_error(f"Host source SHA256 mismatch: {relative}")
     dirty = _git(
-        root, "status", "--porcelain=v1", "--untracked-files=all", "--", *SOURCE_SHA256
+        root, "status", "--porcelain=v1", "--untracked-files=all", "--", *digests
     )
     if dirty:
         raise _environment_error(
@@ -165,7 +180,7 @@ def validate_host_source():
     for relative, expected in SOURCE_OBJECT_SHA256.items():
         try:
             actual = subprocess.run(
-                ["git", "-C", str(root), "show", f"{HOST_COMMIT}:{relative}"],
+                ["git", "-C", str(root), "show", f"{commit}:{relative}"],
                 check=True,
                 capture_output=True,
                 text=True,

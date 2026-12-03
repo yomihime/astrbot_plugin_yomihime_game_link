@@ -1,0 +1,1607 @@
+{
+  "files": [
+    {
+      "path": ".astrbot-plugin/i18n/en-US.json",
+      "sha256": "623fda1b741a1692aacf79b50c0bc490dc148c4320153df79ceefd8b72675655",
+      "size": 399
+    },
+    {
+      "path": ".astrbot-plugin/i18n/ja-JP.json",
+      "sha256": "1d8863531f154348d770f541d0d90262d10086e9b2d27cc76aaeadc496a948d4",
+      "size": 463
+    },
+    {
+      "path": ".astrbot-plugin/i18n/zh-CN.json",
+      "sha256": "235271503da8447cb775d53676a73174b1684b26cbd7107f17ea5757956e6723",
+      "size": 385
+    },
+    {
+      "path": ".astrbot-plugin/i18n/zh-TW.json",
+      "sha256": "0eab3bbecec38e7b7326d723ff2ff198bf694df0d68f40fc585a590b00ec626c",
+      "size": 385
+    },
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "a5ad5be80b8eebb7f409dc884d77b05ccfde612904f26b4f698b8bffb1d96433",
+      "size": 11268
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "f440d399276dcbd8a845dee6e873a54c1f59ff44b502b45f3bc9352224ed5789",
+      "size": 34531
+    },
+    {
+      "path": "README.md",
+      "sha256": "e4e4685f5b90d06b74a1b686eba409f4c5470c2a0e46e495760a0c940fd45b85",
+      "size": 24951
+    },
+    {
+      "path": "SDK-LICENSE",
+      "sha256": "4a011e76a677b633820b627729a6726a07f6f55b2c2baa026f41528a5b197b0c",
+      "size": 1088
+    },
+    {
+      "path": "__init__.py",
+      "sha256": "9ef576862ad0a553c895404f846ee1f8af4aa7ab61383bc8b2f5e97548262c8f",
+      "size": 85
+    },
+    {
+      "path": "_conf_schema.json",
+      "sha256": "f366102fcda03f46fbb5db48a85c2ec237c2269c2f63909057999b87435b1975",
+      "size": 343
+    },
+    {
+      "path": "adapters/astrbot/admin_pages.py",
+      "sha256": "06a933316633e5610f3da49deb4bd57ddabc9b079d54bbc15ac89fb61e9370f1",
+      "size": 31627
+    },
+    {
+      "path": "adapters/astrbot/analysis.py",
+      "sha256": "1bef49a92dd39b96205bff70ac9f34c6e679b5c73f14f6c7c63b7aad9a78e0fd",
+      "size": 2371
+    },
+    {
+      "path": "adapters/astrbot/bundled.py",
+      "sha256": "7aa87c4b06c77bfc4cc1a5f9d87e7171cbab5c10cff03c8712a9dc09f606d61d",
+      "size": 33836
+    },
+    {
+      "path": "adapters/astrbot/command_bridge.py",
+      "sha256": "181253c575cc1ca9947dfa03a2c180d153fab591e25b6fd4b071e77f6c0bae91",
+      "size": 20786
+    },
+    {
+      "path": "adapters/astrbot/diagnostics.py",
+      "sha256": "be46f3c481a8b29fae63c6c1ca3582cd77b05a999894230f637dfadd25c2272d",
+      "size": 3229
+    },
+    {
+      "path": "adapters/astrbot/message_port.py",
+      "sha256": "a530ac5f6f00d5fbbb0fb935b0854b2817ad92f8f9608272c930717fd30362a8",
+      "size": 15309
+    },
+    {
+      "path": "adapters/astrbot/page_sessions.py",
+      "sha256": "a3e318ae9dd948e74043719db7895a4dc8505e01a3cc658b9c11b009732e2d6c",
+      "size": 4718
+    },
+    {
+      "path": "adapters/astrbot/public_pages.py",
+      "sha256": "57276c55dba93f10abbe5484d7025e7601d68b34206099b499daf3bad97ad418",
+      "size": 11269
+    },
+    {
+      "path": "adapters/astrbot/runtime.py",
+      "sha256": "d867f19803e27398287aa43ad6cc0029150e9830b2009c22dee1a85f31091da6",
+      "size": 132831
+    },
+    {
+      "path": "adapters/astrbot/subscription_commentary.py",
+      "sha256": "4078715abae1ecaa213c1172a7e6fa9cef22ba850fecfad7d34f1c77254d565c",
+      "size": 1483
+    },
+    {
+      "path": "adapters/astrbot/tool_publisher.py",
+      "sha256": "a24caa6dd22f9f89391fcd30bc368fea64017c30422d9b9f67d75b1404693b3e",
+      "size": 49293
+    },
+    {
+      "path": "adapters/astrbot/web_admin.py",
+      "sha256": "bc3db2e2edbfd78c1c8081eb34420f51bb982abef41422689fe16cd6420ccd84",
+      "size": 6386
+    },
+    {
+      "path": "adapters/astrbot/web_public.py",
+      "sha256": "76f0fde67807f510ae5a0e7e8acd71d8e1484d9fd1898b8e6fbdca5e49368fad",
+      "size": 20520
+    },
+    {
+      "path": "bootstrap/__init__.py",
+      "sha256": "119dbe7e5a68d442f0de8a9ba27d80501d9cb09b4d63d13d72f55b705c2e2051",
+      "size": 44
+    },
+    {
+      "path": "bootstrap/artifact_cache.py",
+      "sha256": "9aeb7b57f88d306d7c9ad77a7b28730affd09f42841e945589284228894f42ea",
+      "size": 32968
+    },
+    {
+      "path": "bootstrap/coordinator.py",
+      "sha256": "6570e41c67eb589a17a1b78a3053f0d28e42b29d8e0d903a91bbef7333f2d972",
+      "size": 14568
+    },
+    {
+      "path": "bootstrap/loader.py",
+      "sha256": "c6a49bf97bc543d4debb0338ecd862605ac6ab313ddad489e14b9995d1290201",
+      "size": 11316
+    },
+    {
+      "path": "bootstrap/protocol.py",
+      "sha256": "b613c767a84e04f48853f3ec5061777dcec6d1961e71b963a1cac20518cfde20",
+      "size": 575
+    },
+    {
+      "path": "core/__init__.py",
+      "sha256": "7a3c7ba94ea43570d62c39406959618ea7f5feb9c23a80e7dc0adba53adbdac7",
+      "size": 70
+    },
+    {
+      "path": "core/admission.py",
+      "sha256": "553f66cec7dd28943e35cb0926edf37138872f1fabe954bde354c896352bfc40",
+      "size": 28578
+    },
+    {
+      "path": "core/collection_context.py",
+      "sha256": "0e1ace611679b4b58e606558fc3828a5bd7c766753208efdf4c545e238bf9ddb",
+      "size": 4025
+    },
+    {
+      "path": "core/context_issuer.py",
+      "sha256": "f9d16893a3a024d7f865016db11f83c9f140bab87f07fb7308d59d028527c6f2",
+      "size": 28036
+    },
+    {
+      "path": "core/contracts/__init__.py",
+      "sha256": "b7a2d49d7094bdc0c8b9d522fcf926707406c580ff9f6ce314158bee233fda6a",
+      "size": 65
+    },
+    {
+      "path": "core/contracts/administration.py",
+      "sha256": "a2db7f1e243be8d46700e20aefa9d5a31e8d36da5608d454d03da2a2852b4a49",
+      "size": 17442
+    },
+    {
+      "path": "core/contracts/cards.py",
+      "sha256": "40f55e09108dee62f1decc94ad13d7cca74ca4bfff9ff8c01c58840e5f24c469",
+      "size": 17018
+    },
+    {
+      "path": "core/contracts/contexts.py",
+      "sha256": "a4483bb8eaa45fd7cf77ccc6917d938283500f2451fab186f89c1def7c70a30f",
+      "size": 5728
+    },
+    {
+      "path": "core/contracts/diagnostics.py",
+      "sha256": "17178e705183858659fd0812626d4e54b7505ff0df7c5e1d710e38c5205ba5fb",
+      "size": 15266
+    },
+    {
+      "path": "core/contracts/display.py",
+      "sha256": "8103c1a31d07f568163250d708685ff4d79ab155343c802643db84987bf4c953",
+      "size": 14351
+    },
+    {
+      "path": "core/contracts/jobs.py",
+      "sha256": "aadbde80577d4d963101e4b5aa99f4ba55f75f4da3e8cab037277429ad04fa8b",
+      "size": 3138
+    },
+    {
+      "path": "core/contracts/manifests.py",
+      "sha256": "a732d6dd7b3cb3b09ef2c95d3604f56e9ac6358d9b157ebcb444e44981f03949",
+      "size": 43456
+    },
+    {
+      "path": "core/contracts/results.py",
+      "sha256": "59887a665f62f350d1d4276e57b9a567b0655b35628942f474d376901fdab40b",
+      "size": 7291
+    },
+    {
+      "path": "core/contracts/schema.py",
+      "sha256": "bd9910c9a171409078928e5742e96d3066e4250944a5fc19430377fa1a17e417",
+      "size": 8783
+    },
+    {
+      "path": "core/contracts/services.py",
+      "sha256": "ff70fbf19976b3af921d415005ae3f6cceaae910c00ba00ede73d33bfb134b23",
+      "size": 54018
+    },
+    {
+      "path": "core/contracts/storage.py",
+      "sha256": "84b860db7b9e7d099148f67b1172c935f1de3cfecb59e6c7a055afa1d55f4b4f",
+      "size": 20396
+    },
+    {
+      "path": "core/contracts/subscriptions.py",
+      "sha256": "5bddf13f8120127db6a72fac2315a67e7813d2113195656cb2ca586b70aaa711",
+      "size": 69423
+    },
+    {
+      "path": "core/contracts/validation.py",
+      "sha256": "3cb39971c8c96f6ff39cc1be3ab8ef714b39af531b3be4c38b5d61a2b451f563",
+      "size": 3548
+    },
+    {
+      "path": "core/contracts/validation_boundary.py",
+      "sha256": "37a023213e04fe1463101b1d1fd67014a7b35fb2d159c85dab65a8cffab2ecba",
+      "size": 7220
+    },
+    {
+      "path": "core/contracts/version.py",
+      "sha256": "0b870fd7a5f1c81204cb6e3a164812f9bfbb69e367e9a647d34a9a7db5755146",
+      "size": 595
+    },
+    {
+      "path": "core/health.py",
+      "sha256": "f06f181fd5fbf39a3a71569673d181a82bd8ad2bd9848592511c5d404a157355",
+      "size": 24575
+    },
+    {
+      "path": "core/help_catalog.py",
+      "sha256": "ae2d9e43aa7de942a9531a0e159fe38b77eeb15d836a8963d4672b844e96cecb",
+      "size": 11641
+    },
+    {
+      "path": "core/invocation.py",
+      "sha256": "2a722b7ee605c2aeb17199011372e8741a19ff4a4ad8202dfa62a14d5bd496ec",
+      "size": 50855
+    },
+    {
+      "path": "core/invocation_budget.py",
+      "sha256": "e31cff123ab3d5dcf6a901666c523264cad08d363731bf31d9d80c8c22a1395b",
+      "size": 2700
+    },
+    {
+      "path": "core/lifecycle.py",
+      "sha256": "3b613438a409436796e4e6516ced2c7d9094f58c913c8a4f378593b68e6ea243",
+      "size": 62789
+    },
+    {
+      "path": "core/policy.py",
+      "sha256": "b39859a0994812d7c543a592e45c6b4724b5d3d9aed5bae5712bab284e33f281",
+      "size": 2233
+    },
+    {
+      "path": "core/ports.py",
+      "sha256": "0c7dc65acf7ea3099816a108957df593ad122432549c78b4befc874c382b67fe",
+      "size": 79898
+    },
+    {
+      "path": "core/ports_jobs.py",
+      "sha256": "ef1f849b34f728f52b9cf5794ec19be80e8fba1ad7fd7f4b1e6744e2ec3ef4be",
+      "size": 1608
+    },
+    {
+      "path": "core/public_errors.py",
+      "sha256": "3768ed2f95c683c08be630cbadbafb30efdc638cb26f861a58a755dab28d818b",
+      "size": 5660
+    },
+    {
+      "path": "core/public_result.py",
+      "sha256": "b15a3bdd998ba4fe37f36594e1e31f8e4b132888d7c83f45c1dcfdd0de3c3591",
+      "size": 6449
+    },
+    {
+      "path": "core/registry.py",
+      "sha256": "1669b144cc93a2c0058366f6edc2ccbfee822be0c8cb90c4fcd828bd1c9e3a31",
+      "size": 17244
+    },
+    {
+      "path": "core/task_scope.py",
+      "sha256": "292dc10207f73f9ad20cf15f08299acb4ad66c7f7d55ba306870e7fa85e118b8",
+      "size": 16000
+    },
+    {
+      "path": "extensions/discovery.py",
+      "sha256": "1ae70214d5e9c9a3625c216303bcbd00e02365a92740ef2bf74d0950746ac39c",
+      "size": 12196
+    },
+    {
+      "path": "extensions/disk_manifest.py",
+      "sha256": "cda3b74e8e1766f15dfca2b51b5d55ebd999ce0ab661f675c3f7fce1c01e46a3",
+      "size": 17666
+    },
+    {
+      "path": "extensions/factory_resolver.py",
+      "sha256": "94b805efc31bc54f750a1c5fbc50d572cb2d9c7a486d7315fe272b3136f778c8",
+      "size": 15297
+    },
+    {
+      "path": "extensions/file_identity.py",
+      "sha256": "cce5660d66cc49c036fded47f717efe97f0c27cc6f7f07ca95ae351f05d7b2aa",
+      "size": 1276
+    },
+    {
+      "path": "extensions/hot_update_protocol.py",
+      "sha256": "fdff0465fd1a36a19652497057ffb0076ef140c799b5b881efcfb2da00f89fb2",
+      "size": 18511
+    },
+    {
+      "path": "extensions/loader.py",
+      "sha256": "7013be3644d28b1158eb8c36398d8232156d984eac28ffaa55c44a7d46f4ae04",
+      "size": 3611
+    },
+    {
+      "path": "extensions/page_resources.py",
+      "sha256": "ae15c3870af5069c40d28435cbcc7babff9c3a594f962892d28aa9fe31b4f64c",
+      "size": 4876
+    },
+    {
+      "path": "extensions/runtime_bundle.py",
+      "sha256": "b770f1daad906ac95e8ace1aee46860932f0d91c3fe749d91e2b891c7a2fd7de",
+      "size": 30690
+    },
+    {
+      "path": "extensions/snapshot_importer.py",
+      "sha256": "6cb0f0eedae9a0a7b1eed058856c83492457d0bc812728146f0f2e301ad042af",
+      "size": 5267
+    },
+    {
+      "path": "extensions/source_snapshot.py",
+      "sha256": "49aa74939d730ca61d9c943800905a0404289d4e250f8881434d2b8315904057",
+      "size": 21773
+    },
+    {
+      "path": "extensions/static_page_projection.py",
+      "sha256": "90e409ed8d5215192c22660aa39f1942bfd6b6cbbffd3a7690d027f4bfa18e80",
+      "size": 7219
+    },
+    {
+      "path": "infrastructure/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "infrastructure/files.py",
+      "sha256": "a4605bda87d34c5c7fa742c7ff9597e50641632b58939418b6c16582b66b9643",
+      "size": 12908
+    },
+    {
+      "path": "infrastructure/http.py",
+      "sha256": "d23f688f03aa1858a4a9ce9d9fce4fbc0cd3db4435b22c559802ec41d094fdc2",
+      "size": 43312
+    },
+    {
+      "path": "infrastructure/http_transport.py",
+      "sha256": "9beba805c9d22277b5b17d59c52ef76b3c24b8bf1962b908b989e3ff885b750f",
+      "size": 18138
+    },
+    {
+      "path": "infrastructure/key_provider.py",
+      "sha256": "c5c70ccd24828f06eb46364e08e0df460437dac82cc74232c25d9671e81b183f",
+      "size": 2003
+    },
+    {
+      "path": "infrastructure/managed_key_file.py",
+      "sha256": "fc957b3540a1a5c91d621397c798f586b9b96b3b9c4b980bc230ae2775fdb466",
+      "size": 9664
+    },
+    {
+      "path": "infrastructure/managed_key_manager.py",
+      "sha256": "773ba43fb179789bc7713cd07a86c3fbee531df1a983a3f2a826cb947caf545c",
+      "size": 50259
+    },
+    {
+      "path": "infrastructure/private_storage.py",
+      "sha256": "e868dd111df7291fb841c7ae4188de5094f094d8a17e22746c72e9db304d4d94",
+      "size": 6509
+    },
+    {
+      "path": "infrastructure/private_storage_migration.py",
+      "sha256": "1ad165b2591db5831c56921ed599f7e0a6f0c83010e7ec8890f5c0dd9ebb4898",
+      "size": 9841
+    },
+    {
+      "path": "infrastructure/private_storage_transfer.py",
+      "sha256": "0b146264c176e46e04eced8a77725cb66f913c9a36520458d0f14886b2d2ac14",
+      "size": 25921
+    },
+    {
+      "path": "infrastructure/runtime_owner_lock.py",
+      "sha256": "4866361970728014939a704250de86380ad6d9bd4df08bb63a582ab9e0e7b32b",
+      "size": 3084
+    },
+    {
+      "path": "infrastructure/secret_codec.py",
+      "sha256": "5802350ec6830571cc2a9df131bd0b0c280b80c096ff18e988dddcfc10e5c51a",
+      "size": 4358
+    },
+    {
+      "path": "infrastructure/secret_store.py",
+      "sha256": "f4f2ed1b2e817bd2cef2551072a69d4fe9190ccdc35554b08302271fae75b11a",
+      "size": 29020
+    },
+    {
+      "path": "infrastructure/sqlite/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "infrastructure/sqlite/database.py",
+      "sha256": "ac588b59c64f1b688baf6a6e45b27a6d626d0c42995de45601d83848731d53cd",
+      "size": 16682
+    },
+    {
+      "path": "infrastructure/sqlite/executor.py",
+      "sha256": "3f75af95e5d3af551704e00425c966bd3cc69c3a7da568bc5c9cbbf403a3009f",
+      "size": 20189
+    },
+    {
+      "path": "infrastructure/sqlite/migrations.py",
+      "sha256": "0b5b80c2556ad0575595a8da68cb504856a3283ac4abd948f62017d6c56d80e1",
+      "size": 9732
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0000_schema_migrations.sql",
+      "sha256": "f1e6c22af3550a5764f2b75f9a3c5e340912b73a52430941bbbc8a37689b4178",
+      "size": 197
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0010_config_records.sql",
+      "sha256": "ec6848679374830be8762fcde0f0b67664a7836124687195767563eb36959167",
+      "size": 3226
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0020_identity_bindings.sql",
+      "sha256": "9cae20c87d2fc542ce782a1ab13edb556085e896afe599546f5f0da74ce38946",
+      "size": 2487
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0030_auth.sql",
+      "sha256": "e3175faac6143a0088aee8ada9187927c32ab5c38635f7a7bb024a74faf78643",
+      "size": 1970
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0040_cache_resources.sql",
+      "sha256": "3d82b988150ac68e057362f08c607cfe734e27cad4b56c46d0c0f0458d934207",
+      "size": 1941
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0050_subscriptions_runtime.sql",
+      "sha256": "0d7031793140e9c6ca94c214e2e68b410ad3ecb6750da5b2adb2743b32e85575",
+      "size": 7207
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0060_root_output.sql",
+      "sha256": "bff9623bc8a3cb118422a8529810e09c2738b705330b3d505e79274305dd4750",
+      "size": 1820
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0070_admin_credentials.sql",
+      "sha256": "64dd6f58dc05f3d5249b1a7cee26ea3e7a304dd8acdc3737829a826a570a5407",
+      "size": 729
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0080_module_runtime.sql",
+      "sha256": "370ee363865a61636530969088230299da78d5478e6c4ec81df071e80a8ea3e7",
+      "size": 1678
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0090_subscription_fences.sql",
+      "sha256": "23bcd499cd174c57b175a81c0938323c951404df2ce74167bd9789df528fce4f",
+      "size": 916
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0100_ordinary_config_migration.sql",
+      "sha256": "c08ce02101ed47738a9fef25403af08c9523e44f91ccdf46dd01552331c17518",
+      "size": 252
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0110_background_collections.sql",
+      "sha256": "d36db2b072736cc0fd09c7bd4f7b78510c8753f6ad08ad71252dc5357f355201",
+      "size": 545
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0120_managed_master_key.sql",
+      "sha256": "66f354c07b889ee5bc69dbcd8b33cfbe9ae4fbaaf3c4b8933269a97390accd95",
+      "size": 1653
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0130_private_storage.sql",
+      "sha256": "2fe032a19c2229785639e5d865f77b555fabc57d7ddc47321d6f1e8aed940539",
+      "size": 780
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0140_managed_resources.sql",
+      "sha256": "78c10a559272abedd9932ff24bfdc104a74ef885558225535f46a81d64c88773",
+      "size": 877
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0150_subscription_events.sql",
+      "sha256": "cb37e363babc35b913463cff8ce979d97d3a35e8d64c1e008568e7d407b7daa7",
+      "size": 1310
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0160_resource_integrity.sql",
+      "sha256": "be74d6b60984447723dfa76a6f75a6f130088ccca2d5de6fa8838908fb1a7d50",
+      "size": 390
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0170_source_request_budget.sql",
+      "sha256": "61fdc8dd627c6aa1041a6e62eeee9cbdd85c1169f8f0fa189c25d79726e0c43d",
+      "size": 329
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0180_jobs_resources.sql",
+      "sha256": "d7442f2d316ff6d8449c6e4159d5b2661e12610373e8c373c6bc498cf47804c9",
+      "size": 2278
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0190_public_event_identity.sql",
+      "sha256": "dedc0655530d36d714ae6647380cb859b599e2ea620e4a1620b33891f5aabde2",
+      "size": 948
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0200_extension_installation_grants.sql",
+      "sha256": "6a0763715393913529b93e99a8dbec29573d40081c507d88d76c8ba7be45a710",
+      "size": 666
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0210_extension_config_compatibility.sql",
+      "sha256": "c880251731176842f421a3a18e47d13b0e476c76dee0d6b6e6b57208f4cadc71",
+      "size": 441
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0220_extension_policy.sql",
+      "sha256": "1a54c06f47bb1d4b5c937e9bc8e29764e5bd0809d7ad1520ae997fcf0ef25d4a",
+      "size": 1035
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0230_runtime_ownership.sql",
+      "sha256": "d57042df5c7f93d11ff20ff51083ea52c405acd80d3624e2e61a9357860414cb",
+      "size": 1075
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0240_extension_package_owners.sql",
+      "sha256": "adea7ef1d2a37a62d991d328e3df208dcfadf4fedd87955ed475274f02b2fc92",
+      "size": 98
+    },
+    {
+      "path": "infrastructure/sqlite/migrations/0250_cache_revision_floor.sql",
+      "sha256": "ddb4076dd4fc7a8448c5069a6b717b2e19bffbff0841b4596275b4acdf23c279",
+      "size": 672
+    },
+    {
+      "path": "infrastructure/sqlite/repositories.py",
+      "sha256": "50d167b9d545d0447af67a809fe1fa95b4262d5d4220e3ecd82589ac9c1ab8ac",
+      "size": 4402
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_admin_credentials.py",
+      "sha256": "df2ef6820aefe5c4a232dfe4fba958f579d522c81cfe3c03d44b239a46537b58",
+      "size": 7831
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_auth.py",
+      "sha256": "4400bf0495fdf5a2c0d5988b3f87415f6c2979a00807c0b394ca1f0a3d0a97f9",
+      "size": 35800
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_cache_resources.py",
+      "sha256": "05076200624e70c0b7d789ad5cc24de1ddd8341ea87701279a6fd00c700c4289",
+      "size": 48518
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_config.py",
+      "sha256": "b7223d3b3a8f57a523e51414c40f3e00510e4d3c24acbb92f20f62337d5fcde0",
+      "size": 57499
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_extension_policy.py",
+      "sha256": "1e5ab6eb0542a008e5d3f1ffb0dea15b20f731fa7a77a47a66b89977187f7917",
+      "size": 18855
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_grant_revocation.py",
+      "sha256": "3a1454ede0d988aab9a014f4e94bf79b697789fc33d64b241c04261b6397bb46",
+      "size": 37425
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_identity.py",
+      "sha256": "3cdd99da63a5174970ab91698e166f203fab835b9f62dc5a496b195afb6af95d",
+      "size": 34866
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_jobs.py",
+      "sha256": "5c6151fe0d1e2a0cdf1d0c8ae23e332f2216e2ab4a428f65f82ba6173152bd52",
+      "size": 18781
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_output.py",
+      "sha256": "d1ad2ea98addc0a95b17f15a237f5141926a6c3fff78a3c3782265c6df05e165",
+      "size": 17471
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_runtime.py",
+      "sha256": "1c1869ec6bfddd6b61881705fa342fba9a45f273ef7295592ad79ef5261a13ac",
+      "size": 24343
+    },
+    {
+      "path": "infrastructure/sqlite/repositories_subscriptions.py",
+      "sha256": "d87c00be465ffa0c514f9a3f6b51b85e6b86e1e829c9ee961234acded8907a53",
+      "size": 172716
+    },
+    {
+      "path": "infrastructure/sqlite/runtime_ownership.py",
+      "sha256": "88e6bdfa77aafaa595d252db46328af49d76a9e1cd8512685a7669224f6e5e33",
+      "size": 11761
+    },
+    {
+      "path": "infrastructure/sync_diagnostics.py",
+      "sha256": "7074482fda0f1420b9425ec2edbfb5ce042f9009ab944cf0d8f003efc423ea7d",
+      "size": 19094
+    },
+    {
+      "path": "infrastructure/windows/__init__.py",
+      "sha256": "a968d883353271460ba69cbd4d1d0771fd10a310a32d3ae822883bf6bd4c9fcd",
+      "size": 75
+    },
+    {
+      "path": "infrastructure/windows/fs.py",
+      "sha256": "897d7d7fec10eb69eeee93e96ec7ecd952bfed020bdf09e9a3166723acd7bc72",
+      "size": 49051
+    },
+    {
+      "path": "infrastructure/windows/maintenance.py",
+      "sha256": "f3d8cf1c2e5a0cf241c72f59db5519cad149c70c10a70ad4edf339d80f20d79b",
+      "size": 24434
+    },
+    {
+      "path": "infrastructure/windows/managed_key_io.py",
+      "sha256": "31527836a955f324c9aaf9fb62a62823b60949c4926cd33cb48e6598b6f4c0ee",
+      "size": 16781
+    },
+    {
+      "path": "infrastructure/windows/private_storage.py",
+      "sha256": "18c9df6d4420a5a243bd325bc92cdcdecb709cfb00582426ed2ba6d6329a6c96",
+      "size": 10367
+    },
+    {
+      "path": "logo.png",
+      "sha256": "cad06e75a026bed440783c59e7abedd44a57bf668f3af3580bec9ffa36a26a75",
+      "size": 116498
+    },
+    {
+      "path": "main.py",
+      "sha256": "041c9d661c52b146f0c5eb8171b88746fdbd519315919f706c78ec96009363f2",
+      "size": 12760
+    },
+    {
+      "path": "metadata.yaml",
+      "sha256": "7fab12d064735f3319524032884c30dda1b14c1280eefb12537a1fff28be797b",
+      "size": 323
+    },
+    {
+      "path": "modules/ff14/README.md",
+      "sha256": "942ec5123d499b42847a95d694bea74fa7ebd63a029414ab41e549b3ffe5896a",
+      "size": 13008
+    },
+    {
+      "path": "modules/ff14/__init__.py",
+      "sha256": "1587bcf16bf7662b80f5fe477c1ffda28003cf7ff2e3033fa3bff9a7acff6e33",
+      "size": 121
+    },
+    {
+      "path": "modules/ff14/assembly.json",
+      "sha256": "3a7abd6caf470544367c6a71234078ce8beb3c02277f1803710cb0059a2444b4",
+      "size": 2779
+    },
+    {
+      "path": "modules/ff14/assembly.py",
+      "sha256": "4ec42ff2b1cf9b49a3a8ff93313813891805994513e48f29333585df7fcf959c",
+      "size": 4714
+    },
+    {
+      "path": "modules/ff14/assets/ff14-meteor.svg",
+      "sha256": "0aa9d6f75109541fd6de068ccfa3e0f63ec9fe30cdef17484256e7b3cf9b6e86",
+      "size": 2799
+    },
+    {
+      "path": "modules/ff14/config.py",
+      "sha256": "e4c9109a5ea3b644972670673f11d957fb699c15a94e8486a75067025edf259e",
+      "size": 5675
+    },
+    {
+      "path": "modules/ff14/features/__init__.py",
+      "sha256": "274f9964ddbb62a8b8e022204b7fa8678b40bfe077945e415118cd69f15dcd51",
+      "size": 74
+    },
+    {
+      "path": "modules/ff14/features/calendar.py",
+      "sha256": "b03952113e9f3b1bf9ff648354c2523f87ddc6361a768648be3d579a4b2910fa",
+      "size": 20266
+    },
+    {
+      "path": "modules/ff14/features/calendar_diagnostics.py",
+      "sha256": "5ca9aeb82ecd2d4a6ab4d8f756f34abc650e92e6fae7dc9027d33c672c7eea90",
+      "size": 2847
+    },
+    {
+      "path": "modules/ff14/features/calendar_evaluator.py",
+      "sha256": "221b58b7ef5442bb5db9379b64fcdda549ce31c07383ac8d749ed6eddc6a3b0a",
+      "size": 30629
+    },
+    {
+      "path": "modules/ff14/features/calendar_ics.py",
+      "sha256": "2462a2c29d314e324e2cdb0b81a5b42e1b3ba7784f83706481e6a7f036afd412",
+      "size": 28892
+    },
+    {
+      "path": "modules/ff14/features/calendar_models.py",
+      "sha256": "1e2de801bfcda6df725f7e8ab5607f1c690555db40f01ee67eb48707e2af5908",
+      "size": 775
+    },
+    {
+      "path": "modules/ff14/features/calendar_snapshots.py",
+      "sha256": "1ca463f9b4846d211a4af570150b89cc2921be2e87cd7032675ae79c1b95eac0",
+      "size": 18432
+    },
+    {
+      "path": "modules/ff14/features/calendar_subscriptions.py",
+      "sha256": "5f2395c2da8e8f08af38a8fff753a9da94e2265039bea83ea601e32dc012bdc4",
+      "size": 13631
+    },
+    {
+      "path": "modules/ff14/features/chat_context.py",
+      "sha256": "dedf18dcc7dc98112ad4900f65e0e8d20b60053f9a33c937f92466cf91c15d95",
+      "size": 3601
+    },
+    {
+      "path": "modules/ff14/features/diagnostic_declarations.py",
+      "sha256": "254c5e1931a95a64a98d50ce322992961e904567008c9ec6bfb2c1c6110481af",
+      "size": 11880
+    },
+    {
+      "path": "modules/ff14/features/duty_order.py",
+      "sha256": "5536bf8696a3e7ec6e313e6d8235802ec7ccaa25212563a65b753e7831feb6ce",
+      "size": 8283
+    },
+    {
+      "path": "modules/ff14/features/fflogs.py",
+      "sha256": "8bfd2b93209b2e04388b558d336e59efe0f712752241f7ee5ab5e86d2f71bee2",
+      "size": 130933
+    },
+    {
+      "path": "modules/ff14/features/fflogs_cards.py",
+      "sha256": "de0d4d4a04fe6facff3454d90a4df79a1b3af1f3cfb0d7809262f0e95933df99",
+      "size": 17709
+    },
+    {
+      "path": "modules/ff14/features/fflogs_catalog.py",
+      "sha256": "8666ef697c61129fc856f7cacb760eace5d71a55f06a8e16f5c9cd2d0045fa94",
+      "size": 43037
+    },
+    {
+      "path": "modules/ff14/features/fflogs_chat.py",
+      "sha256": "4003246a0043c473d67b34644ef2f604b317867ca3a36c0b50d33b8c8072f8a8",
+      "size": 24657
+    },
+    {
+      "path": "modules/ff14/features/fflogs_evidence.py",
+      "sha256": "8bd12c7e599d4e6b84c1148497a145608b51161aedc5f1bec0027182eb3b8c7a",
+      "size": 35444
+    },
+    {
+      "path": "modules/ff14/features/fflogs_failures.py",
+      "sha256": "e9a9c63c8596fe28fa0beeb90a95d03dcb419d4442dca8b932f309bd4a4fe7d9",
+      "size": 5735
+    },
+    {
+      "path": "modules/ff14/features/fflogs_history_cache.py",
+      "sha256": "4d469287e5aab8f33f86908267093c48f31019077d313f1ec13b2efcd2d970cc",
+      "size": 12219
+    },
+    {
+      "path": "modules/ff14/features/fflogs_jobs.py",
+      "sha256": "9b117b396f199c9edabe063d2226b1ac7ef1d45beb5ae8924e8a95712b2fc4ee",
+      "size": 3093
+    },
+    {
+      "path": "modules/ff14/features/fflogs_kill_counts.py",
+      "sha256": "ee188d5e270b53c373f66e456423f588180db25abfddf972e861a472a9801403",
+      "size": 8138
+    },
+    {
+      "path": "modules/ff14/features/fflogs_models.py",
+      "sha256": "68d7fc96bfda5918a9dac6aaf82bf7480b84814fb093dfc77448e5687e64e8fa",
+      "size": 10617
+    },
+    {
+      "path": "modules/ff14/features/fflogs_scope_contract.py",
+      "sha256": "2000bdfd966c516f6d5e17c3b741160b4af5bf192226a9978d7aaebcd49b28de",
+      "size": 26452
+    },
+    {
+      "path": "modules/ff14/features/fflogs_server.py",
+      "sha256": "c775bf0e049e5516930d045470d12759fb3e49ca614f4649cb355b13edeedaf3",
+      "size": 3298
+    },
+    {
+      "path": "modules/ff14/features/item_cards.py",
+      "sha256": "84d590f44257f363800cfc86826ddb684ea5d3737ab62ebc624329ce93db84e8",
+      "size": 6841
+    },
+    {
+      "path": "modules/ff14/features/item_chat.py",
+      "sha256": "016b0f49654313dba38773f3a8ef911d6bfd8503a73bda5c40ff41ad092cb007",
+      "size": 13246
+    },
+    {
+      "path": "modules/ff14/features/item_resolution.py",
+      "sha256": "5cb4b9575ce95ca3bce49ea0ff67940ac21b5c78fe19e049d0cafa94b2477aea",
+      "size": 1702
+    },
+    {
+      "path": "modules/ff14/features/item_sources.py",
+      "sha256": "3f7d7925dde0474f4df836307f3df2e40e0d9b92891bb7332fdd9aac90ce5d2e",
+      "size": 19795
+    },
+    {
+      "path": "modules/ff14/features/items.py",
+      "sha256": "03b029abbe5c1feff3dcabdf238955009488e874b62e570f1636d7ffa593190c",
+      "size": 7890
+    },
+    {
+      "path": "modules/ff14/features/market.py",
+      "sha256": "046702386df987c08198b49ebe12bd45cdcf50c57112adb41a3b3c296491e390",
+      "size": 26320
+    },
+    {
+      "path": "modules/ff14/features/market_cards.py",
+      "sha256": "a367494df399b51f5ee32a06fdebc20c5bdea0d4a438deaa5b48852a5744e864",
+      "size": 10642
+    },
+    {
+      "path": "modules/ff14/features/market_handler.py",
+      "sha256": "5fefa193c50e430064667aa89d0b949117855995251ad74b109791817b85263c",
+      "size": 39659
+    },
+    {
+      "path": "modules/ff14/features/market_models.py",
+      "sha256": "9fc615914a62be7e2ffeecbb12bf9e2537ece05854fe851a4b382f4533ecf03e",
+      "size": 2792
+    },
+    {
+      "path": "modules/ff14/features/market_scope_chat.py",
+      "sha256": "78e7c5411f709f49020b031ccebabc94480c29dffb70033921ae7a31dc178bbb",
+      "size": 6544
+    },
+    {
+      "path": "modules/ff14/features/market_sources.py",
+      "sha256": "a4627ee8a0257f182925e4f206725836ac9e797db4b6f5f93d4e9e9396690561",
+      "size": 17440
+    },
+    {
+      "path": "modules/ff14/features/news.py",
+      "sha256": "47c024f7324abb8bdfe993e95cd6e16a1d058e36d11284deba5228098845dca4",
+      "size": 36470
+    },
+    {
+      "path": "modules/ff14/features/public_projection.py",
+      "sha256": "51209f240c503def499a1c54bf58c0126fd8bbe6e48e0e4b1394abb885547489",
+      "size": 4917
+    },
+    {
+      "path": "modules/ff14/features/server_directory.py",
+      "sha256": "b827a339ea168f4112c1fbf708b018095a89dcade313856913dcf00c39c4db90",
+      "size": 7275
+    },
+    {
+      "path": "modules/ff14/features/source_diagnostics.py",
+      "sha256": "223b304372ff6798182be7914490b2bb12dfb617132e9eefcd93202e682692cb",
+      "size": 1582
+    },
+    {
+      "path": "modules/ff14/features/status_cards.py",
+      "sha256": "68692075ac973e2464687cf04f7a369784b095e611843e61811f1ba55355c632",
+      "size": 3027
+    },
+    {
+      "path": "modules/ff14/models.py",
+      "sha256": "658c44ea1ab38da93a5acc430b92d0f570423abb0f2623518e9b5d11d1ad158a",
+      "size": 8221
+    },
+    {
+      "path": "modules/ff14/module.py",
+      "sha256": "f6ca29b3a526d20599f61b7b618ac126dda46e6d36693223a1c6080b82f53314",
+      "size": 6173
+    },
+    {
+      "path": "modules/ff14/pages/dist/entry.js",
+      "sha256": "32c1c6789393ee6ef12be4d4f0572c9365d950edf91158578fd5ed139ab63d56",
+      "size": 88017
+    },
+    {
+      "path": "modules/ff14/pages/dist/presentation-ff14.css",
+      "sha256": "42226b181bed6ada31b1b9de01158f143589518928453f3b0f0016cb47ce34a6",
+      "size": 454
+    },
+    {
+      "path": "modules/ff14/pages/dist/presentation-ff14.js",
+      "sha256": "0fbc5f705e791063f7f7bc66b07f5d52420e3dcbc12088f7d9e5cb7cf611b50e",
+      "size": 2367
+    },
+    {
+      "path": "modules/ff14/pages/dist/styles.css",
+      "sha256": "21b5ffc2337e7346eb933f29c92332e2ce100fc8a9a1afefbdce9bfbdb6dd1fd",
+      "size": 3409
+    },
+    {
+      "path": "modules/ff14/presentation.py",
+      "sha256": "3d9d43f0c4da3084bc05e3877fdfca4cca64c9c2bedfe6b13cdd13a62c7ba199",
+      "size": 960
+    },
+    {
+      "path": "modules/ff14/query_resolution.py",
+      "sha256": "155caffc61940720330f57a2ad550d20a64b37988f6a31b8b80c9cfe31c2e60c",
+      "size": 35639
+    },
+    {
+      "path": "modules/ff14/yomihime.manifest.json",
+      "sha256": "c88eebc7beb51497598c0f68602aedb51e9559b5cbdb0482bcbfbec4e5905b83",
+      "size": 129350
+    },
+    {
+      "path": "pages/00-game-link/THIRD_PARTY_NOTICES.txt",
+      "sha256": "9be1c6faec88bd4cc906d8a47d6221ce1395fce4551fbb2105e6d6e495d2a545",
+      "size": 34658
+    },
+    {
+      "path": "pages/00-game-link/app.js",
+      "sha256": "ed6460575e38279d676b1702386875d5f871d9e12dda902d98675d6fb2e25ce1",
+      "size": 152768
+    },
+    {
+      "path": "pages/00-game-link/index.html",
+      "sha256": "914302e0747010be9a455ff1c20f495d97265157327fcdde2939640299333998",
+      "size": 821
+    },
+    {
+      "path": "pages/00-game-link/licenses/@css-render_plugin-bem.txt",
+      "sha256": "63fb02252d311dd44f37f71e111384db251dec2290d387ac6a2943b04e02b2b7",
+      "size": 1211
+    },
+    {
+      "path": "pages/00-game-link/licenses/@css-render_vue3-ssr.txt",
+      "sha256": "3c98ffbbd5ceeb941d22fa88863d33cb39ca585525b2056b2013a68102de3432",
+      "size": 1209
+    },
+    {
+      "path": "pages/00-game-link/licenses/@emotion_hash.txt",
+      "sha256": "f239a27eaee81ec1c10abdc145ee96f5c9f94288f3dda14bd0070e24b49e5390",
+      "size": 1130
+    },
+    {
+      "path": "pages/00-game-link/licenses/@juggle_resize-observer.txt",
+      "sha256": "db12f1dbbd5a49a4dbc6f7b95f288ea4d743361d57bb58ab213c27022707d273",
+      "size": 11400
+    },
+    {
+      "path": "pages/00-game-link/licenses/@vue_reactivity.txt",
+      "sha256": "8895f03c2f92a03da879e7f4e4791bfab081487fc68d151cd7d249edbe1d09d9",
+      "size": 1137
+    },
+    {
+      "path": "pages/00-game-link/licenses/@vue_runtime-core.txt",
+      "sha256": "bb3736879c7d9a707354ef4978d02028c8b6a797df321acd5b3f4fef5064210d",
+      "size": 1139
+    },
+    {
+      "path": "pages/00-game-link/licenses/@vue_runtime-dom.txt",
+      "sha256": "d58565561a24a8fc3ce17df5ced0d86165cb8c2e1e7b565fe58c86f7372c0c68",
+      "size": 1138
+    },
+    {
+      "path": "pages/00-game-link/licenses/@vue_shared.txt",
+      "sha256": "66865c105c47179097f88460280f45c745089a87f5523f9464c8497c65bff8ee",
+      "size": 1133
+    },
+    {
+      "path": "pages/00-game-link/licenses/css-render.txt",
+      "sha256": "f57fcbbac3dd95044b9852e9eb6fa71c5339794e9b9b5af608249d385338b5ca",
+      "size": 1199
+    },
+    {
+      "path": "pages/00-game-link/licenses/date-fns.txt",
+      "sha256": "090f736914d5719c22a3723186b4aa9d6a01126e14e4c9eafcd0bda07f8cf7eb",
+      "size": 1158
+    },
+    {
+      "path": "pages/00-game-link/licenses/evtd.txt",
+      "sha256": "c32e5d1132a726f58689308d26e7a597b20dcf951930b660176f9dce4b0ccb0e",
+      "size": 1099
+    },
+    {
+      "path": "pages/00-game-link/licenses/lodash-es.txt",
+      "sha256": "5c46527cbcd773117125e11942857e8a69c44d72e820b8653a3ad2f7c1aca9d3",
+      "size": 1992
+    },
+    {
+      "path": "pages/00-game-link/licenses/naive-ui.txt",
+      "sha256": "9fc2fe27511aa7f0053a0e82dac63dce363b0b706869183b7b0934b150e8b977",
+      "size": 1104
+    },
+    {
+      "path": "pages/00-game-link/licenses/seemly.txt",
+      "sha256": "e43a8ed05782d1dde64c08138d4184b0a012faf415b46d1a25dd3443ba2077d6",
+      "size": 1102
+    },
+    {
+      "path": "pages/00-game-link/licenses/treemate.txt",
+      "sha256": "68769394dbc8795beb37e0bb0b9b2251a32a98bc2a0a6d5dec6f5f7f0e66eae8",
+      "size": 1104
+    },
+    {
+      "path": "pages/00-game-link/licenses/vdirs.txt",
+      "sha256": "f0bb9f7fee5049595d070ed1e80d8dc9070d37931646b8bef18a01dfe4165fed",
+      "size": 1308
+    },
+    {
+      "path": "pages/00-game-link/licenses/vooks.txt",
+      "sha256": "70d572e2de93095560f10a37ad592fc701714a8d1f6becd0518249d87c11ffee",
+      "size": 1101
+    },
+    {
+      "path": "pages/00-game-link/licenses/vue.txt",
+      "sha256": "4b13f3b24a5bb14f99379af8332aa67dc4e3fcb15b45e9c7695356cee8b1d8a1",
+      "size": 1125
+    },
+    {
+      "path": "pages/00-game-link/licenses/vueuc.txt",
+      "sha256": "d2f44308f623c6f866e0516f47d120a6d8051f0f6b80c1157a0b2cc4f2686d5d",
+      "size": 1101
+    },
+    {
+      "path": "pages/00-game-link/module-assets/ff14/ff14/assets/ff14-meteor.svg",
+      "sha256": "0aa9d6f75109541fd6de068ccfa3e0f63ec9fe30cdef17484256e7b3cf9b6e86",
+      "size": 2799
+    },
+    {
+      "path": "pages/00-game-link/module-assets/ff14/ff14/pages/dist/entry.js",
+      "sha256": "32c1c6789393ee6ef12be4d4f0572c9365d950edf91158578fd5ed139ab63d56",
+      "size": 88017
+    },
+    {
+      "path": "pages/00-game-link/module-assets/ff14/ff14/pages/dist/presentation-ff14.css",
+      "sha256": "42226b181bed6ada31b1b9de01158f143589518928453f3b0f0016cb47ce34a6",
+      "size": 454
+    },
+    {
+      "path": "pages/00-game-link/module-assets/ff14/ff14/pages/dist/presentation-ff14.js",
+      "sha256": "0fbc5f705e791063f7f7bc66b07f5d52420e3dcbc12088f7d9e5cb7cf611b50e",
+      "size": 2367
+    },
+    {
+      "path": "pages/00-game-link/module-assets/ff14/ff14/pages/dist/styles.css",
+      "sha256": "21b5ffc2337e7346eb933f29c92332e2ce100fc8a9a1afefbdce9bfbdb6dd1fd",
+      "size": 3409
+    },
+    {
+      "path": "pages/00-game-link/module-loader.js",
+      "sha256": "f0494c5260c552dd199e46a4c85558f24d4356eab191fa65f50dedd7f35fa8e6",
+      "size": 571
+    },
+    {
+      "path": "pages/00-game-link/runtime.js",
+      "sha256": "b668568baacea43ae9f36b953b5a21bf462f48378a2a231af58030b2d4feb9a5",
+      "size": 715951
+    },
+    {
+      "path": "pages/00-game-link/styles.css",
+      "sha256": "f7691434d155b778a222f73eb5ed4b3bc84d92344ebed87a0f0b92776180ef29",
+      "size": 34669
+    },
+    {
+      "path": "presentation/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "presentation/_font_coverage.py",
+      "sha256": "42f8a953b3c74b80ba8090eef49134bf0df7b2e8b487c46d141f198c9d6004b2",
+      "size": 49033
+    },
+    {
+      "path": "presentation/assets/fonts/NOTICE.md",
+      "sha256": "9c4def9efd3007da62abc3f4be270e644b9afc66f749c20b6ed091147fec615b",
+      "size": 3131
+    },
+    {
+      "path": "presentation/assets/fonts/OFL.txt",
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "size": 4301
+    },
+    {
+      "path": "presentation/bundled_font.py",
+      "sha256": "82f3df8ad915dbfafd9ac3760adedc6834a90a8c5e23bbaa4ebd550b90e9cf93",
+      "size": 2671
+    },
+    {
+      "path": "presentation/card_bitmap.py",
+      "sha256": "e8bac84d8038c5d5213dc93356bd8937f7ba5537a8f806c6c1bbe49927a301ac",
+      "size": 31571
+    },
+    {
+      "path": "presentation/command_card.py",
+      "sha256": "763e59cee436d5eb355cc1a452a561a8f7c3886f2f0835c3f8702634f40cc812",
+      "size": 14095
+    },
+    {
+      "path": "presentation/command_text.py",
+      "sha256": "6c7b0ffea65f28bd58c734ebec6555ea6a3edef7c9771b6472e35c62f9530033",
+      "size": 2930
+    },
+    {
+      "path": "presentation/layout_assets.py",
+      "sha256": "dca2d1081c4f8df26527b2cc8e2210ef6c792e671ba7c84703e5bffaf93aa19c",
+      "size": 21218
+    },
+    {
+      "path": "presentation/layout_collage.py",
+      "sha256": "97b600873a8bb61b6a95a47501247d486363c8b2e3e941423770f9800bfb06ec",
+      "size": 9501
+    },
+    {
+      "path": "presentation/layout_dense.py",
+      "sha256": "8b9f8eed7ffbd24337bf1239002270688f5f8459db271056c094a0487875ae25",
+      "size": 4770
+    },
+    {
+      "path": "presentation/layout_document.py",
+      "sha256": "865531c49a6df0d2977f87cbdd79b329f44486889e464dca841e379edcfd5cfd",
+      "size": 1733
+    },
+    {
+      "path": "presentation/layout_markup.py",
+      "sha256": "f089dc65a1db9b35715ed00c1aba384dddc18d5bf3cdbd12fc575b63f40bbea1",
+      "size": 5521
+    },
+    {
+      "path": "presentation/layout_renderer.py",
+      "sha256": "9c5ec2986c4ed77c19eb5872c3cd6469c23e27324581eb5ea49d6bee9bfa0b2c",
+      "size": 52178
+    },
+    {
+      "path": "presentation/official_webpage.py",
+      "sha256": "d782d7699d4003ff35115409efedcef9b795883d78bd51bb79382c777f08e537",
+      "size": 25690
+    },
+    {
+      "path": "presentation/png_validation.py",
+      "sha256": "d5ff6eaa93b4180e6ae85a1755cb79fd09e4785eec80f2b0f63afdb0783b6b35",
+      "size": 7887
+    },
+    {
+      "path": "presentation/rendering.py",
+      "sha256": "4b5fb12eb8a87d4896a0a6ecd2839be02ab89936eaeeff7f38252c6048171d84",
+      "size": 24694
+    },
+    {
+      "path": "presentation/rich_text.py",
+      "sha256": "f155efa37af7e7a89919fd2602a1585ebd0097c9447005841d2507fc1dd8f9fd",
+      "size": 30532
+    },
+    {
+      "path": "presentation/system_font.py",
+      "sha256": "059b5fc835c0118f0b26e493a0867d8c92a3e0c4f94d40dea6779010c3ee32bd",
+      "size": 5229
+    },
+    {
+      "path": "presentation/text.py",
+      "sha256": "2e81d493c14dc580e1c8c0fafa0a47e31deb658f169e58f8716e465d03f2f1ee",
+      "size": 12670
+    },
+    {
+      "path": "presentation/webpage_images.py",
+      "sha256": "8e1b15ffc72effa9454ed701e6f7a1a9e69cb2c90796245ccc47278ea2afd9b2",
+      "size": 5104
+    },
+    {
+      "path": "presentation/webpage_pagination.py",
+      "sha256": "08059e44c7963b8533ba22940bd17c2314166c0a99ceea796f16ad35e06ccb2f",
+      "size": 8898
+    },
+    {
+      "path": "requirements-news-screenshot.txt",
+      "sha256": "28965c8c706f50b1eaf4cd0877366fc82310a5739d0eb97edd867b2e70147c49",
+      "size": 195
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "17cf1d1e50adadade227e82d9dda7d91f2318ba1d67e00df51ef62ad716cb35b",
+      "size": 583
+    },
+    {
+      "path": "scripts/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "scripts/admin_credentials.py",
+      "sha256": "06127da5c8a9e7550fae93041e139ffbfc35492addb1f84a263dda809c0e4787",
+      "size": 12192
+    },
+    {
+      "path": "scripts/configure_source_credentials.py",
+      "sha256": "5c66ed3a133c01f43530fa9a3b25286527d844a251dcccc5e2539ee7fd7f2806",
+      "size": 18919
+    },
+    {
+      "path": "scripts/migrate_private_storage.py",
+      "sha256": "06ce7b0a4503f9070f87ce1b1cb0b7f1b1cda714374fcd6c13e2c4564a2d84b9",
+      "size": 1595
+    },
+    {
+      "path": "services/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "services/admin_authorization.py",
+      "sha256": "e573b1344c270166936f41e551b41f6b9d997fc8beeff1b1b796beb77595d9cf",
+      "size": 18530
+    },
+    {
+      "path": "services/admin_facade.py",
+      "sha256": "4b12dccd90d9e6de44ef08320560b3a7f1891a5129ca5c7b566fac130087a92d",
+      "size": 6067
+    },
+    {
+      "path": "services/admin_operations.py",
+      "sha256": "c998e911ce0e3331c6b0cb1480cf1e500f4d5a7afbda65a696650ab692a14ec3",
+      "size": 70107
+    },
+    {
+      "path": "services/admin_sources.py",
+      "sha256": "7ade57e59a310f34a2ef426d9e325b80d629bac0956de29d97fd88191cc7b25e",
+      "size": 5428
+    },
+    {
+      "path": "services/analysis.py",
+      "sha256": "a86ce6cbfd86224dd693a15ee99a99743c0954c47f1aa2549419a17cf776f22f",
+      "size": 5738
+    },
+    {
+      "path": "services/authorization.py",
+      "sha256": "720769f0110a98f0bae32d3f5a447130ca013cf8c0c854ba75be34e925f26ca7",
+      "size": 45522
+    },
+    {
+      "path": "services/authorization_management.py",
+      "sha256": "cea924c6cc4637f070d8bf1acb35fd658255a2140c8f362f2ba0a049f29e4147",
+      "size": 3758
+    },
+    {
+      "path": "services/b04_runtime.py",
+      "sha256": "7ad3593dc72fa14853f2f10e458d823eb78c5bef9969ebdb3c1a02a27aba6651",
+      "size": 4567
+    },
+    {
+      "path": "services/b05_runtime.py",
+      "sha256": "478df6e0886e59c879211db4c90605d144e04119f018710210a77ce94b434b72",
+      "size": 2210
+    },
+    {
+      "path": "services/bindings.py",
+      "sha256": "cd0b3554210f717ee4fea319a113ac7f809242bea9b03f39c0793843d5e76a4b",
+      "size": 11914
+    },
+    {
+      "path": "services/cache.py",
+      "sha256": "9f61e99aab2f4eb17a06b05e62e8bcb181322ecb0ea4bf77d4e229ff53d96660",
+      "size": 27563
+    },
+    {
+      "path": "services/collage_cache.py",
+      "sha256": "faa0ff794feee28017a4a79ff0695a9ee3d3dbb53f1bde59b235a0ed4e37cc1f",
+      "size": 20581
+    },
+    {
+      "path": "services/configuration/__init__.py",
+      "sha256": "296420a0b5b0d801295609d5813f9f4782caea4caf25c4ddef2fdab1f4587c18",
+      "size": 89
+    },
+    {
+      "path": "services/configuration/catalog.py",
+      "sha256": "64a7d2da6729ba5d6987d78be34a23d51536252a1d65af32595b8f2bc4090e34",
+      "size": 3123
+    },
+    {
+      "path": "services/configuration/defaults.py",
+      "sha256": "448fd0277bcd8e45d2d1426ad57d31e52ff29a7f57f5d6ab7b563444ae13200e",
+      "size": 5057
+    },
+    {
+      "path": "services/configuration/legacy_copy.py",
+      "sha256": "4b489c652155f0cb10d9b8cea72f327eeb0d59712e5397650065bb1b02aa9c62",
+      "size": 5538
+    },
+    {
+      "path": "services/configuration/operations.py",
+      "sha256": "f116085b5013ce517ef11d952eed56203c12c59c72ba6741fb0828e0eae7d856",
+      "size": 46409
+    },
+    {
+      "path": "services/configured_subscriptions.py",
+      "sha256": "552200d5d1c7a988a7253f5323c51ec4ce666c75125a68ebc80f59fbb093e73b",
+      "size": 8782
+    },
+    {
+      "path": "services/core_runtime.py",
+      "sha256": "fa0a3e63724367fe8f7d90a9132f105f7e697c04b9e8f9745a31d2340ab6f940",
+      "size": 111843
+    },
+    {
+      "path": "services/delivery.py",
+      "sha256": "1b9802351203fcd70bda30011690be163c07b426be4876dafd69a802126e4711",
+      "size": 97930
+    },
+    {
+      "path": "services/delivery_settlement.py",
+      "sha256": "7923f755284ee3aa48ee9ddb715648b36f1d6c648da6f14066f401e5572a45f1",
+      "size": 2945
+    },
+    {
+      "path": "services/dependency_calls.py",
+      "sha256": "44a43c4008609316dd2dcfe0d873d9233e2f18e29fae17c09f0963c286be6927",
+      "size": 24023
+    },
+    {
+      "path": "services/diagnostics.py",
+      "sha256": "6a7e3052c675e68e87567c174f0acc4ba52ee089ffe7b2c1abe33c69ef069072",
+      "size": 8790
+    },
+    {
+      "path": "services/extension_discovery.py",
+      "sha256": "6d58821448117205bebde8534aada37987275b059ad5929029b5a7f2f5deadfe",
+      "size": 5517
+    },
+    {
+      "path": "services/extension_permissions.py",
+      "sha256": "3c5012472f244bc2970af910c0d40f15afe0f54509b4696cd625a480f3af6349",
+      "size": 5233
+    },
+    {
+      "path": "services/extension_runtime.py",
+      "sha256": "6e292a1edcf6100c5fe0b08f1bdf481c91b0397586d4c8f734872ff6ec9076af",
+      "size": 102279
+    },
+    {
+      "path": "services/extension_transition.py",
+      "sha256": "bb1e9ff16f7a276800cd09dfe5ea2c3e6b010747ed44426e0e4b5dad2da60fb7",
+      "size": 15250
+    },
+    {
+      "path": "services/external_installations.py",
+      "sha256": "b27d8ca79e46f992161eb038b4a5ec2187d24d16fc4cd7c83b08b03425aebbe1",
+      "size": 16530
+    },
+    {
+      "path": "services/external_packages.py",
+      "sha256": "5a6c53277d63995f59adaa6c7d27647f5c66a2bfa11062ceebbcb6364e71a63d",
+      "size": 78782
+    },
+    {
+      "path": "services/external_source_policies.py",
+      "sha256": "09e00588163c07a370a180b4bbb3c4f5d7a4dd2b118007d76a2e716d9c26999f",
+      "size": 15612
+    },
+    {
+      "path": "services/generated_png.py",
+      "sha256": "ef5a4ae56274f99bb62d7187d1e7ce57566d0a1124d3177b91d9713bd33d30f3",
+      "size": 21000
+    },
+    {
+      "path": "services/hot_update_admin.py",
+      "sha256": "261e14ee0eb4db0b03ca0fcef170bc95b3a10bb55c1f9043eb6cee9faa4f5cb0",
+      "size": 32160
+    },
+    {
+      "path": "services/identity.py",
+      "sha256": "c674ebcca219a16147cdae7c8a29a0f1e86d06f4c02672807f51390810371ca8",
+      "size": 21999
+    },
+    {
+      "path": "services/jobs.py",
+      "sha256": "f94bd8260a6ef5963fad37a6633885d3a5f850d4f2c585aea0ad4d23e0b14572",
+      "size": 42468
+    },
+    {
+      "path": "services/managed_font.py",
+      "sha256": "9828f689b2b0d497f61e67cad9709058d6e4ec1aa0aa2845599dae8ab16a660b",
+      "size": 12127
+    },
+    {
+      "path": "services/managed_resources.py",
+      "sha256": "d31d5e6e003bc9d1d14aa97210cd51fa3e039a9b87d2f07960939ef15a34dabd",
+      "size": 22617
+    },
+    {
+      "path": "services/managed_source_credentials.py",
+      "sha256": "8bfc95668803f4dbaf04a9fb934057d119d4808ff8be57dd8fdf504838d0ff0d",
+      "size": 3898
+    },
+    {
+      "path": "services/module_catalog.py",
+      "sha256": "f9b38ed12ef20dab527539513c0e7b7427c399a3bbbc83cafa1d87ab1e31f71a",
+      "size": 9726
+    },
+    {
+      "path": "services/module_pages.py",
+      "sha256": "dd49ff7aea530b13e2c07bdef41ad8845920fedb380fee777d354799bcea9a08",
+      "size": 15337
+    },
+    {
+      "path": "services/module_services.py",
+      "sha256": "992cdac28a1ccc043498b13b057a92455823047bd4d0286172c21f44d4f0e38f",
+      "size": 88410
+    },
+    {
+      "path": "services/module_storage.py",
+      "sha256": "c4ab7262ef3c66e02d7276d699a1b9cfd1b5d91ce14ef7a52e9eee1e4f2de197",
+      "size": 1558
+    },
+    {
+      "path": "services/output.py",
+      "sha256": "5169f8af9f18b06af11efd304d9c71956cb13359a2aef734e4972e06c8acb0bd",
+      "size": 92661
+    },
+    {
+      "path": "services/owner_authority.py",
+      "sha256": "3a11b16994b3a64bd579e200b80270e7e403e8e600dc97a2033bb00de53c7d07",
+      "size": 12433
+    },
+    {
+      "path": "services/prepared_command.py",
+      "sha256": "77729dfe63c91747d6d5d0c50101ff98f8e91462165f15c30fe1547e6eef7fd6",
+      "size": 1177
+    },
+    {
+      "path": "services/publisher_trust.py",
+      "sha256": "0c4c3dfb8c33883fb9d70bf0d8e97df097d6b315de949768743528add48c0ddb",
+      "size": 7148
+    },
+    {
+      "path": "services/records.py",
+      "sha256": "8f236fb358a4d68dc1969b04444b193cca5fefae09155e66b9ba1c11dc1ee96e",
+      "size": 11000
+    },
+    {
+      "path": "services/resources.py",
+      "sha256": "535626a5d28d698888340e7fe7a8c729bb8a190fc5a41db297dd39521601bb2b",
+      "size": 35743
+    },
+    {
+      "path": "services/runtime_effect_gate.py",
+      "sha256": "ba96cfb2c81e75326f9d3f9bd7699f10c1c4f938ff5d666e264272c7141db873",
+      "size": 8534
+    },
+    {
+      "path": "services/scheduler.py",
+      "sha256": "c03699fe9e1290fb45f876b64e4483e8f4e5d8da5f5c982bbbbc34701cda5e10",
+      "size": 68218
+    },
+    {
+      "path": "services/source_authorizations.py",
+      "sha256": "19996426c6fded9b7bc62a24ebb37ecb99997992b12497ccad2c7b2ed4ca1cdd",
+      "size": 25449
+    },
+    {
+      "path": "services/source_credentials.py",
+      "sha256": "ee3446efc4a2ea0dbb78a8960bcd5b8f823372fe9714ed478915f20b93816dfc",
+      "size": 31986
+    },
+    {
+      "path": "services/source_request_budget.py",
+      "sha256": "32f7c813ee9c89090e72a82bcb96c14142f0ba7721382f63bd80384eb3791cf5",
+      "size": 3795
+    },
+    {
+      "path": "services/storage_migration_supervisor.py",
+      "sha256": "1fd5a8e6eff5b0947efe54cead588c316af543376537c2baa9d80e83b65de020",
+      "size": 15840
+    },
+    {
+      "path": "services/subscriptions.py",
+      "sha256": "ca0b686c38b9e8eedfdd94ec1d8d909705c07029fa9cfdcb065cc88bae47c9ab",
+      "size": 59964
+    },
+    {
+      "path": "services/trusted_assembly.py",
+      "sha256": "92db9089ee674b486649e25a7f0b65e951418c4c31441e9cd2b0203423c2ff8b",
+      "size": 14811
+    },
+    {
+      "path": "ygl-plugin.json",
+      "sha256": "5f9daa7514852912754ded5851a6f124ce3687eb52aaf9e6904acfc0c14c4677",
+      "size": 142
+    },
+    {
+      "path": "yomihime_game_link_sdk/__init__.py",
+      "sha256": "cf6363d5ab21686c8445eb02de14a8b94b8bfef86c887bda5b3a6af12aca704a",
+      "size": 12823
+    },
+    {
+      "path": "yomihime_game_link_sdk/cards.py",
+      "sha256": "35adee0631a5dfed936b6b37b41e0ae3b218a179778b1c517624b00780aa7283",
+      "size": 6979
+    },
+    {
+      "path": "yomihime_game_link_sdk/contexts.py",
+      "sha256": "874944d5183ad8717620589d0b1541ac9748529e63e425df1b6ca9216bc4c614",
+      "size": 1814
+    },
+    {
+      "path": "yomihime_game_link_sdk/declarations.py",
+      "sha256": "3d14f0cc794692c59064eb5bef14b17b1920dcd76a043141b177e47d76534097",
+      "size": 10709
+    },
+    {
+      "path": "yomihime_game_link_sdk/display.py",
+      "sha256": "21df4ef036ae54962fb2f37de3b55c812f635722796dacecdd278a7d811e68ff",
+      "size": 7070
+    },
+    {
+      "path": "yomihime_game_link_sdk/errors.py",
+      "sha256": "b991a5d73f3f70fb4b0377f274e972339c14754bd4fc3be2945c456643daf467",
+      "size": 4659
+    },
+    {
+      "path": "yomihime_game_link_sdk/host.py",
+      "sha256": "dbbfabc8b3655a124925dd1c489a403e38cfbd8f34ef6b3b9fb799b26bf2a168",
+      "size": 1336
+    },
+    {
+      "path": "yomihime_game_link_sdk/jobs.py",
+      "sha256": "1c96ff06564408ecaa8104c49d670a6376d9cd53f9af3ef975d30f8685da5718",
+      "size": 2349
+    },
+    {
+      "path": "yomihime_game_link_sdk/py.typed",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "size": 1
+    },
+    {
+      "path": "yomihime_game_link_sdk/results.py",
+      "sha256": "d2d2b26a54298d51738db99e367725e9ac9f7f6910d4cd27ad88aba1be2c280f",
+      "size": 2658
+    },
+    {
+      "path": "yomihime_game_link_sdk/services.py",
+      "sha256": "603697d623595a7175465c1289c18b65f52309a7125ed94e0ff9a21ec9f7edce",
+      "size": 14361
+    },
+    {
+      "path": "yomihime_game_link_sdk/storage.py",
+      "sha256": "6311b4754da6e37616debd68003d6993cf89c0b060845387288e2de575313260",
+      "size": 5365
+    },
+    {
+      "path": "yomihime_game_link_sdk/subscriptions.py",
+      "sha256": "c3458ed30bc90481e17b1e8ca27676f19eaf7097ab79817a3a3554532dcef00a",
+      "size": 8896
+    },
+    {
+      "path": "yomihime_game_link_sdk/version.py",
+      "sha256": "7f6e754b764e77bd430781b52483b61f7606bd8073a927c81acf59f1f0311850",
+      "size": 52
+    }
+  ],
+  "package_id": "ygl_core",
+  "payload_digest": "431a7d81a890c4df663d957e1e76a4a53f836151369bc99ec1351cb9820ad36a",
+  "plugin_id": {
+    "author": "yomihime",
+    "name": "astrbot_plugin_yomihime_game_link"
+  },
+  "release": "0.2.12",
+  "schema": "ygl.release/2"
+}

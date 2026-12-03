@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -474,6 +475,49 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(BundledExtensionError) as raised:
                 install_bundled_package(self.plugin_root, self.data_root)
         self.assertEqual(raised.exception.code, "unsupported_environment")
+        self.assertFalse((self.data_root / "bundled_extensions").exists())
+
+    @unittest.skipUnless(os.name == "nt", "uses native Windows discovery")
+    def test_native_source_scan_reports_missing_api_and_volume_failures(self):
+        from ygl_test_subject.infrastructure.windows import fs
+
+        with (
+            patch.object(fs.ctypes, "WinDLL", return_value=object()),
+            self.assertRaises(BundledExtensionError) as raised,
+        ):
+            install_bundled_package(self.plugin_root, self.data_root)
+        self.assertEqual(raised.exception.code, "unsupported_environment")
+
+        for succeeded, expected in (
+            (False, "volume_query_failed"),
+            (True, "unsupported_environment"),
+        ):
+            native = fs._Native()
+
+            def query(
+                _handle, _name, _size, serial, _maximum, _flags, fs_name, _length
+            ):
+                if succeeded:
+                    serial._obj.value = 1
+                    fs_name.value = "ReFS"
+                return succeeded
+
+            with (
+                self.subTest(succeeded=succeeded),
+                patch.object(native, "GetVolumeInformationByHandleW", query),
+                patch.object(fs, "_Native", return_value=native),
+                self.assertRaises(BundledExtensionError) as raised,
+            ):
+                install_bundled_package(self.plugin_root, self.data_root)
+            self.assertEqual(raised.exception.code, expected)
+        with (
+            patch.object(
+                fs, "_volume_name", side_effect=fs.WindowsScanError(str(self.root))
+            ),
+            self.assertRaises(BundledExtensionError) as raised,
+        ):
+            install_bundled_package(self.plugin_root, self.data_root)
+        self.assertEqual(str(raised.exception), "bundle_unavailable")
         self.assertFalse((self.data_root / "bundled_extensions").exists())
 
     async def test_bundle_source_link_is_rejected_without_installing(self) -> None:

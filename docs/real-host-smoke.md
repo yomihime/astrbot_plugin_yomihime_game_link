@@ -1,6 +1,6 @@
 # Real AstrBot ZIP smoke
 
-Run in a disposable Python 3.12+ virtual environment. Prepare a clean official AstrBot v4.29.1 checkout at commit `dffe922773725e9c178392c423676ad65044748c`; install its dependencies and this plugin's `requirements.txt` into the environment before testing. Do not use production configuration, credentials, or data. Dependency installation is a separate online preparation step; the smoke itself stays offline.
+Run in a disposable Python 3.12+ virtual environment. For the minimum Host version, prepare a clean official AstrBot v4.29.0 checkout at commit `db4ce0c4b0ae94f443c641f0f78cc9228ddabbeb`. The smoke scripts also accept v4.29.1 at `dffe922773725e9c178392c423676ad65044748c` and v4.29.4 at `61335414433db721b3f7ecc93f90deafe0a59d78`. Install the Host dependencies and this plugin's `requirements.txt` in the test environment before running. Dependency installation is a separate online preparation step. Run the smoke offline with disposable configuration, credentials and data.
 
 ```sh
 python scripts/smoke_real_astrbot_zip.py \
@@ -10,7 +10,7 @@ python scripts/smoke_real_astrbot_zip.py \
   --font /absolute/path/to/plugin/presentation/assets/fonts/NotoSansCJKsc-Regular.otf
 ```
 
-The work root must not exist. The canonical font hash is checked before startup; `--font` defaults to the repository fixture when the script lives in `scripts/`. The input ZIP is preserved: the host receives a copy. The real host creates only disposable configuration and databases beneath the selected work root. Do not run with `python -O`.
+Choose a fresh, nonexistent work root. The script verifies the canonical font hash before startup and defaults to the repository fixture. The Host receives a copy of the input ZIP and creates disposable configuration and databases. On Windows, Core also creates instance-specific private storage under the running identity's Windows LocalAppData known folder. Run Python with assertions enabled.
 
 Coverage: real host lifecycle and plugin ZIP installation; plugin-local SDK bootstrap; Core ready and active FF14 module without `YGL_SECRET_KEY`; ordinary Dashboard JWT management requests and rejection of missing/API-key/forged/cross-origin requests; native view-title localization; new scoped `/views/.../_t/...` HTML and nested assets; cross-view token rejection; safe credential/font/module status; actual PNG help rendering with a fixed canonical font and captured exact-event send; host shutdown.
 

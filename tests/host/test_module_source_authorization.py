@@ -279,7 +279,7 @@ class ModuleSourceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             )
 
         astrbot = ModuleType("astrbot")
-        astrbot.__version__ = "4.29.1"
+        astrbot.__version__ = "4.29.0"
         modules = patch.dict(
             sys.modules, {"astrbot": astrbot, "astrbot.api.web": self.web}
         )

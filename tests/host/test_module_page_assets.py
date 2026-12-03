@@ -1,4 +1,4 @@
-"""Packaged resources through official4.29.1 native relative asset path contracts."""
+"""Packaged resources through the pinned AstrBot relative asset path contract."""
 
 from __future__ import annotations
 

@@ -14,7 +14,11 @@ from types import MappingProxyType
 from typing import Mapping
 
 from ...core.contracts.manifests import validate_page_resource_path
-from ...extensions.discovery import DiscoveredPackage, discover_packages
+from ...extensions.discovery import (
+    DiscoveredPackage,
+    DiscoveryRootError,
+    discover_packages,
+)
 from ...extensions.page_resources import capture_page_resources
 from ...extensions.source_snapshot import (
     MAX_PACKAGE_SOURCE_BYTES,
@@ -86,6 +90,13 @@ class BundledExtensionError(ValueError):
         super().__init__(code)
 
 
+def _scan_failure_reason(error: Exception, fallback: str) -> str:
+    code = getattr(error, "code", None)
+    if code in ("unsupported_environment", "volume_query_failed"):
+        return code
+    return fallback
+
+
 def install_bundled_package(
     plugin_root: str | os.PathLike[str],
     data_dir: str | os.PathLike[str],
@@ -148,9 +159,13 @@ def install_bundled_package(
     try:
         if os.name == "nt":
             parent_identity = _windows_bundle_identity(bundle_root)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
         return BundledExtensionInstallation(
-            extension_root, package_dir, False, False, reason="package_write_failed"
+            extension_root,
+            package_dir,
+            False,
+            False,
+            reason=_scan_failure_reason(exc, "package_write_failed"),
         )
 
     for _ in range(8):
@@ -233,13 +248,13 @@ def install_bundled_package(
             trusted=False,
             reason="package_permission_denied",
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
         return BundledExtensionInstallation(
             extension_root=extension_root,
             package_dir=package_dir,
             installed=False,
             trusted=False,
-            reason="package_write_failed",
+            reason=_scan_failure_reason(exc, "package_write_failed"),
         )
 
     return BundledExtensionInstallation(
@@ -508,7 +523,12 @@ def _matches_existing_slot(
 def _read_bundled_package(
     source_root: Path, selection=DEFAULT_BUNDLE_SELECTION
 ) -> dict[str, object]:
-    packages = discover_packages(source_root)
+    try:
+        packages = discover_packages(source_root)
+    except DiscoveryRootError as exc:
+        raise BundledExtensionError(
+            _scan_failure_reason(exc, "bundle_unavailable")
+        ) from None
     matches = tuple(
         package
         for package in packages
@@ -674,8 +694,8 @@ def _matches_current_bundle(
         if checked_provenance.manifest_sha256 != hashlib.sha256(manifest).digest():
             return False, "existing_package_changed"
         return True, None
-    except (OSError, ValueError, SourceSnapshotError):
-        return False, "existing_package_unavailable"
+    except (OSError, ValueError, SourceSnapshotError) as exc:
+        return False, _scan_failure_reason(exc, "existing_package_unavailable")
 
 
 def _find_package(root: Path, target: Path) -> DiscoveredPackage | None:

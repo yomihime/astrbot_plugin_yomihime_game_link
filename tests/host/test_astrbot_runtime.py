@@ -1229,8 +1229,8 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError) as raised:
                 await runtime.initialize()
         self.assertIn("[unsupported_environment]", str(raised.exception))
-        self.assertIn("Windows/Python", str(raised.exception))
-        self.assertIn("重启宿主", str(raised.exception))
+        self.assertIn("Win32 文件接口", str(raised.exception))
+        self.assertIn("本地 NTFS", str(raised.exception))
         self.assertNotIn(str(self.plugin_root), str(raised.exception))
         self.assertFalse(runtime.ready)
         self.assertIsNone(runtime.core_runtime)

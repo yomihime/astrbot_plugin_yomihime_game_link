@@ -20,7 +20,7 @@ parser.add_argument(
     "--host-source",
     required=True,
     type=Path,
-    help="Official AstrBot checkout root (v4.29.1 or v4.29.4)",
+    help="Official AstrBot checkout root (v4.29.0, v4.29.1, or v4.29.4)",
 )
 parser.add_argument("--plugin-zip", required=True, type=Path)
 parser.add_argument(
@@ -71,10 +71,11 @@ host_commit = subprocess.check_output(
     ["git", "-C", str(host_source), "rev-parse", "HEAD"], text=True
 ).strip()
 if host_commit not in {
+    "db4ce0c4b0ae94f443c641f0f78cc9228ddabbeb",
     "dffe922773725e9c178392c423676ad65044748c",
     "61335414433db721b3f7ecc93f90deafe0a59d78",
 }:
-    parser.error("Expected allowlisted official v4.29.1 or v4.29.4 commit")
+    parser.error("Expected allowlisted official v4.29.0, v4.29.1, or v4.29.4 commit")
 if subprocess.check_output(
     ["git", "-C", str(host_source), "status", "--porcelain", "--untracked-files=no"],
     text=True,
