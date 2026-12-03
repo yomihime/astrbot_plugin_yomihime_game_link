@@ -1246,6 +1246,7 @@ class AuthorizationService:
             session.source_id,
         )
         expected_grant_revision: int | None = None
+        expired_owner = None
         if existing is not None and (
             existing.principal_id != principal_id
             or existing.module_id != module_id
@@ -1268,10 +1269,7 @@ class AuthorizationService:
                 grant.source_id,
             )
         else:
-            # A revoked grant remains the durable unique row for its account.
-            # Find that owner/module/account row and rotate its exact current
-            # revision so reauthorization preserves the revoked revision's
-            # denial while satisfying the account uniqueness constraint.
+            # The unique account row also survives revocation and natural expiry.
             try:
                 owner_grants = await self._grants.list_for(principal_id, module_id)
             except Exception:
@@ -1291,7 +1289,23 @@ class AuthorizationService:
             if len(account_rows) > 1:
                 raise AuthorizationConflict()
             account_row = account_rows[0] if account_rows else None
-            if account_row is not None and account_row.status is GrantStatus.REVOKED:
+            if (
+                account_row is not None
+                and session.source_id is not None
+                and account_row.status in (GrantStatus.ACTIVE, GrantStatus.EXPIRED)
+                and account_row.expires_at is not None
+                and account_row.expires_at <= self._utc_now()
+                and staged is not None
+            ):
+                verifier = self._player_verifier(session.source_id)
+                expired_owner = await verifier.expired_predecessor(
+                    account_row, self._utc_now()
+                )
+                if expired_owner is None:
+                    raise AuthorizationConflict()
+            if account_row is not None and (
+                account_row.status is GrantStatus.REVOKED or expired_owner is not None
+            ):
                 if existing is not None and existing.grant_id != account_row.grant_id:
                     raise AuthorizationConflict()
                 expected_grant_revision = account_row.revision
@@ -1317,6 +1331,11 @@ class AuthorizationService:
                 grant,
                 expected_generation=session.generation,
                 expected_grant_revision=expected_grant_revision,
+                **(
+                    {"expired_predecessor": account_row.secret_ref}
+                    if expired_owner is not None
+                    else {}
+                ),
             )
         except RevisionConflict:
             raise AuthorizationConflict() from None
@@ -1349,6 +1368,10 @@ class AuthorizationService:
             self._session_conversations[session.session_id] = (
                 checked.adapter_id or "",
                 checked.conversation_id or "",
+            )
+        if expired_owner is not None:
+            await verifier.recover_failed_attempt(
+                expired_owner, ValueError("superseded expired login")
             )
         return validate_contract(GrantReference(persisted.grant_id, persisted.revision))
 

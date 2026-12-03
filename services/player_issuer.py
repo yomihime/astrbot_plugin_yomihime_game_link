@@ -146,7 +146,7 @@ class BoundPlayerIssuer:
         )
         return await self._stage_grant(owner, claims, token)
 
-    def _verified_claims(self, token, nonce):
+    def _verified_claims(self, token, nonce, *, historical_expiry=None):
         cfg = self.config
         audience = "https://" + self.policy.host
         claims = self._decode(
@@ -167,6 +167,7 @@ class BoundPlayerIssuer:
                     "scope",
                 ],
                 "strict_aud": True,
+                "verify_exp": historical_expiry is None,
             },
         )
         if (
@@ -175,6 +176,10 @@ class BoundPlayerIssuer:
             or claims["scope"] != cfg.scope
             or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", claims["sub"])
             or type(claims["exp"]) is not int
+            or (
+                historical_expiry is not None
+                and claims["exp"] != historical_expiry.timestamp()
+            )
             or type(claims["iat"]) is not int
             or not 0 < claims["exp"] - claims["iat"] <= 3600
         ):
@@ -224,6 +229,34 @@ class BoundPlayerIssuer:
         ):
             raise ValueError("invalid player credential ownership")
         return claims
+
+    async def expired_predecessor(self, grant, now):
+        """Identify a historical ticket solely for replacement of its expired row."""
+        ref = grant.secret_ref
+        if (
+            grant.expires_at is None
+            or grant.expires_at > now
+            or grant.source_id != self.policy.source_id
+            or ref is None
+            or ref.field != self.policy.field
+        ):
+            return None
+        nonce, _, attempt = ref.operation_id.rpartition(".")
+        if not nonce or not re.fullmatch(r"[a-f0-9]{32}", attempt):
+            return None
+        owner = SecretOwner(
+            grant.principal_id, grant.module_id, ref.field, ref.operation_id
+        )
+        ticket = await self.store.read(ref, owner=owner)
+        if ticket is None:
+            return None
+        try:
+            claims = self._verified_claims(
+                ticket, nonce, historical_expiry=grant.expires_at
+            )
+        except Exception:
+            return None
+        return owner if claims["sub"] == grant.account_id else None
 
     def grant_query(self, grant, token, *, path=None, expected=None):
         claims = self.grant_claims(grant, token)

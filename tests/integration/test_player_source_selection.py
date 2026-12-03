@@ -4,6 +4,8 @@ import hashlib
 import sys
 import unittest
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from ygl_test_subject.infrastructure.http_transport import AioHttpTransport
 from ygl_test_subject.services.player_delivery import PlayerDelivery
@@ -19,7 +21,7 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
     enable = single.CoreIngress.enable
     prepare = single.CoreIngress.prepare
 
-    async def test_two_issuers_same_subject_reopen_and_revoke(self):
+    async def open_sources(self):
         routes = {}
         peers = []
         for source in ("east", "west"):
@@ -110,6 +112,12 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
         def denied(result):
             self.assertIsInstance(result, str)
             self.assertTrue(result.startswith("denied:"), str(type(result)))
+
+        return peers, credentials, send, denied
+
+    async def test_two_issuers_same_subject_reopen_and_revoke(self):
+        peers, credentials, send, denied = await self.open_sources()
+        east, west = peers
 
         for choice in ({}, {"path": "missing"}):
             denied(await send("first", "begin", **choice))
@@ -221,3 +229,112 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
         await self.core.close(timeout=2)
         with self.assertRaisesRegex(ValueError, "approved module policy"):
             await self.start_core(player_issuers=(east.config, east.config))
+
+    async def check_expiry(self, *, materialize, change_issuer=False):
+        peers, credentials, send, denied = await self.open_sources()
+        east, west = peers
+        # Only the first eastern ticket expires during the clock advance.
+        east.ticket_ttl = 60
+
+        async def issue(peer):
+            source = peer.policy.source_id
+            sid = await send("first", "begin", path=source)
+            code = peer.confirm(sid, "91", credentials[source])
+            return await send("first", "confirm", path=source, sid=sid, code=code)
+
+        old = await issue(east)
+        other = await issue(west)
+        self.assertEqual(await send("first", "fetch", path="east"), 200)
+
+        def physical(unit):
+            return dict(
+                unit.execute(
+                    "SELECT status,revision,secret_token,account_id,source_id FROM grants WHERE grant_id=?",
+                    (old.grant_id,),
+                ).fetchone()
+            )
+
+        before = await self.core.database.executor.run_read(physical)
+        east.ticket_ttl = 300
+
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(seconds=120)
+
+            @classmethod
+            def fromisoformat(cls, value):
+                return datetime.fromisoformat(value)
+
+        with (
+            patch(
+                "ygl_test_subject.infrastructure.sqlite.repositories_auth.datetime",
+                Later,
+            ),
+            patch(
+                "ygl_test_subject.services.authorization.AuthorizationService._utc_now",
+                lambda _: Later.now(UTC),
+            ),
+            patch("jwt.api_jwt.datetime", Later),
+        ):
+            self.assertIsNone(await send("first", "status", path="east"))
+            denied(await send("first", "fetch", path="east"))
+            if materialize:
+                read = await self.core.repositories.authorization.current_grant(
+                    old.grant_id
+                )
+                self.assertEqual(read.status.value, "expired")
+            stored = await self.core.database.executor.run_read(physical)
+            self.assertEqual(stored["status"], "expired" if materialize else "active")
+            self.assertEqual(stored["revision"], old.revision + int(materialize))
+            self.assertEqual(await send("first", "status", path="west"), other)
+            self.assertEqual(await send("first", "fetch", path="west"), 200)
+            if change_issuer:
+                # The replacement signs a valid NEW confirmation for the same source.
+                # It cannot claim the expired row signed by the previous key.
+                await self.core.close(timeout=2)
+                east.key = west.key
+                replacement = replace(east.config, public_key=west.config.public_key)
+                await self.start_core(player_issuers=(replacement, west.config))
+                denied(await issue(east))
+                self.assertEqual(len(east.login_attempts), 2)
+                self.assertEqual(
+                    await self.core.database.executor.run_read(physical), stored
+                )
+                self.assertEqual(await send("first", "fetch", path="west"), 200)
+                return
+            fresh = await issue(east)
+            self.assertNotIsInstance(fresh, str)
+            self.assertEqual(len(east.login_attempts), 2)
+            self.assertEqual(fresh.grant_id, old.grant_id)
+            self.assertEqual(fresh.revision, stored["revision"] + 1)
+            after = await self.core.database.executor.run_read(physical)
+            self.assertEqual(
+                (after["status"], after["account_id"], after["source_id"]),
+                ("active", "91", "east"),
+            )
+            self.assertNotEqual(after["secret_token"], before["secret_token"])
+
+            def predecessor_ledger(unit):
+                return unit.execute(
+                    "SELECT state FROM secret_receipts WHERE secret_token=?",
+                    (before["secret_token"],),
+                ).fetchone()[0]
+
+            self.assertEqual(
+                await self.core.database.executor.run_read(predecessor_ledger),
+                "tombstoned",
+            )
+            denied(await send("first", "stale", path="east"))
+            self.assertEqual(await send("first", "fetch", path="east"), 200)
+            self.assertEqual(await send("first", "status", path="west"), other)
+            self.assertEqual(await send("first", "fetch", path="west"), 200)
+
+    async def test_naturally_expired_player_account_reauthorization(self):
+        await self.check_expiry(materialize=False)
+
+    async def test_already_marked_expired_player_account_reauthorization(self):
+        await self.check_expiry(materialize=True)
+
+    async def test_expired_account_cannot_be_transferred_to_another_signer(self):
+        await self.check_expiry(materialize=True, change_issuer=True)

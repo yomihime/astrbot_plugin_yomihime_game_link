@@ -770,6 +770,7 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
         *,
         expected_generation: int,
         expected_grant_revision: int | None,
+        expired_predecessor: SecretRef | None = None,
     ) -> tuple[LoginSession, Grant]:
         """Complete a current login and create/rotate its grant atomically.
 
@@ -926,18 +927,34 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
                     grant.source_id,
                 ):
                     raise ValueError("grant owner cannot change")
-                reauthorizing_revoked = current.status is GrantStatus.REVOKED
-                if reauthorizing_revoked and current.account_id != grant.account_id:
-                    raise RevisionConflict(
-                        "grant_account", expected_grant_revision, current.revision
-                    )
-                if (
-                    current.status is not GrantStatus.ACTIVE
-                    and not reauthorizing_revoked
-                    or current.status is GrantStatus.ACTIVE
-                    and current.expires_at is not None
-                    and current.expires_at <= now
+                expired = current.expires_at is not None and current.expires_at <= now
+                if expired and current.status in (
+                    GrantStatus.ACTIVE,
+                    GrantStatus.EXPIRED,
                 ):
+                    # Only a newly confirmed player session can replace its expired account.
+                    ref = grant.secret_ref
+                    valid_state = (
+                        session.source_id is not None
+                        and grant.account_id == current.account_id
+                        and grant.expires_at is not None
+                        and grant.expires_at > now
+                        and expired_predecessor is not None
+                        and expired_predecessor == current.secret_ref
+                        and ref is not None
+                        and ref.field == expired_predecessor.field
+                        and ref != current.secret_ref
+                        and ref.operation_id.rpartition(".")[0] == session.session_id
+                    )
+                elif current.status is GrantStatus.REVOKED:
+                    if current.account_id != grant.account_id:
+                        raise RevisionConflict(
+                            "grant_account", expected_grant_revision, current.revision
+                        )
+                    valid_state = True
+                else:
+                    valid_state = current.status is GrantStatus.ACTIVE
+                if not valid_state:
                     raise RevisionConflict(
                         "grant_state", expected_grant_revision, current.revision
                     )

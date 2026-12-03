@@ -27,6 +27,7 @@ class PlayerPeer:
         self.policy, self.reply, self.material = policy, reply, material
         self.codes = {}
         self.login_attempts = []
+        self.ticket_ttl = 300
         self.pending = {}
         self.receipts = []
         self.key = ed25519.Ed25519PrivateKey.generate()
@@ -69,7 +70,7 @@ class PlayerPeer:
                 scope=self.config.scope,
                 read_contract=self.policy.scope,
                 iat=stamp,
-                exp=stamp + 300,
+                exp=stamp + self.ticket_ttl,
             ),
             self.key,
             algorithm="EdDSA",

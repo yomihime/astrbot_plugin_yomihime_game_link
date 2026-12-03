@@ -1886,6 +1886,7 @@ class AuthorizationRepository(GrantStore, LoginSessionRepository, Protocol):
         *,
         expected_generation: int,
         expected_grant_revision: int | None,
+        expired_predecessor: SecretRef | None = None,
     ) -> tuple[LoginSession, Grant]:
         """Atomically complete the verified session and create or rotate grant.
 
@@ -1897,6 +1898,8 @@ class AuthorizationRepository(GrantStore, LoginSessionRepository, Protocol):
         with matching owner/module and reject old, superseded, cancelled or
         expired sessions. Any failed session CAS or grant CAS rolls back both
         writes and exposes neither a completed session nor a new grant.
+        Replacing an expired player row additionally requires the exact
+        previous secret reference verified under the current source issuer.
         """
         ...
 
