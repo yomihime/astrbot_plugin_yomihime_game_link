@@ -133,7 +133,8 @@ class PublicWebGatewayTests(IsolatedAsyncioTestCase):
                     if mode == "fake_deadline":
                         tick = [1000.0]
                         self.gateway._clock = lambda: tick[0]
-                        self.fixture.issuer._clock = lambda: tick[0]
+                        self.fixture.issuer._clock = self.gateway._clock
+                        self.proofs.clock = self.gateway._clock
                         revoke = self.proofs.revoke
 
                         def release_and_expire(proof):
@@ -222,7 +223,8 @@ class PublicWebGatewayTests(IsolatedAsyncioTestCase):
         await self._ready_web()
         tick = [1000.0]
         self.gateway._clock = lambda: tick[0]
-        self.fixture.issuer._clock = lambda: tick[0]
+        self.fixture.issuer._clock = self.gateway._clock
+        self.proofs.clock = self.gateway._clock
         revoke = self.proofs.revoke
 
         def release_and_expire(proof):

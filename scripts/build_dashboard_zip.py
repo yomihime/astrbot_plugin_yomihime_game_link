@@ -847,6 +847,9 @@ def capture_payload(repository_root=ROOT):
         )
         for path in files
     }
+    # Older Windows checkouts can retain CRLF before the license eol change.
+    if "LICENSE" in result:
+        result["LICENSE"] = result["LICENSE"].replace(b"\r\n", b"\n")
     # Builtin pages are closed Core assets. External packages are admitted and
     # dynamically projected by runtime, independently of a Core release build.
     result.update(projected_page_assets(repository_root))

@@ -23,12 +23,6 @@ from ygl_test_subject.extensions.loader import (
 
 def has_safe_scan() -> bool:
     if os.name == "nt":
-        from infrastructure.windows.fs import WindowsScanError, _check_runtime
-
-        try:
-            _check_runtime()
-        except WindowsScanError:
-            return False
         return True
     try:
         _require_handle_relative_support()
@@ -52,7 +46,9 @@ class LoaderTests(unittest.TestCase):
             "license": "MIT",
             "source": "local",
         }
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(
+            dir=Path.cwd() if os.name == "nt" else None
+        ) as temporary:
             package_dir = Path(temporary) / "sample"
             package_dir.mkdir()
             (package_dir / EXTENSION_MANIFEST_ABI.filename).write_text(
@@ -72,7 +68,9 @@ class LoaderTests(unittest.TestCase):
                 asyncio.run(loader.enable("sample_pkg", authorization=object()))
 
     def test_invalid_candidate_is_not_admitted(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(
+            dir=Path.cwd() if os.name == "nt" else None
+        ) as temporary:
             package_dir = Path(temporary) / "broken"
             package_dir.mkdir()
             (package_dir / EXTENSION_MANIFEST_ABI.filename).write_text(

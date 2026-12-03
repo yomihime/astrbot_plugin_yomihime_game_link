@@ -134,8 +134,12 @@ _BUNDLE_FAILURE_DIAGNOSTICS = {
         "恢复完整模块后重载插件。"
     ),
     "unsupported_environment": (
-        "当前 Windows/Python 环境未通过安全扫描器资格验证。请使用已支持的运行环境并重启宿主，"
-        "或向维护者提供脱敏的环境信息进行核验。"
+        "内置模块安全扫描需要兼容的 Win32 文件接口、结构布局和本地 NTFS 目录。"
+        "请检查文件系统、模块目录路径及宿主运行环境后重载插件。"
+    ),
+    "volume_query_failed": (
+        "内置模块安全扫描无法通过文件句柄读取卷信息。请检查模块目录所在卷是否可用，"
+        "以及宿主进程是否具有读取权限。"
     ),
     "package_permission_denied": "插件数据目录访问被拒绝。请由管理员检查目录权限后重载插件。",
     "extension_root_permission_denied": "内置模块目录访问被拒绝。请由管理员检查目录权限后重载插件。",

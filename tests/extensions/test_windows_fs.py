@@ -11,7 +11,6 @@ import os
 import sqlite3
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -39,7 +38,6 @@ from ygl_test_subject.infrastructure.windows import fs as windows_fs
 from ygl_test_subject.infrastructure.windows import maintenance
 from ygl_test_subject.infrastructure.windows.fs import (
     WindowsScanError,
-    _assert_x64_layout,
     _ByHandleFileInformation,
     _check_runtime,
     _Handle,
@@ -78,23 +76,6 @@ def _temporary_directory() -> tempfile.TemporaryDirectory[str]:
     return tempfile.TemporaryDirectory(dir=Path.cwd())
 
 
-def _is_qualified_temp_volume() -> bool:
-    try:
-        with _temporary_directory() as directory:
-            scan_windows_root(
-                directory,
-                max_bytes=EXTENSION_MANIFEST_ABI.max_bytes,
-                max_entries=EXTENSION_ROOT_MAX_ENTRIES,
-                max_packages=EXTENSION_ROOT_MAX_PACKAGES,
-            )
-        return True
-    except WindowsScanError:
-        return False
-
-
-WINDOWS_NTFS_QUALIFIED = _is_qualified_temp_volume()
-
-
 def _make_junction(link: Path, target: Path) -> str | None:
     """Create a real directory junction; return an explicit unavailable reason."""
     script = (
@@ -129,10 +110,10 @@ def _make_junction(link: Path, target: Path) -> str | None:
 
 
 class WindowsAbiTests(unittest.TestCase):
-    def test_documented_x64_struct_layout(self) -> None:
+    def test_documented_win32_struct_layout(self) -> None:
         if os.name != "nt":
             self.skipTest("Windows ABI test requires Windows")
-        _assert_x64_layout()
+        _check_runtime()
         self.assertEqual(windows_fs.ctypes.sizeof(windows_fs._FileIdDescriptor), 24)
         self.assertEqual(windows_fs._FileIdDescriptor.Id.offset, 8)
         self.assertEqual(
@@ -143,179 +124,19 @@ class WindowsAbiTests(unittest.TestCase):
         )
         self.assertEqual(windows_fs._FileIdBothDirectoryInfo.FileId.offset, 96)
         self.assertEqual(windows_fs._FileIdBothDirectoryInfo.FileName.offset, 104)
-        self.assertEqual(ctypes.sizeof(windows_fs._OsVersionInfoW), 276)
-        self.assertEqual(windows_fs._OsVersionInfoW.szCSDVersion.offset, 20)
 
-    def test_exact_python_matrix_and_gil_guards(self) -> None:
-        platform_stub = SimpleNamespace(
-            version=lambda: windows_fs.SUPPORTED_WINDOWS_BUILD,
-            python_implementation=lambda: "CPython",
-            machine=lambda: "AMD64",
-        )
-        cases = (
-            ((3, 12, 10), None, True),
-            ((3, 12, 14), None, True),
-            ((3, 12, 13), None, False),
-            ((3, 12, 15), None, False),
-            ((3, 13, 9), True, True),
-            ((3, 13, 9), False, False),
-            ((3, 13, 9), None, False),
-            ((3, 12, 9), True, False),
-        )
-        for version, gil_enabled, supported in cases:
-            with self.subTest(version=version, gil_enabled=gil_enabled):
-                system_stub = SimpleNamespace(version_info=version)
-                if gil_enabled is not None:
-                    system_stub._is_gil_enabled = lambda value=gil_enabled: value
-                with (
-                    patch.object(windows_fs, "os", SimpleNamespace(name="nt")),
-                    patch.object(windows_fs, "platform", platform_stub),
-                    patch.object(
-                        windows_fs,
-                        "_native_windows_version",
-                        return_value=(10, 0, 26200),
-                    ),
-                    patch.object(windows_fs, "sys", system_stub),
-                    patch.object(windows_fs, "_assert_x64_layout") as layout_check,
-                ):
-                    if supported:
-                        _check_runtime()
-                        layout_check.assert_called_once_with()
-                    else:
-                        with self.assertRaises(WindowsScanError) as raised:
-                            _check_runtime()
-                        self.assertEqual(
-                            raised.exception.code, "unsupported_environment"
-                        )
-                        layout_check.assert_not_called()
-
-    def test_exact_windows_build_matrix(self) -> None:
-        for build, supported in (
-            ("10.0.26200", True),
-            ("10.0.26300", True),
-            ("10.0.26100", False),
-            ("10.0.26301", False),
-        ):
-            with (
-                self.subTest(build=build),
-                patch.object(windows_fs, "os", SimpleNamespace(name="nt")),
-                patch.object(
-                    windows_fs,
-                    "platform",
-                    SimpleNamespace(
-                        version=lambda: "10.0.26100",
-                        python_implementation=lambda: "CPython",
-                        machine=lambda: "AMD64",
-                    ),
-                ),
-                patch.object(
-                    windows_fs, "sys", SimpleNamespace(version_info=(3, 12, 10))
-                ),
-                patch.object(
-                    windows_fs,
-                    "_native_windows_version",
-                    return_value=tuple(int(part) for part in build.split(".")),
-                ),
-                patch.object(windows_fs, "_assert_x64_layout") as layout_check,
-            ):
-                if supported:
-                    _check_runtime()
-                    layout_check.assert_called_once_with()
-                else:
-                    with self.assertRaises(WindowsScanError) as raised:
-                        _check_runtime()
-                    self.assertEqual(raised.exception.code, "unsupported_environment")
-                    layout_check.assert_not_called()
-
-    @unittest.skipUnless(os.name == "nt", "Windows native version ABI")
-    def test_native_version_api_rejects_status_layout_platform_and_call_failures(self):
-        class FakeVersionApi:
-            def __init__(self, status, size=276, platform_id=2):
-                self.status, self.size, self.platform_id = status, size, platform_id
-
-            def __call__(self, pointer):
-                info = pointer._obj
-                self_input_size = info.dwOSVersionInfoSize
-                if self_input_size != 276:
-                    raise AssertionError("incorrect caller size")
-                info.dwOSVersionInfoSize = self.size
-                info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber = (
-                    10,
-                    0,
-                    26300,
-                )
-                info.dwPlatformId = self.platform_id
-                return self.status
-
-        for status, size, platform_id, supported in (
-            (0, 276, 2, True),
-            (-1, 276, 2, False),
-            (1, 276, 2, False),
-            (False, 276, 2, False),
-            (True, 276, 2, False),
-            (0, 284, 2, False),
-            (0, 276, 0, False),
-        ):
-            with self.subTest(status=status, size=size, platform_id=platform_id):
-                api = FakeVersionApi(status, size, platform_id)
-                with patch.object(
-                    windows_fs.ctypes,
-                    "WinDLL",
-                    return_value=SimpleNamespace(RtlGetVersion=api),
-                ):
-                    if supported:
-                        self.assertEqual(
-                            windows_fs._native_windows_version(), (10, 0, 26300)
-                        )
-                        self.assertEqual(
-                            api.argtypes, [ctypes.POINTER(windows_fs._OsVersionInfoW)]
-                        )
-                        self.assertIs(api.restype, wintypes.LONG)
-                    else:
-                        with self.assertRaises(WindowsScanError) as raised:
-                            windows_fs._native_windows_version()
-                        self.assertEqual(
-                            raised.exception.code, "unsupported_environment"
-                        )
-
-        def failing_api(pointer):
-            raise OSError("synthetic native failure")
-
-        for dll in (SimpleNamespace(), SimpleNamespace(RtlGetVersion=failing_api)):
-            with (
-                patch.object(windows_fs.ctypes, "WinDLL", return_value=dll),
-                self.assertRaises(WindowsScanError),
-            ):
-                windows_fs._native_windows_version()
+    @unittest.skipUnless(os.name == "nt", "requires Windows DLL loading")
+    def test_missing_native_api_rejected_before_root_access(self) -> None:
         with (
-            patch.object(
-                windows_fs.ctypes,
-                "WinDLL",
-                side_effect=OSError("synthetic missing DLL"),
-            ),
-            self.assertRaises(WindowsScanError),
+            patch.object(ctypes, "WinDLL", return_value=SimpleNamespace()),
+            patch.object(windows_fs, "_volume_name") as open_volume,
+            self.assertRaises(WindowsScanError) as raised,
         ):
-            windows_fs._native_windows_version()
-        with (
-            patch.object(windows_fs.ctypes, "sizeof", return_value=4),
-            self.assertRaises(WindowsScanError),
-        ):
-            windows_fs._native_windows_version()
-
-    @unittest.skipUnless(os.name == "nt", "requires actual running NT version")
-    def test_actual_native_version_qualifies_despite_platform_report_mismatch(self):
-        native_version = windows_fs._native_windows_version()
-        if (
-            ".".join(map(str, native_version))
-            not in windows_fs.SUPPORTED_WINDOWS_BUILDS
-            or sys.version_info[:3] not in windows_fs.SUPPORTED_PYTHON_VERSIONS
-        ):
-            self.skipTest("actual runtime is outside the existing exact matrix")
-        with patch.object(
-            windows_fs.platform, "version", return_value="10.0.26100"
-        ) as compatibility_report:
-            windows_fs._check_runtime()
-        compatibility_report.assert_not_called()
+            scan_windows_root(
+                r"Z:\missing\root", max_bytes=128, max_entries=4, max_packages=2
+            )
+        self.assertEqual(raised.exception.code, "unsupported_environment")
+        open_volume.assert_not_called()
 
     def test_single_owner_closes_exactly_once(self) -> None:
         class FakeNative:
@@ -331,19 +152,22 @@ class WindowsAbiTests(unittest.TestCase):
         handle.close()
         self.assertEqual(native.calls, 1)
 
-    def test_unsupported_matrix_fails_before_root_access(self) -> None:
-        with patch(
-            "ygl_test_subject.infrastructure.windows.fs._native_windows_version",
-            return_value=(10, 0, 0),
+    def test_incompatible_descriptor_layout_rejected_before_loading_dll(self) -> None:
+        sizes = {
+            wintypes.DWORD: 4,
+            wintypes.LONG: 4,
+            wintypes.WCHAR: 2,
+            windows_fs._FileIdDescriptor: 16,
+        }
+        with (
+            patch.object(windows_fs, "os", SimpleNamespace(name="nt")),
+            patch.object(ctypes, "sizeof", side_effect=sizes.__getitem__),
+            patch.object(ctypes, "WinDLL", create=True) as load_dll,
+            self.assertRaises(WindowsScanError) as raised,
         ):
-            with self.assertRaises(WindowsScanError) as raised:
-                scan_windows_root(
-                    "Z:\\missing\\root",
-                    max_bytes=EXTENSION_MANIFEST_ABI.max_bytes,
-                    max_entries=EXTENSION_ROOT_MAX_ENTRIES,
-                    max_packages=EXTENSION_ROOT_MAX_PACKAGES,
-                )
+            windows_fs._Native()
         self.assertEqual(raised.exception.code, "unsupported_environment")
+        load_dll.assert_not_called()
 
     def test_root_grammar_rejects_path_aliases(self) -> None:
         for value in (
@@ -396,9 +220,7 @@ class WindowsAbiTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "reparse_rejected")
 
 
-@unittest.skipUnless(
-    WINDOWS_NTFS_QUALIFIED, "local runtime/root is outside the qualified NTFS matrix"
-)
+@unittest.skipUnless(os.name == "nt", "NTFS handle tests require Windows")
 class WindowsNtfScannerTests(unittest.TestCase):
     def test_valid_and_empty_roots_are_inert(self) -> None:
         with _temporary_directory() as directory:

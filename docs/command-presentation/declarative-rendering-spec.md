@@ -179,7 +179,7 @@ Core parser 的直接调用失败抛 `MarkupError`，内容固定为 `Invalid bo
 - `currentColor` 明确替换为本次主题 `accent`，保持透明孔洞；显式填色保持显式颜色
 - 不支持 text/font、CSS/style、script/event、动画、foreignObject、filter、use、href/url 引用、外部资源、DTD/entity/declaration。拒绝任何需要联网或执行内容的素材
 - PNG/JPEG 限静态单帧、受限尺寸与 bytes；格式不匹配或损坏报错。既有素材颜色/透明度不由业务等级改写
-- Core 根运行依赖按 `requirements.txt` 使用 `resvg_py>=0.5.0`（底层 resvg `0.48.1`）和 `Pillow>=12.3.0`；SVG 使用前者的预编译 wheel，位图使用后者。样例环境在独立 requirements 中固定版本。所选 SVG 后端不要求手动安装 Cairo/DLL，不自行安装、不使用 CLI 或在线转换器后备。没有所需依赖时明确报错
+- Core 根运行依赖按 `requirements.txt` 使用能返回 PNG bytes 的 `resvg_py>=0.1.6` 和提供 `Image.Resampling` 的 Pillow；SVG 使用前者的预编译 wheel，位图使用后者。样例环境在独立 requirements 中固定版本。所选 SVG 后端不要求手动安装 Cairo/DLL，不自行安装、不使用 CLI 或在线转换器后备。没有所需依赖时明确报错
 - [官方 PyPI 0.5.0 文件](https://pypi.org/project/resvg_py/0.5.0/)包含 Windows `cp310-abi3` 的 amd64/arm64/win32 wheel；[官方安装说明](https://resvg-py.readthedocs.io/en/latest/installation.html)说明不需系统库。发布 wheel 的存在本身不构成目标宿主环境的运行验收
 - 该白名单和预算是输入格式护栏，不宣称 native decoder 的安全沙箱。只用于经审查的静态模块资源；不作为任意用户上传 SVG 服务
 - `required=True` 的素材失败使整张渲染失败。`required=False` 可在原素材盒里显示有界 `alt` 文字占位；占位也必须测量，装不下仍失败，不能静默删掉原本需要的信息
@@ -368,7 +368,7 @@ python -m unittest discover -s tests/presentation -t . -p 'test_layout*.py' -v
 
 源码样例读取由 `scripts/prepare_test_font.py` 下载并校验的本地 OTF fixture；运行前先按[准备步骤](../../examples/command_cards/README.md#运行)获取。字体文件不跟踪入库，也不通过 Host 自动下载。轻量发布包不附带 OTF，不能把它当成完整源码样例环境。
 
-样例独立 requirements 固定 `Pillow==12.3.0`、`resvg_py==0.5.0`；Core 根运行依赖的下限见 `requirements.txt`。SDK wheel 没有运行依赖。新 renderer 不要求 fontTools，字体维护专项测试如使用它遵循各自依赖。CLI 默认创建系统临时目录；显式输出必须在仓库外，文件独占创建，不覆盖旧 `samples/`。配套 `provenance.json` 记录来源、fixture 范围、尺寸、字节数和 SHA-256。
+样例独立 requirements 固定 `Pillow==12.3.0`、`resvg_py==0.5.0`；Core 运行依赖见 `requirements.txt`。SDK wheel 没有运行依赖。新 renderer 不要求 fontTools，字体维护专项测试如使用它遵循各自依赖。CLI 默认创建系统临时目录；显式输出必须在仓库外，文件独占创建，不覆盖旧 `samples/`。配套 `provenance.json` 记录来源、fixture 范围、尺寸、字节数和 SHA-256。
 
 保存的五张样图在 [samples/declarative](../../examples/command_cards/samples/declarative)，附统一 provenance。样图字节由 provenance 单独记录。视觉参考不改变 Help 可用性、Logs、Market 为离线 fixture、Item 为截图转录的数据性质。
 

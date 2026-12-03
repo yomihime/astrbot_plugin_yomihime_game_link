@@ -30,7 +30,7 @@ class AstrBotContractTests(unittest.TestCase):
         self.assertTrue(callable(namespace["HostAuth"].auth_middleware))
 
     def test_missing_environment_is_an_error(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.object(os, "environ", {}):
             with self.assertRaisesRegex(
                 contract.HostContractEnvironmentError,
                 "YGL_TEST_ASTRBOT_SOURCE is not set",
@@ -39,7 +39,9 @@ class AstrBotContractTests(unittest.TestCase):
 
     def test_invalid_source_path_is_an_error(self):
         with tempfile.TemporaryDirectory() as temporary:
-            with patch.dict(os.environ, {contract.SOURCE_ENV: temporary}):
+            with patch.object(
+                os, "environ", {**os.environ, contract.SOURCE_ENV: temporary}
+            ):
                 with self.assertRaisesRegex(
                     contract.HostContractEnvironmentError, "checkout/astrbot"
                 ):
@@ -70,8 +72,11 @@ class AstrBotContractTests(unittest.TestCase):
         return patch.object(Path, "read_text", read)
 
     def test_different_version_is_an_error(self):
+        version = contract._literal_assignment(
+            self.sources["astrbot/__init__.py"], "__version__"
+        )
         with self._changed_source(
-            "astrbot/__init__.py", lambda text: text.replace('"4.29.1"', '"4.29.2"')
+            "astrbot/__init__.py", lambda text: text.replace(f'"{version}"', '"0.0.0"')
         ):
             with self.assertRaisesRegex(
                 contract.HostContractEnvironmentError, "Host version mismatch"

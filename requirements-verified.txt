@@ -1,0 +1,10 @@
+# Exact versions exercised together in CI. For runtime API requirements see requirements.txt.
+aiohttp==3.13.2
+yarl==1.17.0
+cryptography==44.0.3
+icalendar==7.2.2
+python-dateutil==2.8.2
+tzdata==2026.4
+Pillow==12.3.0
+resvg_py==0.3.4
+qrcode==8.2
