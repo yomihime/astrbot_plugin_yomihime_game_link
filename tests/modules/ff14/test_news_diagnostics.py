@@ -74,7 +74,9 @@ class NewsFailureDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload["stage"], "listing")
                 self.assertEqual(payload["source"], SOURCE)
                 self.assertNotIn(SECRET, repr(payload))
-                self.assertIsNone(result.payload["known_ids"])
+                self.assertEqual(
+                    result.payload, {"category": category, "stage": "listing"}
+                )
 
     async def test_detail_parse_failure_keeps_status_and_emits_one_real_warning(self):
         warnings = []

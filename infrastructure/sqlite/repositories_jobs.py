@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from ...core.contracts.storage import freeze_json
@@ -157,6 +158,16 @@ class SQLiteJobRepository:
             lambda unit: dict(self.owned(unit, owner, module, job_id))
         )
 
+    @staticmethod
+    def _release_expired_input(unit, owner, module, handler, digest, now):
+        # Free this unique active-input slot immediately; night GC owns its data.
+        unit.execute(
+            "UPDATE durable_jobs SET status='cancelled',revision=revision+1,updated_at=? "
+            "WHERE owner_id=? AND module_id=? AND handler_id=? AND input_digest=? "
+            "AND status='queued' AND expires_at<=?",
+            (now, owner, module, handler, digest, now),
+        )
+
     async def submit(
         self,
         *,
@@ -181,27 +192,42 @@ class SQLiteJobRepository:
             check()
             if request_key is not None:
                 previous = unit.execute(
-                    "SELECT job_id,input_digest FROM durable_job_requests "
-                    "WHERE owner_id=? AND module_id=? AND request_key=?",
+                    "SELECT j.job_id,r.input_digest,j.status,j.expires_at "
+                    "FROM durable_job_requests r JOIN durable_jobs j USING(job_id) "
+                    "WHERE r.owner_id=? AND r.module_id=? AND r.request_key=?",
                     (owner, module, request_key),
                 ).fetchone()
                 if previous is not None:
-                    if previous[1] != digest:
-                        raise JobError("job_request_conflict")
-                    return dict(self.owned(unit, owner, module, previous[0]))
+                    if previous[2] == "running" or previous[3] > now:
+                        if previous[1] != digest:
+                            raise JobError("job_request_conflict")
+                        return dict(self.owned(unit, owner, module, previous[0]))
+                    unit.execute(
+                        "DELETE FROM durable_job_requests WHERE owner_id=? AND module_id=? AND request_key=?",
+                        (owner, module, request_key),
+                    )
             existing = unit.execute(
                 "SELECT * FROM durable_jobs WHERE owner_id=? AND module_id=? "
                 "AND handler_id=? AND input_digest=? AND status IN ('queued','running')",
                 (owner, module, handler, digest),
             ).fetchone()
+            if (
+                existing is not None
+                and existing["status"] == "queued"
+                and existing["expires_at"] <= now
+            ):
+                self._release_expired_input(unit, owner, module, handler, digest, now)
+                existing = None
             if existing is None:
                 count = unit.execute(
                     "SELECT COUNT(*) FROM durable_jobs WHERE owner_id=? AND module_id=? "
-                    "AND handler_id=? AND status IN ('queued','running')",
-                    (owner, module, handler),
+                    "AND handler_id=? AND status IN ('queued','running') AND (status='running' OR expires_at>?)",
+                    (owner, module, handler, now),
                 ).fetchone()[0]
                 queued = unit.execute(
-                    "SELECT COUNT(*) FROM durable_jobs WHERE status IN ('queued','running')"
+                    "SELECT COUNT(*) FROM durable_jobs WHERE status IN ('queued','running') "
+                    "AND (status='running' OR expires_at>?)",
+                    (now,),
                 ).fetchone()[0]
                 if count >= max_active or queued >= max_queued:
                     raise JobError("job_capacity_exceeded")
@@ -252,10 +278,10 @@ class SQLiteJobRepository:
             lambda unit: tuple(
                 dict(row)
                 for row in unit.execute(
-                    "SELECT * FROM durable_jobs WHERE status='queued'"
+                    "SELECT * FROM durable_jobs WHERE status='queued' AND expires_at>?"
                     + predicate
                     + " ORDER BY created_at,job_id LIMIT ?",
-                    (*excluded, limit),
+                    (datetime.now(UTC).isoformat(), *excluded, limit),
                 ).fetchall()
             )
         )
@@ -418,14 +444,19 @@ class SQLiteJobRepository:
                     raise JobError("job_not_retryable")
                 active = unit.execute(
                     "SELECT COUNT(*) FROM durable_jobs WHERE owner_id=? AND module_id=? "
-                    "AND handler_id=? AND status IN ('queued','running')",
-                    (owner, module, row["handler_id"]),
+                    "AND handler_id=? AND status IN ('queued','running') AND (status='running' OR expires_at>?)",
+                    (owner, module, row["handler_id"], now),
                 ).fetchone()[0]
                 total = unit.execute(
-                    "SELECT COUNT(*) FROM durable_jobs WHERE status IN ('queued','running')"
+                    "SELECT COUNT(*) FROM durable_jobs WHERE status IN ('queued','running') "
+                    "AND (status='running' OR expires_at>?)",
+                    (now,),
                 ).fetchone()[0]
                 if active >= max_active or total >= max_queued:
                     raise JobError("job_capacity_exceeded")
+                self._release_expired_input(
+                    unit, owner, module, row["handler_id"], row["input_digest"], now
+                )
                 duplicate = unit.execute(
                     "SELECT 1 FROM durable_jobs WHERE owner_id=? AND module_id=? AND handler_id=? "
                     "AND input_digest=? AND status IN ('queued','running')",
@@ -467,11 +498,36 @@ class SQLiteJobRepository:
 
         return await self.database.executor.run_read(read)
 
-    async def expire(self, now):
-        return await self.database.executor.run_transaction(
-            lambda unit: unit.execute(
-                "DELETE FROM durable_jobs WHERE expires_at<=? AND status<>'running'",
+    async def prune_expired(self, now):
+        """Remove one expired job in bounded pages, including its result payloads."""
+
+        def prune(unit):
+            row = unit.execute(
+                "SELECT job_id FROM durable_jobs WHERE expires_at<=? AND status<>'running' "
+                "ORDER BY expires_at,job_id LIMIT 1",
                 (now,),
-            ).rowcount,
-            begin_mode="IMMEDIATE",
-        )
+            ).fetchone()
+            if row is None:
+                return False
+            job_id = row[0]
+            if (
+                unit.execute(
+                    "DELETE FROM durable_job_results WHERE rowid IN "
+                    "(SELECT rowid FROM durable_job_results WHERE job_id=? LIMIT 16)",
+                    (job_id,),
+                ).rowcount
+                == 16
+            ):
+                return True
+            if (
+                unit.execute(
+                    "DELETE FROM durable_job_requests WHERE rowid IN "
+                    "(SELECT rowid FROM durable_job_requests WHERE job_id=? LIMIT 128)",
+                    (job_id,),
+                ).rowcount
+                < 128
+            ):
+                unit.execute("DELETE FROM durable_jobs WHERE job_id=?", (job_id,))
+            return True
+
+        return await self.database.executor.run_transaction(prune)

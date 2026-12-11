@@ -354,57 +354,37 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(first, writes)
         self.assertFalse(writes)
 
-    async def test_complete_slices_migrate_existing_legacy_without_fetch_or_renewal(
-        self,
-    ):
-        compact = self.large_catalog()
-        lookup, put = self.scope.cache.lookup, self.scope.cache.put
-        reads, writes, payloads = [], [], {}
-
-        async def observe_read(query):
-            reads.append(query.key)
-            return await lookup(query)
+    async def test_live_legacy_rows_are_read_without_repacking_or_renewal(self):
+        self.large_catalog()
+        put = self.scope.cache.put
+        writes = []
 
         async def observe_write(key, payload, **kwargs):
             writes.append(key)
-            payloads[key] = payload
             return await put(key, payload, **kwargs)
 
-        self.scope.cache = SimpleNamespace(lookup=observe_read, put=observe_write)
+        self.scope.cache.put = observe_write
         with patch(
             "ygl_test_subject.modules.ff14.features.fflogs_history_cache.complete_packs",
             return_value=(),
         ):
             original = await self.collect()
         self.assertTrue(original.catalog_complete)
-        legacy_dates = sorted(
-            entry["snapshot"]["fetched_at"]
-            for payload in payloads.values()
-            for entry in payload["entries"]
-        )
+        self.assertTrue(writes)
+        self.assertTrue(all(key.startswith("fflogs-history-pack-") for key in writes))
         self.calls.clear()
-        writes.clear()
-        migrated = await self.collect()
-        self.assertEqual(migrated.groups, original.groups)
-        self.assertEqual(migrated.history_cache_hits, 163)
-        self.assertFalse(self.calls)
-        self.assertEqual(set(writes), {key for key, _ in compact})
-        self.assertEqual(writes[-1], compact[0][0])
-        self.assertEqual(
-            sorted(
-                entry[1] for key, _ in compact for entry in payloads[key]["entries"]
-            ),
-            legacy_dates,
-        )
-        reads.clear()
         writes.clear()
         hot = await self.collect()
         self.assertEqual(hot.groups, original.groups)
-        self.assertCountEqual(reads, [key for key, _ in compact])
+        self.assertEqual(hot.history_cache_hits, 163)
         self.assertFalse(self.calls)
         self.assertFalse(writes)
+
+    async def test_expiry_and_planned_order_checked_inside_each_slice(self):
+        compact = self.large_catalog()
+        await self.collect()
         first, planned = compact[0]
-        raw = _plain(payloads[first])
+        raw = _plain((await self.cache.get(first)).payload)
         raw["entries"][0][1] = time() - HISTORY_CACHE_TTL
         values, dates = restore_complete_pack(raw, first, planned)
         self.assertNotIn(planned[0], values)
@@ -493,6 +473,24 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
             await self.collect()
         self.assertFalse(self.calls)
 
+    async def test_batch_lookup_repairs_only_missing_slice(self):
+        compact = self.large_catalog()
+        self.scope.cache.lookup_many = self.cache.lookup_many
+        await self.collect()
+        missing, _ = compact[1]
+        await self.cache.invalidate(missing)
+        writes = []
+        put = self.scope.cache.put
+
+        async def observe(key, payload, **kwargs):
+            writes.append(key)
+            return await put(key, payload, **kwargs)
+
+        self.scope.cache.put = observe
+        repaired = await self.collect()
+        self.assertTrue(repaired.catalog_complete)
+        self.assertEqual(writes, [missing])
+
     async def test_interrupted_slice_publication_remains_readable_from_legacy(self):
         compact = self.large_catalog()
         put = self.scope.cache.put
@@ -514,6 +512,32 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
         migrated = await self.collect()
         self.assertEqual(migrated.groups, original.groups)
         self.assertEqual(migrated.history_cache_hits, 163)
+        self.assertFalse(self.calls)
+
+    async def test_interrupted_batch_write_does_not_duplicate_saved_scopes(self):
+        compact = self.large_catalog()
+        self.scope.cache.lookup_many = self.cache.lookup_many
+        put = self.scope.cache.put
+        legacy_scopes = set()
+
+        async def interrupt(key, payload, **kwargs):
+            if key == compact[2][0]:
+                raise OSError("synthetic write failure")
+            if key.startswith("fflogs-history-pack-"):
+                legacy_scopes.update(
+                    tuple(item["requested"]) for item in payload["entries"]
+                )
+            return await put(key, payload, **kwargs)
+
+        self.scope.cache.put = interrupt
+        first = await self.collect()
+        self.assertTrue(legacy_scopes)
+        self.assertTrue(legacy_scopes.isdisjoint(compact[1][1]))
+        self.scope.cache.put = put
+        self.calls.clear()
+        hot = await self.collect()
+        self.assertEqual(hot.history_cache_hits, 163)
+        self.assertEqual(hot.groups, first.groups)
         self.assertFalse(self.calls)
 
     async def test_revoked_during_compact_write_does_not_publish_or_fall_back(self):

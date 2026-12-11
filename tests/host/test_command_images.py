@@ -309,11 +309,13 @@ class HelpImageLifetimeTests(unittest.IsolatedAsyncioTestCase):
         events = [_Event() for _ in range(6)]
         for event in events:
             event.gate = asyncio.Event()
-        tasks = [
-            asyncio.create_task(runtime.send_help(event, "帮助\n完整目录"))
-            for event in events
-        ]
+        tasks = []
         for event in events:
+            # Hold each send open after its render completes, isolating the
+            # three live-send reservations from the two concurrent painters.
+            tasks.append(
+                asyncio.create_task(runtime.send_help(event, "帮助\n完整目录"))
+            )
             await asyncio.wait_for(event.entered.wait(), 10)
         self.assertEqual(runtime._help_image_count, 3)
         self.assertTrue(
@@ -324,6 +326,7 @@ class HelpImageLifetimeTests(unittest.IsolatedAsyncioTestCase):
         )
         await runtime.terminate()
         await asyncio.gather(*tasks, return_exceptions=True)
+        self.assertTrue(all(task.cancelled() for task in tasks))
         self.assertEqual(runtime._help_image_count, 0)
         self.assertEqual(runtime._help_tasks, set())
         self.assertTrue(all(len(event.calls) == 1 for event in events))

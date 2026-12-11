@@ -134,10 +134,14 @@ class FilesystemFactorySource:
 class ReviewedInventoryFactorySource(FilesystemFactorySource):
     """Consistency fence for the explicit Host-selected immutable inventory."""
 
-    def __init__(self, inventory, *, selected=False):
+    def __init__(
+        self, inventory, *, selected=False, installed_namespace=None, package_dir=None
+    ):
         if selected is not True:
             raise FactoryResolutionError("reviewed inventory was not selected")
         super().__init__()
+        self._installed_namespace = installed_namespace
+        self._package_dir = package_dir
         self._expected_package = inventory.package_id
         self._expected_manifest = hashlib.sha256(inventory.manifest).digest()
         self._expected_sources = {
@@ -155,6 +159,10 @@ class ReviewedInventoryFactorySource(FilesystemFactorySource):
             or provenance.manifest_sha256 != self._expected_manifest
         ):
             raise SourceSnapshotError("candidate_stale")
+        if self._installed_namespace is not None:
+            if package.package_dir != self._package_dir:
+                raise SourceSnapshotError("candidate_stale")
+            return _CoreGraphFactoryLease(namespace=self._installed_namespace)
         lease = await super().capture(candidate)
         if dict(lease._bundle.files) != self._expected_sources:
             lease.release()
@@ -168,8 +176,10 @@ class ReviewedInventoryFactorySource(FilesystemFactorySource):
 class _CoreGraphFactoryLease:
     """Core-owned builtin; its captured Core bundle owns code and resources."""
 
-    def __init__(self, relative_package):
-        self._namespace = __package__.split(".")[0] + "." + relative_package
+    def __init__(self, relative_package=None, *, namespace=None):
+        self._namespace = namespace or (
+            __package__.split(".")[0] + "." + relative_package
+        )
         self._released = False
 
     def resolve(self, factory_entry):
@@ -247,9 +257,24 @@ class ReviewedSupportLease:
     Namespace disposal removes future imports; it does not kill existing code.
     """
 
-    def __init__(self, files: Mapping[str, bytes], *, selected: bool = False):
+    def __init__(
+        self,
+        files: Mapping[str, bytes],
+        *,
+        selected: bool = False,
+        installed_namespace=None,
+    ):
         if selected is not True:
             raise FactoryResolutionError("reviewed support was not selected")
+        if installed_namespace is not None:
+            self._namespace = installed_namespace
+            self._released = False
+            self._direct_core = True
+            self._finder = None
+            self.support = importlib.import_module(
+                installed_namespace + ".assembly"
+            ).SUPPORT
+            return
         sources = {
             name: content for name, content in files.items() if name.endswith(".py")
         }

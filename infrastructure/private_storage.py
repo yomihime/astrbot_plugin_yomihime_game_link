@@ -134,6 +134,68 @@ def _read_selector(instance: Path, data_root: Path):
         raise PrivateStorageError("ambiguous_storage") from None
 
 
+def _existing_legacy_without_private_base(
+    data_root: Path, base: Path, instance_parts: tuple[str, ...]
+) -> PrivateStorageLayout:
+    """Confirm an existing legacy database without opening private storage."""
+    reparse_point = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+    def ordinary_directory(info):
+        return stat.S_ISDIR(info.st_mode) and not (
+            getattr(info, "st_file_attributes", 0) & reparse_point
+        )
+
+    for root in (data_root, base):
+        if (
+            not root.is_absolute()
+            or ".." in root.parts
+            or root.drive.startswith("\\\\")
+        ):
+            raise PrivateStorageError()
+        if not all(
+            ordinary_directory(path.lstat()) for path in (*reversed(root.parents), root)
+        ):
+            raise PrivateStorageError("inventory_unknown")
+
+    if data_root.is_relative_to(base.joinpath(*instance_parts[:-1])):
+        raise PrivateStorageError("ambiguous_storage")
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            info = (data_root / ("runtime.sqlite3" + suffix)).lstat()
+        except FileNotFoundError:
+            if suffix:
+                continue
+            raise
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & reparse_point
+        ):
+            raise PrivateStorageError("inventory_unknown")
+
+    instance = base
+    for part in instance_parts:
+        instance /= part
+        try:
+            info = instance.lstat()
+        except FileNotFoundError:
+            break
+        if not ordinary_directory(info):
+            raise PrivateStorageError("inventory_unknown")
+    else:
+        children = iter(instance.iterdir())
+        first = next(children, None)
+        if first is not None and (
+            first.name != "storage"
+            or not ordinary_directory(first.lstat())
+            or next(first.iterdir(), None) is not None
+            or next(children, None) is not None
+        ):
+            raise PrivateStorageError("ambiguous_storage")
+
+    return PrivateStorageLayout(data_root, data_root, None, "legacy_review_required")
+
+
 def resolve_private_storage(
     data_root: Path, *, private_base: Path | None = None
 ) -> PrivateStorageLayout:
@@ -150,16 +212,33 @@ def resolve_private_storage(
             data_root, data_root, None, "legacy_review_required"
         )
     from .windows.managed_key_io import _pin
-    from .windows.private_storage import create_private_directory, identity_private_base
+    from .windows.private_storage import (
+        create_private_directory,
+        current_user_local_app_data,
+        identity_private_base,
+    )
 
     try:
-        base = (
-            Path(private_base) if private_base is not None else identity_private_base()
+        instance_parts = (
+            "yomihime-game-link",
+            "instances",
+            instance_identity(data_root),
         )
+        if private_base is None:
+            try:
+                base = identity_private_base()
+            except ManagedKeyFileError:
+                # An ACL policy for private storage need not prevent Core from
+                # reopening an independently established ordinary database.
+                return _existing_legacy_without_private_base(
+                    data_root, current_user_local_app_data(), instance_parts
+                )
+        else:
+            base = Path(private_base)
         if not base.is_absolute() or ".." in base.parts:
             raise PrivateStorageError()
         instance = base
-        for part in ("yomihime-game-link", "instances", instance_identity(data_root)):
+        for part in instance_parts:
             instance = create_private_directory(instance, part)
         with _pin(instance, instance):
             selector = _read_selector(instance, data_root)
@@ -172,6 +251,7 @@ def resolve_private_storage(
                         data_root, data_root, instance, "legacy_review_required"
                     ),
                     selector,
+                    deep=False,
                 )
                 return selected
             target = instance / "storage"

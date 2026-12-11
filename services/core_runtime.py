@@ -56,6 +56,7 @@ from ..infrastructure.sqlite.repositories_config import SQLiteConfigRepository
 from ..infrastructure.sqlite.repositories_output import SQLiteRootOutputRepository
 from ..infrastructure.sqlite.repositories_runtime import SQLiteModuleRuntimeRepository
 from ..infrastructure.sync_diagnostics import SyncDiagnostics
+from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.contexts import (
     InvocationOrigin,
     InvocationView,
@@ -105,6 +106,7 @@ from .module_services import (
     _freeze_host_config_snapshots,
 )
 from .module_storage import ModuleStorageRouter
+from .nightly_gc import MaintenanceFailureLog, NightlyGC
 from .output import (
     CommandHeadingProjector,
     LifecycleApprovedSendScheduler,
@@ -125,6 +127,7 @@ from .source_credentials import SourceCredentialPolicy
 from .subscriptions import SubscriptionOperationsService
 
 _LOG = logging.getLogger(__name__)
+_CACHE_MAINTENANCE_INTERVAL = 60
 
 DEFAULT_CADENCE_CONFIGURATION = CadenceConfiguration(
     (60.0, 300.0, 900.0, 3600.0, 21600.0, 43200.0, 86400.0)
@@ -507,6 +510,7 @@ class CoreRuntime:
         commentary_port=None,
         analysis_port=None,
         factory_source: FactorySourcePort | None = None,
+        extension_scanner=None,
         source_health: Callable[[str, str], Awaitable[CapabilityHealth]] | None = None,
         utc_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic_clock: Callable[[], float] = monotonic,
@@ -647,7 +651,9 @@ class CoreRuntime:
         self._declared_subscription_gate_specs = {}
         self._config_principal_id = config_principal_id
         self.module_storage = ModuleStorageRouter(Path(file_root).parent / "modules")
-        self.file_store = LocalSafeFileStore(file_root)
+        self.file_store = LocalSafeFileStore(
+            Path(file_root).parent, legacy_root=file_root
+        )
         self.secret_store = SQLiteSecretStore(
             database, secret_root, codec=secret_codec, key_manager=managed_key_manager
         )
@@ -927,6 +933,7 @@ class CoreRuntime:
             module_services=self.module_services,
             health_resolver=self.health_resolver,
             factory_source=factory_source,
+            **({"scanner": extension_scanner} if extension_scanner is not None else {}),
             cleanup_timeout=cleanup_timeout,
         )
         self.admin_operations = AdminOperationsService(
@@ -1275,7 +1282,8 @@ class CoreRuntime:
         logo = await self._command_card_logo(module_id)
         if document.card.logo is None and logo is not None:
             document = replace(document, card=replace(document.card, logo=logo))
-        presentation = self._subscription_card_renderer(
+        presentation = await render_bitmap(
+            self._subscription_card_renderer,
             document,
             audience=DisplayAudience.PUBLIC,
             core_theme=settings.core_theme,
@@ -1468,10 +1476,6 @@ class CoreRuntime:
             self._check_recovery(recovery_grant)
             try:
                 migration_version = await self.database.executor.initialize()
-                self._check_recovery(recovery_grant)
-                if self._closing:
-                    raise asyncio.CancelledError
-                await self.database.executor.verify_integrity()
                 self._check_recovery(recovery_grant)
                 if self._closing:
                     raise asyncio.CancelledError
@@ -1774,8 +1778,79 @@ class CoreRuntime:
             )
 
     async def _pump_loop(self) -> None:
+        ready = asyncio.Event()
+        tasks = (
+            asyncio.create_task(self._maintain_caches(), name="ygl-cache-maintenance"),
+            asyncio.create_task(
+                self._dispatch_pages(ready, self.delivery.dispatch_due_events),
+                name="ygl-event-delivery",
+            ),
+            asyncio.create_task(
+                self._dispatch_pages(ready, self.delivery.dispatch_due_digests),
+                name="ygl-digest-delivery",
+            ),
+        )
+        try:
+            await self._pump_collections(ready)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _dispatch_pages(self, ready, dispatch) -> None:
+        await ready.wait()
+        while self._accepting:
+            try:
+                await dispatch(one_page=True)
+            except (PermissionError, EffectRejected):
+                return
+            except Exception:
+                self._pump_logger.warning("delivery page failed code=operation_failed")
+                await asyncio.sleep(max(1, self._pump_interval))
+                continue
+            await asyncio.sleep(self._pump_interval)
+
+    async def _maintain_caches(self) -> None:
+        nightly = NightlyGC(self)
+        budget_log = MaintenanceFailureLog(self._pump_logger, "缓存容量清理")
+        budget_stage = "回收超出预算的查询缓存"
+        budget_pending = False
+        next_budget = 0.0
+        reason = "插件停止或重载"
+        try:
+            while self._accepting:
+                tick = self._monotonic_clock()
+                if tick >= next_budget:
+                    try:
+                        budget_pending = await self.repositories.cache.maintain_budget()
+                    except (PermissionError, EffectRejected) as exc:
+                        budget_log.failed(budget_stage, exc)
+                        reason = "缓存容量清理权限已失效"
+                        return
+                    except Exception as exc:
+                        budget_pending = True
+                        budget_log.failed(budget_stage, exc)
+                        next_budget = tick + _CACHE_MAINTENANCE_INTERVAL
+                    else:
+                        budget_log.recovered(budget_stage)
+                        next_budget = tick + (
+                            0.25 if budget_pending else _CACHE_MAINTENANCE_INTERVAL
+                        )
+                try:
+                    more = await nightly.step(budget_pending=budget_pending)
+                except (PermissionError, EffectRejected):
+                    reason = "夜间清理权限已失效"
+                    return
+                delay = 0.25 if more else _CACHE_MAINTENANCE_INTERVAL
+                await asyncio.sleep(
+                    min(delay, max(0, next_budget - self._monotonic_clock()))
+                )
+        finally:
+            nightly.interrupt(reason)
+
+    async def _pump_collections(self, ready) -> None:
         collection_cursor = None
-        next_cache_prune = float("-inf")
+        digest_cursor = None
         while self._accepting:
             try:
                 self._pump_stage = "gate_registration"
@@ -1788,6 +1863,7 @@ class CoreRuntime:
                 )
                 self._pump_stage = "configured_subscriptions"
                 await self._configured_public_subscriptions.reconcile()
+                ready.set()
                 self._pump_stage = "collection_scan"
                 page = await self.scheduler.run_due_page(after_cursor=collection_cursor)
                 collection_cursor = None if page.exhausted else page.next_cursor
@@ -1797,24 +1873,12 @@ class CoreRuntime:
                     "exhausted": page.exhausted,
                 }
                 self._pump_stage = "digest_windows"
-                await self.scheduler.create_digest_windows_page()
-                self._pump_stage = "event_delivery"
-                await self.delivery.dispatch_due_events()
-                self._pump_stage = "digest_delivery"
-                await self.delivery.dispatch_due_digests()
-                now_monotonic = self._monotonic_clock()
-                if self._accepting and now_monotonic >= next_cache_prune:
-                    next_cache_prune = now_monotonic + 60
-                    self._pump_stage = "cache_maintenance"
-                    try:
-                        await self.repositories.cache.prune_expired()
-                    except (PermissionError, EffectRejected):
-                        raise
-                    except Exception:
-                        getattr(self, "_pump_logger", _LOG).warning(
-                            "query cache maintenance failed code=operation_failed"
-                        )
+                windows = await self.scheduler.create_digest_windows_page(
+                    after_subscription_id=digest_cursor
+                )
+                digest_cursor = None if windows.exhausted else windows.next_cursor
                 self._pump_last_success_at = _require_utc(self._utc_clock()).isoformat()
+                self._pump_failure = None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1824,6 +1888,14 @@ class CoreRuntime:
                     else "operation_failed"
                 )
                 self._pump_failure = {"stage": self._pump_stage, "code": reason}
+                if reason != "authority_rejected":
+                    getattr(self, "_pump_logger", _LOG).warning(
+                        "scheduler pump retry stage=%s code=%s",
+                        self._pump_stage,
+                        reason,
+                    )
+                    await asyncio.sleep(max(1, self._pump_interval))
+                    continue
                 self._pump_failures = (
                     *self._pump_failures,
                     CoreRuntimeFailure(

@@ -43,6 +43,13 @@ from scripts.build_release import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _write_root_inputs(root: Path) -> None:
+    for name in ROOT_FILES:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"runtime root asset")
+
+
 def _write_operator_script_fixtures(root: Path) -> None:
     for filename in FONT_ASSETS:
         path = root / filename
@@ -345,8 +352,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_runtime_manifest_skips_cache_and_local_data_directories(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-manifest-") as work:
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -394,8 +400,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_pages_are_exact_required_assets_and_reject_hard_links(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-pages-") as work:
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -456,8 +461,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_ff14_bundle_rejects_unreviewed_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-bundle-") as work:
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -492,8 +496,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 ) as work,
             ):
                 root = Path(work).resolve()
-                for filename in ROOT_FILES:
-                    (root / filename).write_bytes(b"runtime root asset")
+                _write_root_inputs(root)
                 for directory in RUNTIME_DIRS:
                     (root / directory).mkdir()
                 _write_operator_script_fixtures(root)
@@ -595,8 +598,7 @@ class ReleaseBuildTests(unittest.TestCase):
             ) as outside_work,
         ):
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)

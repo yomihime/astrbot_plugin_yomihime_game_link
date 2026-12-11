@@ -54,7 +54,7 @@ class ConfigurationProjectionTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(WebPublicRejected):
                 normalize_origin(value)
 
-    def test_host_schema_has_only_origin_and_current_module_defaults_agree(self):
+    def test_host_schema_and_current_module_defaults_agree(self):
         from ygl_test_subject.core.contracts.validation_boundary import (
             validate_contract,
         )
@@ -63,12 +63,13 @@ class ConfigurationProjectionTests(unittest.TestCase):
 
         root = Path(__file__).resolve().parents[2]
         schema = json.loads((root / "_conf_schema.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(schema), {"web_public_origin"})
+        self.assertEqual(set(schema), {"web_public_origin", "cleanup_legacy_cache"})
+        self.assertIs(schema["cleanup_legacy_cache"]["default"], True)
         self.assertEqual(schema["web_public_origin"]["default"], "")
         self.assertEqual(schema["web_public_origin"]["type"], "string")
         display = host_plugin_config_display(SimpleNamespace(schema=schema))
         items = display["metadata"]["game_link"]["items"]
-        self.assertEqual(set(items), {"web_public_origin"})
+        self.assertEqual(set(items), set(schema))
         self.assertFalse(items["web_public_origin"].get("invisible", False))
         self.assertIn("重载", schema["web_public_origin"]["hint"])
         manifest = parse_manifest(

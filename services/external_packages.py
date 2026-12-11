@@ -602,7 +602,6 @@ class _HotPackage:
     candidate: object
     gate: object
     epoch: int
-    cache_key: str
     policy: object
     instances: dict
     lifetimes: dict
@@ -611,7 +610,6 @@ class _HotPackage:
     policy_current: bool = True
     published: bool = False
     envelope: object = None
-    fallback: bool = False
     installed_version: object = None
     factory_tasks: list = field(default_factory=list)
     prepare_cleanup_task: object = None
@@ -639,7 +637,7 @@ class _HostInstallReceipt:
 class IndependentPackageRuntime:
     """Core-owned trust, prepare, drain and closed-publication composition."""
 
-    def __init__(self, runtime, generation, cache, *, prepare_timeout=30.0):
+    def __init__(self, runtime, generation, *, prepare_timeout=30.0):
         # One budget for all factories in a package, never per module.
         if (
             isinstance(prepare_timeout, bool)
@@ -659,7 +657,7 @@ class IndependentPackageRuntime:
         from .extension_transition import ExtensionControlEndpoint
         from .publisher_trust import PublisherTrust
 
-        self.runtime, self.generation, self.cache = runtime, generation, cache
+        self.runtime, self.generation = runtime, generation
         self.core = runtime._core
         self.discovery = ExtensionDiscovery(runtime._context)
         self.repository = ExtensionPolicyRepository(
@@ -963,7 +961,7 @@ class IndependentPackageRuntime:
         check()
         unit.add_commit_guard(commit_guard)
 
-    async def _prepare(self, installation, *, cache_key=None):
+    async def _prepare(self, installation):
         if self._failed_candidate_cleanup:
             raise ExtensionHostError("cleanup_pending")
         import hashlib
@@ -998,14 +996,9 @@ class IndependentPackageRuntime:
             descriptor_bytes = bundle.read_resource("ygl-plugin.json")
             descriptor = parse_plugin_descriptor(descriptor_bytes)
             if (
-                (
-                    cache_key is None
-                    and (
-                        hashlib.sha256(descriptor_bytes).hexdigest()
-                        != installation.descriptor_digest
-                        or descriptor != installation.descriptor
-                    )
-                )
+                hashlib.sha256(descriptor_bytes).hexdigest()
+                != installation.descriptor_digest
+                or descriptor != installation.descriptor
                 or descriptor["role"] != "dlc"
                 or descriptor["package_id"] != installation.package_id
                 or descriptor["package_id"] != bundle.release_doc["package_id"]
@@ -1013,8 +1006,6 @@ class IndependentPackageRuntime:
                 raise ExtensionHostError("artifact_tampered")
             manifest_path = descriptor["manifest"]
             host_install = bundle.release_doc["schema"] == HOST_RELEASE_SCHEMA
-            if cache_key is not None and host_install:
-                raise ExtensionHostError("artifact_tampered")
             envelope = parse_package_manifest(
                 bundle.read_resource(manifest_path), host_install=host_install
             )
@@ -1045,11 +1036,6 @@ class IndependentPackageRuntime:
                 else None
             )
             metadata = installation.metadata
-            if cache_key is not None and cache_key not in {
-                self.cache.current.get(installation.package_id),
-                self.cache.last_good.get(installation.package_id),
-            }:
-                raise ExtensionHostError("cache_pin_changed")
             if host_install:
                 if not self.discovery.current(installation):
                     raise ExtensionHostError("stale_instance")
@@ -1061,9 +1047,6 @@ class IndependentPackageRuntime:
                     != bundle.release_doc["release"]
                 ):
                     raise ExtensionHostError("artifact_tampered")
-                self.cache.check_package_identity(
-                    installation.package_id, installation.plugin_id
-                )
                 receipt = _HostInstallReceipt(
                     installation.package_id, hashlib.sha256(raw).hexdigest()
                 )
@@ -1072,12 +1055,7 @@ class IndependentPackageRuntime:
                     host_plugin_id={"author": metadata.author, "name": metadata.name},
                     permission_projection=projection,
                 )
-                if cache_key is None:
-                    receipt = await self.trust.evaluate(raw, signature, **arguments)
-                else:
-                    receipt = await self.trust.evaluate_cached(
-                        raw, signature, pinned_digest=cache_key, **arguments
-                    )
+                receipt = await self.trust.evaluate(raw, signature, **arguments)
             await self.repository.check_package_owner(
                 installation.package_id,
                 installation.plugin_id,
@@ -1091,17 +1069,14 @@ class IndependentPackageRuntime:
             )
             return receipt
 
-        fallback = cache_key is not None
-        if fallback:
-            bundle, receipt, cache_key = await self.cache.load(
-                cache_key, kind="dlc", validate=validate
-            )
-        else:
-            bundle, receipt, cache_key = await self.cache.capture(
-                installation.root, kind="dlc", validate=validate
-            )
+        from ..extensions.installed_release import InstalledRelease
+
+        bundle = await asyncio.to_thread(InstalledRelease, installation.root, "dlc")
         package = None
         try:
+            receipt = await validate(bundle.raw, bundle.signature, bundle)
+            if bundle.release_doc["schema"] != HOST_RELEASE_SCHEMA:
+                await asyncio.to_thread(bundle.verify_signed_inventory)
             if not self.discovery.current(installation):
                 raise ExtensionHostError("stale_instance")
             old = self.packages.get(receipt.package_id)
@@ -1114,8 +1089,8 @@ class IndependentPackageRuntime:
             if (
                 not isinstance(receipt, _HostInstallReceipt)
                 and old is not None
-                and bundle.files.get("requirements.txt")
-                != old.bundle.files.get("requirements.txt")
+                and bundle.inventory.get("requirements.txt")
+                != old.bundle.inventory.get("requirements.txt")
             ):
                 raise ExtensionHostError("environment_change_required")
             bundle.mount_package(
@@ -1156,7 +1131,6 @@ class IndependentPackageRuntime:
                 candidate,
                 None,
                 epoch,
-                cache_key,
                 checked["policy"],
                 {},
                 {},
@@ -1244,10 +1218,7 @@ class IndependentPackageRuntime:
 
                     raise EffectRejected("prepare_side_effect_forbidden")
             package.envelope = checked["envelope"]
-            package.fallback = fallback
-            package.installed_version = (
-                installation.version if fallback else bundle.release_doc["release"]
-            )
+            package.installed_version = bundle.release_doc["release"]
             self._prepared[id(installation.instance)] = package
             return package
         except BaseException:
@@ -1268,7 +1239,6 @@ class IndependentPackageRuntime:
                     raise EffectRejected("prepare_side_effect_forbidden") from None
             else:
                 bundle.release()
-                self.cache.discard(cache_key)
             raise
 
     async def _discard_prepared(self, package):
@@ -1312,7 +1282,6 @@ class IndependentPackageRuntime:
             lifetime.revoke()
         if package.bundle.release() != "released":
             raise ExtensionHostError("cleanup_pending")
-        self.cache.discard(package.cache_key)
         self._prepared.pop(id(package.installation.instance), None)
         self._retired_prepared.pop(package.transition_id, None)
 
@@ -1345,11 +1314,20 @@ class IndependentPackageRuntime:
             raise
 
     async def _replace_owned(self, installation):
+        previous = self.packages.get(installation.package_id)
         try:
             return await self._replace(installation)
-        except BaseException as original:
+        except BaseException:
             package = self._prepared.get(id(installation.instance))
             if package is None:
+                if (
+                    previous is not None
+                    and self.packages.get(installation.package_id) is previous
+                    and previous.installation.plugin_id == installation.plugin_id
+                    and self.discovery.current(installation)
+                ):
+                    self.fence_instance(previous.installation.instance)
+                    await self.withdraw_instance(previous.installation.instance)
                 raise
             was_published = self.packages.get(installation.package_id) is package
             if was_published:
@@ -1360,46 +1338,17 @@ class IndependentPackageRuntime:
                 self._prepared.pop(id(installation.instance), None)
             else:
                 await self._discard_prepared(package)
-            if (
-                isinstance(original, asyncio.CancelledError)
-                or not was_published
-                or isinstance(package.receipt, _HostInstallReceipt)
-                or self._closed
-                or not self.discovery.current(installation)
-            ):
-                raise
-            for pin in dict.fromkeys(
-                (
-                    self.cache.current.get(installation.package_id),
-                    self.cache.last_good.get(installation.package_id),
-                )
-            ):
-                if pin is None or pin == package.cache_key:
-                    continue
-                try:
-                    return await self._replace(installation, cache_key=pin)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    failed = self._prepared.get(id(installation.instance))
-                    if failed is not None:
-                        if self.packages.get(installation.package_id) is failed:
-                            self.fence_instance(installation.instance)
-                            await self.withdraw_instance(installation.instance)
-                            self._prepared.pop(id(installation.instance), None)
-                        else:
-                            await self._discard_prepared(failed)
-            raise original
+            raise
 
-    async def _replace(self, installation, *, cache_key=None):
+    async def _replace(self, installation):
         # One 8 MiB execution candidate across all package identities; active
         # sibling modules keep serving while this transition drains its owner.
         async with self._transition_lock:
             if self._failed_candidate_cleanup:
                 raise ExtensionHostError("cleanup_pending")
-            return await self._replace_serial(installation, cache_key=cache_key)
+            return await self._replace_serial(installation)
 
-    async def _replace_serial(self, installation, *, cache_key=None):
+    async def _replace_serial(self, installation):
         from ..extensions.hot_update_protocol import check_data_compatibility
         from ..infrastructure.sqlite.runtime_ownership import RuntimeOwnership
         from .extension_runtime import _CandidatePackage
@@ -1408,15 +1357,17 @@ class IndependentPackageRuntime:
         async with lock:
             old = self.packages.get(installation.package_id)
             if (
-                cache_key is None
-                and old is not None
+                old is not None
                 and old.installation.instance is installation.instance
+                and old.installation.metadata is installation.metadata
+                and old.installation.version == installation.version
+                and old.installation.root == installation.root
                 and old.installation.descriptor_digest == installation.descriptor_digest
                 and old.active
                 and self.discovery.current(installation)
             ):
                 return self._status(old)
-            package = await self._prepare(installation, cache_key=cache_key)
+            package = await self._prepare(installation)
             active_bytes = sum(
                 current.bundle.total_bytes
                 for key, current in self.packages.items()
@@ -1539,6 +1490,7 @@ class IndependentPackageRuntime:
             @contextmanager
             def commit_fence():
                 current_owner()
+                package.bundle.require_current_metadata()
                 with self.generation.kernel.lock:
                     current_owner(revalidate=False)
                     yield
@@ -1564,29 +1516,26 @@ class IndependentPackageRuntime:
                 )
                 if not host_install:
                     assert_execution_policy(unit, receipt)
-                    if not package.fallback:
-                        row = unit.connection.execute(
-                            "SELECT * FROM extension_release_heads WHERE package_id=? AND publisher_key_id=? AND channel=?",
-                            (
-                                receipt.package_id,
-                                receipt.publisher_key_id,
-                                receipt.channel,
-                            ),
-                        ).fetchone()
+                    row = unit.connection.execute(
+                        "SELECT * FROM extension_release_heads WHERE package_id=? AND publisher_key_id=? AND channel=?",
+                        (
+                            receipt.package_id,
+                            receipt.publisher_key_id,
+                            receipt.channel,
+                        ),
+                    ).fetchone()
 
-                        def release_commit(transaction):
-                            advance_release_head(
-                                transaction,
-                                package_id=receipt.package_id,
-                                publisher_key_id=receipt.publisher_key_id,
-                                channel=receipt.channel,
-                                sequence=receipt.release_sequence,
-                                artifact_digest=receipt.artifact_digest,
-                                expected_sequence=row["release_sequence"]
-                                if row
-                                else None,
-                                expected_digest=row["artifact_digest"] if row else None,
-                            )
+                    def release_commit(transaction):
+                        advance_release_head(
+                            transaction,
+                            package_id=receipt.package_id,
+                            publisher_key_id=receipt.publisher_key_id,
+                            channel=receipt.channel,
+                            sequence=receipt.release_sequence,
+                            artifact_digest=receipt.artifact_digest,
+                            expected_sequence=row["release_sequence"] if row else None,
+                            expected_digest=row["artifact_digest"] if row else None,
+                        )
 
                 closed = RuntimeOwnership.commit_closed(
                     unit,
@@ -1710,8 +1659,6 @@ class IndependentPackageRuntime:
                     f"{package.receipt.package_id}/{module.module_id}"
                     for module in package.candidate.package.manifest.modules
                 )
-                if not package.fallback:
-                    self.cache.publish(installation.package_id, package.cache_key)
                 self._prepared.pop(id(installation.instance), None)
                 self.runtime._external_packages_changed()
                 return self._status(package)
@@ -1796,7 +1743,6 @@ class IndependentPackageRuntime:
         if self.packages.get(package.receipt.package_id) is package:
             self.packages.pop(package.receipt.package_id)
         self._revoke_policy(package)
-        self.cache.discard(package.cache_key)
         self.runtime._external_packages_changed()
 
     def _revoke_policy(self, package):
@@ -1868,7 +1814,7 @@ class IndependentPackageRuntime:
         return {
             "state": "active",
             "package_epoch": package.epoch,
-            "runtime_state": "fallback" if package.fallback else "active",
+            "runtime_state": "active",
             "installed_version": package.installed_version,
             "running_version": package.bundle.release_doc["release"],
             "grant_revision": package.receipt.grant_revision,
@@ -1886,16 +1832,53 @@ class IndependentPackageRuntime:
         import hashlib
         from uuid import UUID
 
-        self.discovery.prune_tombstones()
-        snapshot = self.discovery.scan()
+        stars = tuple(self.discovery.context.get_all_stars())
+        self.discovery.prune_tombstones(stars)
+
+        def identities(records):
+            return tuple(
+                (
+                    id(row),
+                    id(getattr(row, "star_cls", None)),
+                    getattr(row, "activated", None),
+                    getattr(row, "version", None),
+                    getattr(row, "root_dir_name", None),
+                    getattr(row, "author", None),
+                    getattr(row, "name", None),
+                    getattr(getattr(row, "module", None), "__file__", None),
+                )
+                for row in records
+            )
+
+        original = identities(stars)
+        snapshot = await asyncio.to_thread(self.discovery.scan, stars)
+        if (
+            self._closed
+            or identities(self.discovery.context.get_all_stars()) != original
+        ):
+            return
+        present = {id(item.instance): item for item in snapshot}
         for package in tuple(self.packages.values()):
-            if not any(
-                item.instance is package.installation.instance for item in snapshot
-            ):
+            if id(package.installation.instance) not in present:
                 self.fence_instance(package.installation.instance)
                 await self.withdraw_instance(package.installation.instance)
         for installation in snapshot:
             if installation.descriptor["role"] != "dlc":
+                continue
+            running = self.packages.get(installation.package_id)
+            if (
+                running is not None
+                and running.published
+                and running.policy_current
+                and running.gate.accepting
+                and running.installation.metadata is installation.metadata
+                and running.installation.instance is installation.instance
+                and running.installation.root == installation.root
+                and running.installation.version == installation.version
+                and running.installation.plugin_id == installation.plugin_id
+                and running.installation.descriptor_digest
+                == installation.descriptor_digest
+            ):
                 continue
             request_id = str(
                 UUID(
@@ -1925,6 +1908,8 @@ class IndependentPackageRuntime:
 
     async def close(self):
         self.stop_accepting()
+        if self._reconcile_task is not None:
+            await asyncio.gather(self._reconcile_task, return_exceptions=True)
         await self.endpoint.close()
         if self._replacement_tasks:
             await asyncio.shield(

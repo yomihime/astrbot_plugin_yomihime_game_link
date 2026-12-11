@@ -304,7 +304,7 @@ def _copy(plan, journal, attempt, root, name, digest, size):
         raise PrivateStorageError("stale_inventory")
 
 
-def verify_committed_storage(layout, selector=None):
+def verify_committed_storage(layout, selector=None, *, deep=True):
     """Reconcile immutable commit provenance and current target readiness.
 
     The recorded DB hash is a migration-time audit checkpoint. Legitimate
@@ -411,8 +411,15 @@ def verify_committed_storage(layout, selector=None):
                         raise ValueError
                 if (
                     manifest["target_epoch"] != manifest["source_epoch"] + 1
-                    or _snapshot_digest(source) != manifest["source_snapshot_digest"]
-                    or _files_digest(_files(layout)) != manifest["files_digest"]
+                    or (
+                        deep
+                        and _snapshot_digest(source)
+                        != manifest["source_snapshot_digest"]
+                    )
+                    or (
+                        deep
+                        and _files_digest(_files(layout)) != manifest["files_digest"]
+                    )
                 ):
                     raise ValueError
                 for connection, state in ((source, "preparing"), (target, "committed")):
@@ -430,12 +437,10 @@ def verify_committed_storage(layout, selector=None):
                     ):
                         raise ValueError
                 if (
-                    target.execute("PRAGMA quick_check").fetchone()[0] != "ok"
-                    or target.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name LIKE 'ygl_storage_fence_%'"
-                    ).fetchone()
-                    is not None
-                ):
+                    deep and target.execute("PRAGMA quick_check").fetchone()[0] != "ok"
+                ) or target.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name LIKE 'ygl_storage_fence_%'"
+                ).fetchone() is not None:
                     raise ValueError
                 if not _manager(target_layout)._status_in(SQLiteUnitOfWork(target))[
                     "ready"

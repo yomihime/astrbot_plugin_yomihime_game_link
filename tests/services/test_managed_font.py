@@ -155,7 +155,7 @@ class ManagedFontTests(unittest.IsolatedAsyncioTestCase):
             result = await self.manager.upload(
                 self.content, lambda: checks.append(True)
             )
-        self.assertEqual(checks, [True])
+        self.assertEqual(checks, [True, True])
         self.assertEqual(result["state"], "ready")
         self.assertEqual(result["source"], "canonical")
         self.assertEqual((self.root / FONT_FILENAME).read_bytes(), self.content)
@@ -506,7 +506,7 @@ class ManagedFontTests(unittest.IsolatedAsyncioTestCase):
             await upload
         self.assertFalse((self.root / FONT_FILENAME).exists())
 
-    def test_symlink_owned_directory_and_resource_rejected(self):
+    async def test_symlink_owned_directory_and_resource_rejected(self):
         destination = Path(self.temp.name) / "other"
         destination.mkdir()
         self.root.parent.mkdir(parents=True)
@@ -515,7 +515,7 @@ class ManagedFontTests(unittest.IsolatedAsyncioTestCase):
         except OSError:
             self.skipTest("symlink creation not supported")
         with self.assertRaises(ValueError):
-            self.manager._install(self.content)
+            await self.manager._install(self.content, lambda: None)
         self.root.unlink()
         self.root.mkdir()
         real = destination / FONT_FILENAME
@@ -524,7 +524,7 @@ class ManagedFontTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.manager._read()
         # Atomic replace replaces the link itself; never writes its target.
-        self.manager._install(self.content)
+        await self.manager._install(self.content, lambda: None)
         self.assertFalse((self.root / FONT_FILENAME).is_symlink())
         self.assertEqual(real.read_bytes(), self.content)
 

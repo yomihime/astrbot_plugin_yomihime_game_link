@@ -52,6 +52,14 @@ class Migration:
                     "migration path escapes directory"
                 ) from None
             path = resolved
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise MigrationDiscoveryError("migration file cannot be read") from exc
+        return cls.from_bytes(path, raw)
+
+    @classmethod
+    def from_bytes(cls, path: Path, raw: bytes) -> "Migration":
         if path.suffix.lower() != ".sql":
             raise MigrationDiscoveryError("migration files must use .sql suffix")
         match = _MIGRATION_NAME.fullmatch(path.name)
@@ -63,10 +71,6 @@ class Migration:
         if version < 0:
             raise MigrationDiscoveryError("migration version must be non-negative")
         try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise MigrationDiscoveryError("migration file cannot be read") from exc
-        try:
             sql = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise MigrationDiscoveryError("migration file must be UTF-8") from exc
@@ -77,6 +81,17 @@ class Migration:
             sql=sql,
             checksum=hashlib.sha256(raw).hexdigest(),
         )
+
+
+def installed_migrations(release):
+    prefix = "infrastructure/sqlite/migrations/"
+    return tuple(
+        Migration.from_bytes(release.resource_root / name, release.read_resource(name))
+        for name in release.inventory
+        if name.startswith(prefix)
+        and "/" not in name[len(prefix) :]
+        and name.endswith(".sql")
+    )
 
 
 def discover_migrations(directory: str | Path) -> tuple[Migration, ...]:

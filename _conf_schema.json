@@ -1,4 +1,10 @@
 {
+  "cleanup_legacy_cache": {
+    "description": "下次加载时清理旧缓存",
+    "type": "bool",
+    "default": true,
+    "hint": "Core 就绪后分批处理旧缓存，完成后自动关闭。需要重新扫描时，打开此项、保存并重载。后台 GC 会在此项关闭后继续按需回收数据库空间。"
+  },
   "web_public_origin": {
     "description": "网页访问地址（可选）",
     "type": "string",

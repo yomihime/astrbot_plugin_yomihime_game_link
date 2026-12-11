@@ -9,7 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from PIL import Image as PillowImage
@@ -91,7 +91,6 @@ class IndependentSourceHealthTest(unittest.IsolatedAsyncioTestCase):
             ),
             gate=self.gate,
             epoch=1,
-            cache_key="test",
             policy=SimpleNamespace(credential_policies=(self.policy,)),
             instances={},
             lifetimes={},
@@ -459,6 +458,36 @@ class IndependentDiscoveryTest(unittest.IsolatedAsyncioTestCase):
             instance,
             {"protocol": "ygl.control/1", "op": "status", "operation_id": operation},
         )
+
+    async def test_reconcile_reads_one_snapshot_and_only_connects_changed_packages(
+        self,
+    ):
+        for i in range(8):
+            self.install(f"sample{i}")
+        manager = IndependentPackageRuntime.__new__(IndependentPackageRuntime)
+        manager._closed = False
+        manager.discovery = self.discovery
+        manager.endpoint = SimpleNamespace(request=AsyncMock())
+        manager.packages = {
+            item.package_id: SimpleNamespace(
+                installation=item,
+                published=True,
+                policy_current=True,
+                gate=SimpleNamespace(accepting=True),
+            )
+            for item in self.discovery.scan()
+        }
+        with patch.object(self.discovery, "scan", wraps=self.discovery.scan) as scan:
+            await manager.reconcile()
+            scan.assert_called_once_with(tuple(self.registry))
+            manager.endpoint.request.assert_not_awaited()
+            self.registry[2].version = "2.0.0"
+            await manager.reconcile()
+            self.assertEqual(scan.call_count, 2)
+            manager.endpoint.request.assert_awaited_once()
+            self.assertIs(
+                manager.endpoint.request.await_args.args[0], self.registry[2].star_cls
+            )
 
     async def test_unknown_packages_replay_conflict_and_sibling_isolation(self):
         a, digest, _ = self.install("never_predeclared")

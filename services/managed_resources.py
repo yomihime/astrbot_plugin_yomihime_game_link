@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import math
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -19,6 +20,11 @@ from uuid import uuid4
 from ..yomihime_game_link_sdk.errors import ParameterError
 from ..yomihime_game_link_sdk.services import ResourceCacheClass, ResourceCacheStats
 from ..yomihime_game_link_sdk.storage import OwnerScope, OwnershipKind, ResourceMetadata
+
+
+def resource_source(module_id: str) -> str:
+    package, separator, module = module_id.partition("/")
+    return package if not separator or module == package else f"{package}-{module}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +109,7 @@ class ManagedResourceCache:
         )
         self._lock = asyncio.Lock()
         self._readers: dict[tuple[str, str], int] = {}
+        self._idle_page = (True, None)
 
     def _policy(self, scope):
         # Explicit test/deployment policy replacements remain authoritative.
@@ -115,6 +122,14 @@ class ManagedResourceCache:
 
     def _key(self, asset_id: str, scope: OwnerScope) -> tuple[str, str]:
         return self.repository.managed_scope_key(scope), asset_id
+
+    @asynccontextmanager
+    async def maintenance(
+        self, asset_id: str, scope: OwnerScope
+    ) -> AsyncIterator[bool]:
+        """Keep one relocation exclusive with publication and reader admission."""
+        async with self._lock:
+            yield self._key(asset_id, scope) not in self._readers
 
     @asynccontextmanager
     async def lease(self, asset_id: str, scope: OwnerScope) -> AsyncIterator[None]:
@@ -320,6 +335,59 @@ class ManagedResourceCache:
         await check()
         return True
 
+    async def prune_expired(self) -> bool:
+        """One bounded page of expired public raw/derived images, including retries."""
+        public = OwnerScope.public()
+        now = datetime.now(UTC)
+        limit = min(128, self._policy(public).cleanup_batch)
+        used = 0
+        evicting, after = self._idle_page
+
+        # Drain each accepted unlink and its database completion under the same
+        # coordinator lock as publication. An unlink failure keeps its tombstone.
+        async def retire(asset_id):
+            marked = await self.repository.managed_mark_evicting(
+                asset_id, public, idle_before=now
+            )
+            if not marked:
+                return False
+            try:
+                await self.files.remove_managed(asset_id, public)
+            except OSError as error:
+                if error.errno is None:
+                    raise
+                # The OS could not unlink an indexed file (e.g. an open
+                # Windows handle). Preserve its charged tombstone for retry;
+                # this is independent of a revoked Core effect/permission.
+                raise ResourceCapacityError(
+                    "managed resource unlink pending"
+                ) from error
+            await self.repository.managed_finish_eviction(asset_id, public)
+            return True
+
+        while True:
+            rows = await self.repository.managed_expiry_page(
+                public, now, evicting=evicting, after=after, limit=limit
+            )
+            for asset_id, size, expiry, rowid, cache_class in rows:
+                if used and used + size > 4 * 1024 * 1024:
+                    return True
+                self._idle_page = (evicting, (expiry, rowid))
+                if cache_class not in ("raw", "derived"):
+                    continue
+                async with self._lock:
+                    if self._key(asset_id, public) not in self._readers:
+                        if await drain_on_cancel(retire(asset_id)):
+                            used += size
+            limit -= len(rows)
+            if limit == 0:
+                return True
+            if not evicting:
+                self._idle_page = (True, None)
+                return False
+            evicting, after = False, None
+            self._idle_page = (evicting, after)
+
     async def _room(
         self, scope, asset_id, size, *, check, authorization_deadline, now, cache_class
     ):
@@ -402,11 +470,14 @@ class ManagedResourceCache:
         check: Callable[[], Awaitable[None]],
         authorization_deadline=None,
         cache_class: ResourceCacheClass = ResourceCacheClass.DEFAULT,
+        purpose: str | None = None,
+        public_item_key: str | None = None,
     ) -> ResourceMetadata:
         if type(content) is not bytes:
             raise TypeError("resource content must be bytes")
         if type(cache_class) is not ResourceCacheClass:
             raise ValueError("invalid resource cache class")
+        source_label = resource_source(module_id)
         policy = self._policy(scope)
         if len(content) > policy.max_file_bytes:
             raise ValueError("resource exceeds the per-file byte budget")
@@ -420,8 +491,6 @@ class ManagedResourceCache:
         ):
             raise ValueError("resource ttl is outside the supported range")
         # Validate before staging; arbitrary media strings must leave no bytes.
-        import re
-
         if type(media_type) is not str or not re.fullmatch(
             r"[a-zA-Z][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*",
             media_type,
@@ -493,7 +562,22 @@ class ManagedResourceCache:
                         f"managed_{uuid4().hex}", content, scope
                     )
                     await check()
-                    await self.files.replace_managed(stage)
+                    if current is not None and managed is None:
+                        await self.files.replace_managed(
+                            stage,
+                            placement=(source_label, "registered", None),
+                            media_type=current.media_type,
+                            cache_class="durable",
+                            repair_existing=True,
+                        )
+                    else:
+                        await self.files.replace_managed(
+                            stage,
+                            placement=(source_label, purpose, public_item_key),
+                            media_type=media_type,
+                            cache_class=cache_class.value,
+                            repair_existing=current is not None,
+                        )
                     committed = True
                 await check()
                 if current is not None and managed is None:

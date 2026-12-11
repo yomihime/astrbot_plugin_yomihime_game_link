@@ -13,8 +13,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from ygl_test_subject.bootstrap.loader import ArtifactCache, CoreGeneration
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleStore
+from ygl_test_subject.bootstrap.loader import CoreGeneration
+from ygl_test_subject.extensions.installed_release import InstalledRelease
+from ygl_test_subject.infrastructure.runtime_owner_lock import (
+    RuntimeOwnerLock,
+    RuntimeOwnerLockError,
+)
 
 from tests.extensions.test_private_runtime_bundle import _release, _write
 from tests.host import test_private_core_integration as fixture
@@ -43,19 +47,22 @@ class _Runtime:
         self.data = root / "data"
         self.data.mkdir(exist_ok=True)
         self.installation = root / "core"
-        files = fixture.runtime_files()
-        _write(self.installation, files)
-        self.store = RuntimeBundleStore()
-        self.bundle = self.store.capture(
-            self.installation, _release(files, package_id="ygl_core"), kind="core"
-        )
+        if not self.installation.exists():
+            files = fixture.runtime_files()
+            _write(self.installation, files)
+            doc = _release(files, package_id="ygl_core")
+            doc["schema"] = "ygl.release/2"
+            del doc["release_sequence"], doc["channel"]
+            (self.installation / "release.json").write_text(json.dumps(doc))
+        self.bundle = InstalledRelease(self.installation, "core")
         self.generation = CoreGeneration(object(), self.context, self.data, self.bundle)
         assert (await self.generation.acquire())["state"] == "acquired"
         self.namespace = self.bundle.mount_core()
-        module = importlib.import_module(self.namespace + ".adapters.astrbot.runtime")
+        module = fixture.runtime_module(self.namespace)
         self.runtime = module.AstrBotRuntime(
             self.context,
             plugin_root=self.bundle.resource_root,
+            installed_release=self.bundle,
             data_dir=self.data,
             font_manager_factory=fixture._Font,
             bundled_selection=None,
@@ -63,7 +70,6 @@ class _Runtime:
             chain_factory=lambda chain: list(chain),
             http_transport_factory=fixture._Transport,
         )
-        self.generation.cache = ArtifactCache(self.data, store=self.store)
         self.generation.attach(self.runtime)
         await self.runtime.initialize()
         assert self.runtime.ready
@@ -88,6 +94,7 @@ class _Runtime:
         metadata = SimpleNamespace(
             name="crash",
             author="Synthetic Author",
+            version="1.0.1",
             activated=activated,
             star_cls=object(),
             root_dir_name=root.name,
@@ -159,8 +166,7 @@ async def _crash(root, phase):
             snapshot.update(
                 phase=phase,
                 candidate_gate_closed=True,
-                current=dict(host.manager.cache.current),
-                last_good=dict(host.manager.cache.last_good),
+                installed_digest=candidate.bundle.digest,
             )
             _save(root, "crashed.json", snapshot)
             os._exit(73)
@@ -184,8 +190,7 @@ async def _recover(root, disabled=False):
     fenced = next(r for r in restarted["owners"] if r["scope"] == "package:crash")
     assert core["token"] != old_core["token"] and fenced["accepting"] == 0
     assert not host.manager.packages
-    assert host.manager.cache.current == crashed["current"]
-    assert host.manager.cache.last_good == crashed["last_good"]
+    assert not (host.data / "runtime-artifacts-v1").exists()
     gates = importlib.import_module(host.namespace + ".services.runtime_effect_gate")
     stale = gates.RuntimeEffectGate(
         host.generation.kernel,
@@ -235,6 +240,8 @@ async def _recover(root, disabled=False):
         )
         assert result["state"] == "active", result
         package = host.manager.packages["crash"]
+        assert package.bundle.resource_root == Path(metadata.module.__file__).parent
+        assert package.bundle.digest == crashed["installed_digest"]
         assert package.gate.identity.package_token != old["token"]
         package.gate.check()
         assert "crash/demo" in host.runtime._core.registry.snapshot().modules
@@ -254,14 +261,7 @@ async def _recover(root, disabled=False):
     assert len(final["owners"]) == len({r["scope"] for r in final["owners"]}) == 2
     assert final["migrations"] == before["migrations"]
     assert sum(r["accepting"] for r in final["owners"]) == (1 if disabled else 2)
-    pins = (
-        *host.manager.cache.current.values(),
-        *host.manager.cache.last_good.values(),
-    )
-    removed = host.manager.cache.gc()
-    assert all(
-        key not in removed and (host.manager.cache.root / key).is_dir() for key in pins
-    )
+    assert not (host.data / "runtime-artifacts-v1").exists()
     prior_ids = {r["id"] for r in crashed["journal"]}
     unfinished = [
         r
@@ -279,7 +279,7 @@ async def _recover(root, disabled=False):
             accepted_effects=len(called),
             durable_business_effects=effects,
             migration_rows_unchanged=True,
-            pins_retained=True,
+            installed_digest=crashed["installed_digest"],
             unfinished_prior_journal=unfinished,
         ),
     )
@@ -359,7 +359,17 @@ async def _cleanup_retention(root, cooperative):
                 pass
 
     task = asyncio.create_task(gates.run_effect(retained_io, guard=package.gate))
-    await entered.wait()
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await _check_retention(host, package, gates, task, release, cooperative)
+    finally:
+        # Allow failed assertions to reach the parent without hanging asyncio.run.
+        release.set()
+        await asyncio.wait_for(task, 5)
+        await host.stop()
+
+
+async def _check_retention(host, package, gates, task, release, cooperative):
     assert (await host.generation.terminate(timeout=0.03))["state"] == "parked"
     record = host.generation.kernel._record(host.generation.scope)
     cleanup = record.cleanup
@@ -378,46 +388,55 @@ async def _cleanup_retention(root, cooperative):
     busy = subprocess.run(
         [
             sys.executable,
-            "-c",
-            "import sys,tests; from ygl_test_subject.bootstrap.artifact_cache import ArtifactCache; ArtifactCache(sys.argv[1])",
+            "-m",
+            "tests.host.test_hot_update_process_recovery",
+            "--worker",
+            "check-owner-lock",
             str(host.data),
+            "",
         ],
         capture_output=True,
         text=True,
         timeout=10,
     )
-    assert busy.returncode != 0 and "data_dir_busy" in busy.stderr
-    pins = dict(host.manager.cache.current)
-    assert pins and all(
-        (host.manager.cache.root / key).is_dir() for key in pins.values()
-    )
+    assert busy.returncode == 0, busy.stdout + busy.stderr
+    assert host.bundle.namespace in sys.modules
+    assert host.bundle.resource_root == host.installation
+    assert not (host.data / "runtime-artifacts-v1").exists()
     if cooperative:
         release.set()
         await asyncio.wait_for(task, 5)
         assert (await host.generation.terminate(timeout=5))["state"] == "quiet"
         assert cleanup.done()
         assert not record.tickets
-        successor = await host.generation.kernel.acquire_core(
-            host.generation.scope, object(), 1, "b" * 64
+        assert host.bundle.namespace not in sys.modules
+        successor = CoreGeneration(
+            object(),
+            host.context,
+            host.data,
+            InstalledRelease(host.installation, "core"),
         )
-        assert successor["state"] == "acquired"
-        assert successor["owner_token"] != host.generation.receipt["owner_token"]
+        receipt = await successor.acquire()
+        assert receipt["state"] == "acquired"
+        assert receipt["owner_token"] != host.generation.receipt["owner_token"]
+        assert (await successor.terminate())["state"] == "quiet"
     else:
         assert (await host.generation.terminate(timeout=0.03))["state"] == "parked"
         assert record.cleanup is cleanup and record.tickets and not task.done()
     _save(
-        root,
+        host.root,
         "cleanup-retained.json",
         dict(
             cooperative=cooperative,
             successor=cooperative,
             exact_cleanup_retained=True,
-            cache_busy_while_pending=True,
-            pins_retained=True,
+            owner_lock_busy_while_pending=True,
+            core_mount_retained_while_pending=True,
         ),
     )
-    # Isolated uncooperative task intentionally cannot be shut down by cancellation.
-    os._exit(0)
+    if not cooperative:
+        # Model a process exit with a genuinely undrained effect.
+        os._exit(0)
 
 
 class ProcessRecoveryTests(unittest.TestCase):
@@ -477,7 +496,7 @@ class ProcessRecoveryTests(unittest.TestCase):
                 result = self.worker(Path(directory), mode)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_disabled_installation_does_not_revive_from_active_or_cache(self):
+    def test_disabled_installation_stays_closed_after_active_owner_crash(self):
         with tempfile.TemporaryDirectory(prefix="sl10-disabled-") as directory:
             root = Path(directory)
             result = self.worker(root, "crash", "ACTIVE")
@@ -489,7 +508,15 @@ class ProcessRecoveryTests(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--worker":
         operation, directory, phase = sys.argv[2:5]
-        if operation.startswith("delivery-"):
+        if operation == "check-owner-lock":
+            try:
+                lock = RuntimeOwnerLock(directory)
+            except RuntimeOwnerLockError as exc:
+                assert exc.code == "data_dir_busy", exc.code
+            else:
+                lock.close()
+                raise AssertionError("a second process acquired the live Core lock")
+        elif operation.startswith("delivery-"):
             asyncio.run(_delivery(Path(directory), operation, phase))
         elif operation in ("cooperative", "uncooperative"):
             asyncio.run(_cleanup_retention(Path(directory), operation == "cooperative"))

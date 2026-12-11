@@ -20,6 +20,7 @@ from ..yomihime_game_link_sdk.cards import (
     WeightedCollage,
 )
 from ..yomihime_game_link_sdk.errors import CacheUnavailable, ParameterError
+from ..yomihime_game_link_sdk.services import ResourceCacheClass
 from ..yomihime_game_link_sdk.storage import (
     CacheLookupStatus,
     CacheQuery,
@@ -173,6 +174,8 @@ async def _derived_image(
                     derivative,
                     visibility=visibility,
                     ttl_seconds=7 * 86400,
+                    cache_class=ResourceCacheClass.DERIVED,
+                    purpose="thumbnails",
                 )
                 await current()
                 await scope.cache.put(
@@ -541,8 +544,6 @@ async def load_finished_pages(scope, key: str, current):
 
 
 async def store_finished_pages(scope, key: str, bitmaps, current) -> None:
-    from ..yomihime_game_link_sdk.services import ResourceCacheClass
-
     """Publish a USER manifest only after every page is stored successfully."""
     pages = []
     for bitmap in bitmaps:
@@ -553,6 +554,7 @@ async def store_finished_pages(scope, key: str, bitmaps, current) -> None:
                 visibility=CacheVisibility.USER,
                 ttl_seconds=_CACHE_TTL,
                 cache_class=ResourceCacheClass.OUTPUT,
+                purpose="collages",
             )
             await current()
         except (CacheUnavailable, ResourceCapacityError, ParameterError):

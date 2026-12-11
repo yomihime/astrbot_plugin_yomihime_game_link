@@ -192,7 +192,17 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
 
             return await original(read)
 
-        with patch.object(self.db.executor, "run_read", side_effect=guarded) as reads:
+        epoch_checks = []
+        check_epoch = self.db._assert_storage_epoch
+
+        def checked(connection):
+            epoch_checks.append(connection.in_transaction)
+            return check_epoch(connection)
+
+        with (
+            patch.object(self.db, "_assert_storage_epoch", side_effect=checked),
+            patch.object(self.db.executor, "run_read", side_effect=guarded) as reads,
+        ):
             result = await self.lifecycle.read_subscription_gate_state("sample/game")
         self.assertTrue(result.supported)
         self.assertTrue(result.enabled)
@@ -203,7 +213,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
             sum(s.startswith("SELECT") and s not in epoch_queries for s in statements),
             4,
         )
-        self.assertTrue(any(s in epoch_queries for s in statements))
+        self.assertIn(True, epoch_checks)
         self.assertEqual(
             (
                 await SQLiteSubscriptionLifecycleRepository(
@@ -929,11 +939,12 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
                 tuple(unit.execute("SELECT * FROM b04_evaluation_states").fetchone()),
                 tuple(
                     unit.execute(
-                        "SELECT observation_id FROM b04_collection_jobs"
+                        "SELECT current_snapshot_id FROM b04_collection_jobs"
                     ).fetchone()
                 ),
                 tuple(
-                    tuple(row) for row in unit.execute("SELECT * FROM b04_observations")
+                    tuple(row)
+                    for row in unit.execute("SELECT * FROM collection_snapshots")
                 ),
             )
 
@@ -1578,7 +1589,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         )
         async with self.db.unit_of_work() as unit:
             before = unit.execute(
-                "SELECT observation_id FROM b04_collection_jobs"
+                "SELECT current_snapshot_id FROM b04_collection_jobs"
             ).fetchone()[0]
         self.now += timedelta(seconds=31)
         lease = await self._lease()
@@ -1588,13 +1599,13 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.scheduler.commit_observation(lease, failed))
         async with self.db.unit_of_work() as unit:
             after = unit.execute(
-                "SELECT observation_id FROM b04_collection_jobs"
+                "SELECT current_snapshot_id FROM b04_collection_jobs"
             ).fetchone()[0]
             cursor = unit.execute(
-                "SELECT cursor_json FROM b04_evaluation_states WHERE subscription_id='sub-1'"
+                "SELECT snapshot_id FROM b04_evaluation_states WHERE subscription_id='sub-1'"
             ).fetchone()[0]
         self.assertEqual(before, after)
-        self.assertEqual(json_load(cursor).observation_id, "obs-1")
+        self.assertEqual(cursor, "obs-1")
         self.assertEqual(
             (
                 await self.scheduler.current_evaluation(
@@ -1603,6 +1614,253 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
             ).observation.observation_id,
             "obs-1",
         )
+
+    def test_upgrading_0250_does_not_scan_or_rewrite_legacy_observations(self):
+        from ygl_test_subject.infrastructure.sqlite.migrations import (
+            MigrationRunner,
+            discover_migrations,
+        )
+
+        directory = Path(repositories_subscriptions.__file__).parent / "migrations"
+        migrations = discover_migrations(directory)
+        path = self.root / "legacy.sqlite3"
+        db = sqlite3.connect(path)
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            MigrationRunner(
+                db, migrations=[item for item in migrations if item.version <= 250]
+            ).apply()
+            db.execute(
+                "INSERT INTO b04_collection_jobs(job_key,key_json,scope_kind,observation_id) "
+                "VALUES ('sample','{}','public','original')"
+            )
+            db.execute(
+                "INSERT INTO b04_observations VALUES ('original','sample',1,'complete','{}','{}')"
+            )
+            db.commit()
+
+            def prevent_observation_access(action, table, *_):
+                if table == "b04_observations" and action in {
+                    sqlite3.SQLITE_READ,
+                    sqlite3.SQLITE_DELETE,
+                    sqlite3.SQLITE_UPDATE,
+                    sqlite3.SQLITE_INSERT,
+                }:
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            db.set_authorizer(prevent_observation_access)
+            MigrationRunner(db, migrations=migrations).apply()
+            db.set_authorizer(None)
+            self.assertEqual(
+                db.execute("SELECT observation_id FROM b04_observations").fetchall(),
+                [("original",)],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT observation_id,current_snapshot_id FROM b04_collection_jobs"
+                ).fetchone(),
+                ("original", None),
+            )
+        finally:
+            db.close()
+
+    async def test_legacy_checkpoint_reads_its_own_id_after_job_switches_storage(self):
+        from ygl_test_subject.infrastructure.sqlite.migrations import (
+            MigrationRunner,
+            discover_migrations,
+        )
+
+        record = self._record()
+        job = repositories_subscriptions._job_key(record.collection_key)
+        encode = repositories_subscriptions._dump
+        prior = self._observation(identity="legacy")
+        prior_cursor = ObservationCursor("legacy", 1, prior.completeness, ())
+
+        def seed(unit):
+            unit.execute(
+                "INSERT INTO b04_observations VALUES (?,?,?,?,?,?)",
+                ("legacy", job, 1, "complete", encode(prior.payload), encode(prior)),
+            )
+            unit.execute(
+                "UPDATE b04_collection_jobs SET observation_id='legacy' WHERE job_key=?",
+                (job,),
+            )
+            unit.execute(
+                "INSERT INTO b04_evaluation_states(subscription_id,revision,state_json,cursor_json) VALUES (?,1,?,?)",
+                (
+                    record.subscription_id,
+                    encode(validate_contract(EvaluationState(1, {}))),
+                    encode(prior_cursor),
+                ),
+            )
+
+        path = self.root / "legacy-checkpoint.sqlite3"
+        legacy = sqlite3.connect(path, isolation_level=None)
+        legacy.row_factory = sqlite3.Row
+        try:
+            legacy.execute("PRAGMA foreign_keys=ON")
+            migrations = discover_migrations(
+                Path(repositories_subscriptions.__file__).parent / "migrations"
+            )
+            MigrationRunner(
+                legacy, migrations=[item for item in migrations if item.version <= 250]
+            ).apply()
+            repositories_subscriptions._put_job(
+                legacy, record.collection_key, self._run()
+            )
+            repositories_subscriptions._record_row(legacy, record)
+            legacy.execute(
+                "INSERT INTO b04_subscription_jobs VALUES (?,?,1,1,30,1)",
+                (record.subscription_id, job),
+            )
+            seed(legacy)
+            database = SQLiteDatabase(path)
+            self.addAsyncCleanup(database.executor.close)
+            await initialize_subscription_gate_fixture(
+                database, self.bindings, self.now - timedelta(days=2)
+            )
+            self.scheduler = SQLiteSchedulerRepository(
+                database, subscription_gate_bindings=self.bindings
+            )
+            # This connection was already alive at upgrade. It cannot add
+            # legacy references while the cleaner is between two batches.
+            for statement in (
+                "UPDATE b04_collection_jobs SET observation_id='forgotten'",
+                "UPDATE b04_evaluation_states SET cursor_json='{}'",
+                "UPDATE b04_observations SET payload_json='{}'",
+                "INSERT INTO b04_observations SELECT 'late',job_key,data_version,completeness,payload_json,observation_json FROM b04_observations",
+                "INSERT INTO b04_evaluation_states(subscription_id,revision,state_json,cursor_json) VALUES ('missing',1,'{}','{}')",
+                "INSERT INTO b04_collection_jobs(job_key,key_json,scope_kind,observation_id) VALUES ('late','{}','public','forgotten')",
+            ):
+                with (
+                    self.subTest(statement=statement),
+                    self.assertRaisesRegex(sqlite3.IntegrityError, "retired"),
+                ):
+                    legacy.execute(statement)
+        finally:
+            legacy.close()
+        lease = await self._lease()
+        self.assertEqual(await self.scheduler.previous_observation(lease), prior)
+        with self.assertRaises(UniqueConstraintViolation):
+            await self.scheduler.commit_observation(lease, prior)
+        fresh = self._observation(identity="fresh")
+        self.assertTrue(await self.scheduler.commit_observation(lease, fresh))
+        checkpoint = await self.scheduler.current_checkpoint(
+            record.subscription_id, record.collection_key
+        )
+        self.assertEqual(checkpoint.snapshot.observation, prior)
+        self.assertEqual(checkpoint.snapshot.cursor, prior_cursor)
+        self.now += timedelta(seconds=31)
+        lease = await self._lease()
+        self.assertEqual(await self.scheduler.previous_observation(lease), fresh)
+        with self.assertRaises(UniqueConstraintViolation):
+            await self.scheduler.commit_observation(lease, fresh)
+
+    async def test_projection_keeps_older_source_until_the_last_cursor_is_released(
+        self,
+    ):
+        record = await self._create()
+        first = self._observation(identity="first")
+        projected = replace(
+            first,
+            observation_id="projection",
+            completeness=ObservationCompleteness.PARTIAL,
+            covered_ids=("article",),
+            payload={
+                "source_observation_id": "first",
+                "subscription_id": record.subscription_id,
+            },
+        )
+        evaluation = SubscriptionEvaluationCommit(
+            record.subscription_id,
+            1,
+            None,
+            EvaluationState(1, {}),
+            ObservationCursor(
+                "projection", 1, projected.completeness, projected.covered_ids
+            ),
+            projected_observation=projected,
+        )
+        self.assertTrue(
+            await self.scheduler.commit_observation_with_evaluations(
+                await self._lease(), ObservationEvaluationCommit(first, (evaluation,))
+            )
+        )
+
+        async def snapshot_ids():
+            return await self.db.executor.run_read(
+                lambda unit: tuple(
+                    row[0]
+                    for row in unit.execute(
+                        "SELECT snapshot_id FROM collection_snapshots ORDER BY snapshot_id"
+                    )
+                )
+            )
+
+        for i in range(4):
+            self.now += timedelta(seconds=31)
+            self.assertTrue(
+                await self.scheduler.commit_observation(
+                    await self._lease(), self._observation(identity=f"current-{i}")
+                )
+            )
+        self.assertEqual(await snapshot_ids(), ("current-3", "first", "projection"))
+        checkpoint = await self.scheduler.current_checkpoint(
+            record.subscription_id, record.collection_key
+        )
+        self.assertEqual(checkpoint.snapshot.observation, projected)
+        await self.lifecycle.apply(
+            SubscriptionJobChange(
+                SubscriptionJobChangeKind.CANCEL,
+                replace(record, revision=2, status=SubscriptionStatus.CANCELLED),
+                None,
+                1,
+                1,
+            )
+        )
+        reopened = SQLiteSchedulerRepository(
+            SQLiteDatabase(self.path), subscription_gate_bindings=self.bindings
+        )
+        try:
+            for _ in range(3):
+                await reopened.prune_snapshots(limit=1)
+            self.assertEqual(await snapshot_ids(), ())
+        finally:
+            await reopened.database.executor.close()
+
+    async def test_reclamation_rolls_back_with_job_pointer_on_commit_failure(self):
+        await self._create()
+        first = self._observation(identity="first")
+        self.assertTrue(
+            await self.scheduler.commit_observation(await self._lease(), first)
+        )
+        self.now += timedelta(seconds=31)
+        lease = await self._lease()
+        second = self._observation(identity="second")
+
+        def fail_after_reclamation(unit):
+            unit.execute(
+                "CREATE TRIGGER reject_release BEFORE UPDATE OF lease_token ON b04_collection_jobs "
+                "WHEN NEW.lease_token IS NULL BEGIN SELECT RAISE(ABORT,'injected finalization failure'); END"
+            )
+
+        await self.db.executor.run_transaction(fail_after_reclamation)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "finalization failure"):
+            await self.scheduler.commit_observation(lease, second)
+        self.assertEqual(await self.scheduler.previous_observation(lease), first)
+        saved = await self.db.executor.run_read(
+            lambda unit: (
+                tuple(
+                    row[0]
+                    for row in unit.execute(
+                        "SELECT snapshot_id FROM collection_snapshots"
+                    )
+                ),
+                tuple(unit.execute("SELECT * FROM snapshot_gc")),
+            )
+        )
+        self.assertEqual(saved, (("first",), ()))
 
     async def test_r07_observation_state_event_digest_commit_rolls_back_together(
         self,
@@ -1647,9 +1905,9 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         connection = self.db.connect()
         try:
             self.assertEqual(
-                connection.execute("SELECT COUNT(*) FROM b04_observations").fetchone()[
-                    0
-                ],
+                connection.execute(
+                    "SELECT COUNT(*) FROM collection_snapshots"
+                ).fetchone()[0],
                 0,
             )
             self.assertEqual(
@@ -1705,7 +1963,9 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         async with self.db.unit_of_work() as unit:
-            count = unit.execute("SELECT COUNT(*) FROM b04_observations").fetchone()[0]
+            count = unit.execute(
+                "SELECT COUNT(*) FROM collection_snapshots"
+            ).fetchone()[0]
             due_at = unit.execute(
                 "SELECT due_at FROM b04_collection_jobs WHERE lease_token=?",
                 (lease.token,),
@@ -1762,7 +2022,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await commit_task)
         async with self.db.unit_of_work() as unit:
             observations = unit.execute(
-                "SELECT observation_id FROM b04_observations ORDER BY observation_id"
+                "SELECT snapshot_id FROM collection_snapshots ORDER BY snapshot_id"
             ).fetchall()
         self.assertEqual([row[0] for row in observations], ["obs-injected-clock"])
 
@@ -4331,7 +4591,140 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
             claimed, attempt, expected_revision=sending.revision
         )
         self.assertIs(failed.state, DigestEnvelopeState.FAILED)
-        self.assertIsNotNone(await begin(await claim(routes[1], new)))
+        second = await claim(routes[1], new)
+        sending = await begin(second)
+        self.assertIsNotNone(sending)
+        sent = replace(
+            sending.delivery_attempts[-1], state=DeliveryState.SENT, completed_at=now
+        )
+        await repo.complete_envelope_send(
+            second, sent, expected_revision=sending.revision
+        )
+        later = datetime.now(UTC) + timedelta(days=31)
+        while await self.delivery.prune_history(now=later):
+            pass
+        self.assertIsNone(
+            await repo.current_envelope(
+                second.envelope.window_id, second.envelope.recipient
+            )
+        )
+        with self.assertRaises(UniqueConstraintViolation):
+            await self.delivery.create_envelope(second.envelope)
+        with self.assertRaises(UniqueConstraintViolation):
+            await self.delivery.create_event(
+                second.envelope.member_associations[0].event
+            )
+        self.assertIsNone(
+            await repo.claim_due_envelope(
+                second.envelope.window_id,
+                second.envelope.recipient,
+                now=later,
+                lease_expires_at=later + timedelta(minutes=1),
+            )
+        )
+        self.assertIsNone(await begin(await claim(routes[2], new)))
+        self.assertIsNotNone(await begin(await claim(routes[3], new)))
+
+    async def test_expired_sent_digest_reclaims_only_confirmed_shadow(self):
+        for name, retry in (("ordinary", False), ("retry", True)):
+            record, window, event, member, claim = await self._immutable_digest_fixture(
+                name, failed_event=retry
+            )
+            reconciled = await self.windows.reconcile_envelope_members(
+                claim,
+                (DigestMemberReceipt(member, DigestMemberDisposition.INCLUDED),),
+                expected_revision=claim.envelope.revision,
+            )
+            sending = await self.windows.begin_envelope_send(
+                claim,
+                expected_revision=reconciled.revision,
+                attempt_number=1,
+                started_at=self.now,
+            )
+            await self.windows.complete_envelope_send(
+                claim,
+                replace(
+                    sending.delivery_attempts[-1],
+                    state=DeliveryState.SENT,
+                    completed_at=self.now,
+                ),
+                expected_revision=sending.revision,
+            )
+            args = dict(
+                subscription_id=event.subscription_id,
+                subscription_revision=event.subscription_revision,
+            )
+            self.assertFalse(
+                await self.delivery.prune_history(
+                    now=datetime.now(UTC) + timedelta(days=29)
+                )
+            )
+            self.assertIsNotNone(
+                await self.delivery.current_event(
+                    event.event_key, event.event_version, **args
+                )
+            )
+            later = datetime.now(UTC) + timedelta(days=31)
+            while await self.delivery.prune_history(now=later):
+                pass
+            saved = await self.delivery.current_event(
+                event.event_key, event.event_version, **args
+            )
+            envelope = await self.windows.current_envelope(
+                window.window_id, record.recipient
+            )
+            if retry:
+                self.assertEqual(saved, event)
+                self.assertEqual(envelope.state, DigestEnvelopeState.SENT)
+            else:
+                self.assertIsNone(saved)
+                self.assertIsNone(envelope)
+
+    async def test_direct_active_envelope_keeps_event_referenced_only_by_receipt(self):
+        record = await self._create()
+        original = self._event(record, event_key="receipt-only")
+        attempt = DeliveryAttempt(
+            1, DeliveryState.SENT, original.idempotency_key, self.now, self.now
+        )
+        original = replace(original, state=DeliveryState.SENT, attempt=attempt)
+        await self.delivery.create_event(original)
+        included = self._event(record, event_key="included")
+        member = DigestMember(record.subscription_id, 1, included.event_key, 1)
+        receipt = DigestMemberReceipt(
+            DigestMember(record.subscription_id, 1, original.event_key, 1),
+            DigestMemberDisposition.CANCELLED,
+        )
+        window = await self.windows.create(self._window("only-json"))
+        await create_digest_envelope_fixture(
+            self.delivery,
+            self.bindings,
+            DigestEnvelope(
+                "direct-json",
+                window.window_id,
+                record.recipient,
+                (member,),
+                member_receipts=(receipt,),
+                member_associations=(
+                    DigestMemberAssociation(
+                        window.window_id, record.recipient, member, included
+                    ),
+                ),
+            ),
+        )
+        self.assertFalse(
+            await self.delivery.prune_history(
+                now=datetime.now(UTC) + timedelta(days=31)
+            )
+        )
+        self.assertEqual(
+            await self.delivery.current_event(
+                original.event_key,
+                1,
+                subscription_id=record.subscription_id,
+                subscription_revision=1,
+            ),
+            original,
+        )
 
 
 def json_load(value: str):

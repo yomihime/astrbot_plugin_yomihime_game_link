@@ -245,7 +245,7 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 for row in unit.execute(
                     "SELECT o.completeness FROM b04_background_jobs b "
                     "JOIN b04_collection_jobs j ON j.job_key=b.job_key "
-                    "JOIN b04_observations o ON o.observation_id=j.observation_id"
+                    "JOIN collection_snapshots o ON o.snapshot_id=j.current_snapshot_id"
                 )
             )
         )
@@ -593,19 +593,30 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     tuple(
                         row[0]
                         for row in unit.execute(
-                            "SELECT observation_id FROM b04_collection_jobs ORDER BY job_key"
+                            "SELECT current_snapshot_id FROM b04_collection_jobs ORDER BY job_key"
                         )
                     ),
-                    unit.execute("SELECT COUNT(*) FROM b04_observations").fetchone()[0],
+                    unit.execute(
+                        "SELECT COUNT(*) FROM collection_snapshots"
+                    ).fetchone()[0],
+                    tuple(
+                        tuple(row)
+                        for row in unit.execute(
+                            "SELECT failure_count, last_failure_code, last_failure_at "
+                            "FROM b04_collection_jobs ORDER BY job_key"
+                        )
+                    ),
                 )
             )
 
-        good_ids, count = await state()
+        good_ids, count, failures = await state()
         self.assertEqual(len(good_ids), 2)
         self.assertTrue(all(good_ids))
+        self.assertEqual(count, 2)
+        self.assertEqual(failures, ((0, None, None),) * 2)
         original_feed = self.transport.calendar_ics
         self.transport.fallback_unavailable = True
-        for partial in (True, False):
+        for attempt, partial in enumerate((True, False), start=1):
             self.clock.advance(timedelta(hours=6))
             self.transport.calendar_ics = original_feed.replace(
                 b"END:VCALENDAR\r\n", b""
@@ -633,10 +644,13 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     observation.payload["source_fetched_at"],
                     datetime(2026, 1, 14, 23, 59, tzinfo=UTC).isoformat(),
                 )
-            current_ids, new_count = await state()
+            current_ids, new_count, failures = await state()
             self.assertEqual(current_ids, good_ids)
-            self.assertEqual(new_count, count + 2)
-            count = new_count
+            self.assertEqual(new_count, count)
+            self.assertEqual(
+                failures,
+                ((attempt, "collection_failed", self.clock().isoformat()),) * 2,
+            )
             self.assertEqual(await self._run_collection(), 0)
 
         # Cancellation propagates through Core and cannot publish any outcome
@@ -655,7 +669,7 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.transport.clock_ready.set()
-        self.assertEqual(await state(), (good_ids, count))
+        self.assertEqual(await state(), (good_ids, count, failures))
         leases = await self.runtime.database.executor.run_read(
             lambda unit: unit.execute(
                 "SELECT COUNT(*) FROM b04_collection_jobs WHERE lease_token IS NOT NULL"

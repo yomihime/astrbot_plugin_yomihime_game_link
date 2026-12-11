@@ -54,6 +54,7 @@ PACKAGE_ENTRY_NAMES = {
     if name.startswith("yomihime_game_link_sdk/")
 }
 ROOT_FILES = (
+    "modules/snapshot_formats.py",
     "main.py",
     "_conf_schema.json",
     "__init__.py",
@@ -78,6 +79,7 @@ OPERATOR_SCRIPT_FILES = (
     "scripts/admin_credentials.py",
     "scripts/configure_source_credentials.py",
     "scripts/migrate_private_storage.py",
+    "scripts/compact_legacy_database.py",
 )
 MAINTENANCE_HELPER_FILES = ("infrastructure/windows/maintenance.py",)
 SHELL_FILES = (

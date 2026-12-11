@@ -148,6 +148,8 @@ class DeliveryService:
             raise ValueError("delivery bounds must be positive")
         self._effect_guard = None
         self._deliveries = deliveries
+        self._event_cursor = None
+        self._digest_cursor = None
         self._subscriptions = subscriptions
         self._grants = grants
         self._windows = windows
@@ -473,16 +475,21 @@ class DeliveryService:
             return await self._mark_event_timeout_unknown(state, event)
         return result
 
-    async def dispatch_due_events(self, *, now: datetime | None = None) -> int:
+    async def dispatch_due_events(
+        self, *, now: datetime | None = None, one_page=False
+    ) -> int:
         """Drain one stable cursor cycle of persisted pending/retryable events."""
         scan_now = self._utc_now() if now is None else self._as_utc(now)
-        cursor = None
+        cursor = self._event_cursor if one_page else None
+        limit = min(8, self._page_size) if one_page else self._page_size
         processed = 0
         while True:
             page = await self._deliveries.list_due_events(
-                now=scan_now, limit=self._page_size, after_cursor=cursor
+                now=scan_now, limit=limit, after_cursor=cursor
             )
             if not page:
+                if one_page:
+                    self._event_cursor = None
                 return processed
             for candidate in page:
                 cursor = candidate.cursor
@@ -493,20 +500,28 @@ class DeliveryService:
                     candidate.subscription_revision,
                 )
                 processed += 1
+            if one_page:
+                self._event_cursor = cursor if len(page) == limit else None
+                return processed
 
-    async def dispatch_due_digests(self, *, now: datetime | None = None) -> int:
+    async def dispatch_due_digests(
+        self, *, now: datetime | None = None, one_page=False
+    ) -> int:
         """Recover claims, then drain due persisted route candidates once."""
         scan_now = self._utc_now() if now is None else self._as_utc(now)
         await self._windows.recover_expired_envelope_claims(
             before=scan_now, recovered_at=scan_now
         )
-        cursor = None
+        cursor = self._digest_cursor if one_page else None
+        limit = min(8, self._page_size) if one_page else self._page_size
         processed = 0
         while True:
             page = await self._windows.list_due_routes(
-                now=scan_now, limit=self._page_size, after_cursor=cursor
+                now=scan_now, limit=limit, after_cursor=cursor
             )
             if not page:
+                if one_page:
+                    self._digest_cursor = None
                 return processed
             for candidate in page:
                 cursor = candidate.cursor
@@ -518,10 +533,13 @@ class DeliveryService:
                 ):
                     continue
                 result = await self.dispatch_digest(
-                    candidate.window_id, candidate.recipient, now=scan_now
+                    candidate.window_id, candidate.recipient, now=now
                 )
                 if result is not None:
                     processed += 1
+            if one_page:
+                self._digest_cursor = cursor if len(page) == limit else None
+                return processed
 
     async def dispatch_digest(
         self, window_id: str, recipient: ConversationRef, *, now: datetime | None = None

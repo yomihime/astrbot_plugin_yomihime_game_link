@@ -36,7 +36,7 @@ from yomihime_game_link_sdk.errors import (
     ParameterError,
     ServiceUnavailable,
 )
-from yomihime_game_link_sdk.services import ModuleHandlers
+from yomihime_game_link_sdk.services import ModuleHandlers, ResourceCacheClass
 from yomihime_game_link_sdk.storage import (
     CacheVisibility,
     OwnerScope,
@@ -104,6 +104,54 @@ def consumer_registry():
 
 
 class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_labels_and_private_outputs_follow_the_bound_module(self):
+        _, bound = await self.bound()
+        files = self.runtime.repositories.resources.file_store
+        cover = await bound.resources.store(
+            "image/png",
+            png(81),
+            visibility=CacheVisibility.PUBLIC,
+            cache_class=ResourceCacheClass.RAW,
+            purpose="covers",
+            public_item_key="730",
+        )
+        cover_path = await files.path_for(cover.asset_id, OwnerScope.public())
+        self.assertEqual(
+            cover_path.parent.parts[-3:], ("cache", "sample-alpha", "covers")
+        )
+        self.assertEqual(cover_path.name, "730.png")
+        output = await bound.resources.store(
+            "image/png",
+            png(82),
+            visibility=CacheVisibility.USER,
+            cache_class=ResourceCacheClass.OUTPUT,
+            purpose="jobs",
+        )
+        output_path = await files.path_for(output.asset_id, output.scope)
+        self.assertEqual(
+            output_path.parent.parts[-3:], ("outputs", "sample-alpha", "jobs")
+        )
+        self.assertNotIn("alice", output_path.name)
+        fallback = await bound.resources.store(
+            "image/png",
+            png(83),
+            visibility=CacheVisibility.USER,
+            purpose="../unsafe",
+            public_item_key="alice",
+        )
+        fallback_path = await files.path_for(fallback.asset_id, fallback.scope)
+        self.assertEqual(
+            fallback_path.parent.parts[-3:], ("cache", "sample-alpha", "resources")
+        )
+        self.assertNotIn("alice", fallback_path.name)
+        custom = await bound.resources.store(
+            "image/png", png(84), visibility=CacheVisibility.PUBLIC, purpose="portraits"
+        )
+        self.assertEqual(
+            (await files.path_for(custom.asset_id, custom.scope)).parent.name,
+            "portraits",
+        )
+
     async def test_public_derivatives_cross_users_and_reject_private_source(self):
         _, preparation = await self.bound()
         with self.assertRaises(ParameterError):
@@ -419,7 +467,7 @@ class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(await bound.resources.metadata(ref.asset_id))
         files = self.runtime.repositories.resources.file_store
-        path = files._final(ref.asset_id, OwnerScope.public())
+        path = await files.path_for(ref.asset_id, OwnerScope.public())
         before = path.stat()
         altered = bytearray(payload)
         altered[len(altered) // 2] ^= 1
@@ -562,7 +610,7 @@ class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
             "image/png", payload, visibility=CacheVisibility.PUBLIC
         )
         # Privileged fault injection only; consumer never sees a filesystem path.
-        path = self.runtime.repositories.resources.file_store._final(
+        path = await self.runtime.repositories.resources.file_store.path_for(
             ref.asset_id, OwnerScope.public()
         )
         for fault in ("missing", "same_length_corrupt"):
@@ -587,12 +635,12 @@ class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         writes = 0
 
-        async def paused(stage):
+        async def paused(stage, **kwargs):
             nonlocal writes
             writes += 1
             entered.set()
             await release.wait()
-            await original(stage)
+            await original(stage, **kwargs)
 
         with patch.object(files, "replace_managed", paused):
             cancelled = asyncio.create_task(
@@ -651,7 +699,7 @@ class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await bound.resources.read(a.asset_id), png(1))
         self.assertIsNone(await bound.resources.metadata(b.asset_id))
         self.assertFalse(
-            repo.file_store._final(b.asset_id, OwnerScope.public()).exists()
+            (await repo.file_store.path_for(b.asset_id, OwnerScope.public())).exists()
         )
         self.assertEqual(await bound.resources.read(c.asset_id), png(3))
         self.assertEqual(await bound.resources.read(legacy.asset_id), b"legacy")
@@ -679,12 +727,12 @@ class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
             admitted = await alice.resources.store("image/png", png(33))
             for ref in refs[:32]:
                 self.assertTrue(
-                    repo.file_store._final(ref.asset_id, ref.scope).exists()
+                    (await repo.file_store.path_for(ref.asset_id, ref.scope)).exists()
                 )
         self.assertEqual(await alice.resources.read(admitted.asset_id), png(33))
         self.assertIsNone(await alice.resources.metadata(refs[32].asset_id))
         self.assertFalse(
-            repo.file_store._final(refs[32].asset_id, refs[32].scope).exists()
+            (await repo.file_store.path_for(refs[32].asset_id, refs[32].scope)).exists()
         )
         self.assertEqual(await bob.resources.read(bob_ref.asset_id), png(90))
         stats = await alice.resources.stats()
@@ -744,8 +792,12 @@ class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertLessEqual(len(batches), 3)
                 self.assertEqual(
                     sum(
-                        not repo.file_store._final(ref.asset_id, ref.scope).exists()
-                        for ref in refs
+                        [
+                            not (
+                                await repo.file_store.path_for(ref.asset_id, ref.scope)
+                            ).exists()
+                            for ref in refs
+                        ]
                     ),
                     33,
                 )
