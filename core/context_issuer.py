@@ -170,6 +170,7 @@ class ContextIssuer:
         delivery_route: str | None = None,
         conversation_kind: InvocationConversationKind | None = None,
         subscription_scope: InvocationSubscriptionScope | None = None,
+        bot_self_id: str | None = None,
         deadline: float | None = None,
         grant_id: str | None = None,
         grant_revision: int | None = None,
@@ -263,6 +264,7 @@ class ContextIssuer:
                 delivery_route=delivery_route,
                 conversation_kind=conversation_kind,
                 subscription_scope=subscription_scope,
+                bot_self_id=bot_self_id,
             )
         )
         self._check_deadline(view)
@@ -533,6 +535,7 @@ class ContextIssuer:
             capability_id=capability_id,
             grant_id=grant_id,
             grant_revision=grant_revision,
+            bot_self_id=None,
         )
         self._check_deadline(view)
         self._issued[view.invocation_id] = view

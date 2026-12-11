@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import unittest
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1310,6 +1310,64 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     event.conversation = f"chat-{kind}"
                     await runtime.handle_event(event)
             self.assertEqual(seen, ["direct", "group"])
+        finally:
+            await terminate_and_drain(runtime)
+
+    async def test_receiver_is_taken_only_from_this_verified_event(self):
+        runtime = self._runtime(_Context(), http_transport_factory=_IdleTransport)
+        await runtime.initialize()
+        core = runtime.core_runtime
+        handler = (
+            core.registry.snapshot().module("ff14/ff14").handlers.capabilities["status"]
+        )
+        original = handler.invoke
+        seen = []
+
+        async def capture(_, view, parameters):
+            seen.append((view.adapter_id, view.bot_self_id))
+            return await original(view, parameters)
+
+        try:
+            with patch.object(
+                type(handler), "invoke", autospec=True, side_effect=capture
+            ):
+                for adapter, receiver, kind in (
+                    ("port-a", "receiver-a", "FriendMessage"),
+                    ("port-b", "receiver-b", "GroupMessage"),
+                    ("port-a", "", "GroupMessage"),
+                    ("port-b", None, "FriendMessage"),
+                ):
+                    event = self._event(kind)
+                    event.platform = adapter
+                    event.conversation = f"chat-{kind}"
+                    event.extra = {"bot_self_id": "unverified-extra"}
+                    if receiver is not None:
+                        event.get_self_id = lambda value=receiver: value
+                    await runtime.handle_event(event)
+                event = self._event()
+                event.get_self_id = lambda: "original-receiver"
+                ingress = runtime._make_ingress(event)
+                with self.assertRaises(PermissionError):
+                    await core.invoke_command(
+                        "ff14/ff14",
+                        "status",
+                        {},
+                        ingress=replace(ingress, bot_self_id="changed"),
+                    )
+                event.get_self_id = lambda: "another-receiver"
+                with self.assertRaises(PermissionError):
+                    await core.invoke_command(
+                        "ff14/ff14", "status", {}, ingress=ingress
+                    )
+            self.assertEqual(
+                seen,
+                [
+                    ("port-a", "receiver-a"),
+                    ("port-b", "receiver-b"),
+                    ("port-a", None),
+                    ("port-b", None),
+                ],
+            )
         finally:
             await terminate_and_drain(runtime)
 

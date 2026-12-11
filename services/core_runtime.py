@@ -25,6 +25,7 @@ from ..core.contracts.administration import (
     AdminOperation,
     ManagementRecoveryProjection,
 )
+from ..core.contracts.contexts import valid_bot_self_id
 from ..core.contracts.subscriptions import CadenceConfiguration
 from ..core.contracts.validation_boundary import validate_contract
 from ..core.handler_dispatch import HandlerDispatch
@@ -192,6 +193,7 @@ class HostIngress:
     grant_reference: GrantReference | None = None
     message_text: str | None = field(default=None, repr=False)
     message_correlation: str | None = field(default=None, repr=False)
+    bot_self_id: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         validate_contract(
@@ -206,6 +208,8 @@ class HostIngress:
             raise ValueError("host actor identity is required")
         if self.evidence is None:
             raise ValueError("host ingress evidence is required")
+        if self.bot_self_id is not None and not valid_bot_self_id(self.bot_self_id):
+            raise ValueError("host receiver identity is invalid")
         if self.grant_reference is not None and not isinstance(
             self.grant_reference, GrantReference
         ):
@@ -249,6 +253,7 @@ class _HostIngressAuthority:
             ingress.conversation_kind,
             ingress.message_text,
             ingress.message_correlation,
+            ingress.bot_self_id,
         )
 
     @public_boundary("proof")
@@ -277,6 +282,8 @@ class _HostIngressAuthority:
         validate_contract(origin)
         self.__accepting()
         facts = self._facts(ingress)
+        if origin is not InvocationOrigin.COMMAND and ingress.bot_self_id is not None:
+            raise InvalidInvocation()
         if origin is InvocationOrigin.LLM_TOOL:
             if ingress.grant_reference is not None:
                 raise InvalidInvocation()
@@ -2088,6 +2095,7 @@ class CoreRuntime:
         try:
             self._require_accepting_ingress()
             accepted_ingress = await self._host_ingress(origin, ingress)
+            bot_self_id = ingress.bot_self_id
             module, capability_id = self._active_module(
                 module_id,
                 origin=origin,
@@ -2144,6 +2152,7 @@ class CoreRuntime:
                 actor_id=ingress.actor_id,
                 conversation_id=ingress.conversation_id,
                 adapter_id=ingress.adapter_id,
+                bot_self_id=bot_self_id,
                 conversation_kind=(
                     InvocationConversationKind(ingress.conversation_kind.value)
                     if origin is InvocationOrigin.COMMAND

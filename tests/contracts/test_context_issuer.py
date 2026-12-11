@@ -580,8 +580,45 @@ class ContextIssuerTests(unittest.TestCase):
                 "conversation_kind",
                 "subscription_scope",
                 "public_session_id",
+                "bot_self_id",
             },
         )
+
+    def test_receiver_is_descriptive_and_limited_to_the_root_chat_command(self):
+        facts = dict(
+            origin=InvocationOrigin.COMMAND,
+            actor_id="listener",
+            adapter_id="test",
+            conversation_id="room",
+            conversation_kind=InvocationConversationKind.GROUP,
+            module_id="example/steam",
+            module_epoch=1,
+            registry_revision=1,
+            bot_self_id="synthetic-receiver",
+        )
+        view = self.issuer.issue(**facts)
+        self.assertEqual(self.issuer.require(view).bot_self_id, facts["bot_self_id"])
+        self.assertNotIn(view.bot_self_id, repr(view))
+        with self.assertRaises(InvalidInvocation):
+            self.issuer.require(replace(view, bot_self_id="another"))
+        child = self.issuer.derive(view, module_id="example/other", module_epoch=1)
+        self.assertIsNone(child.bot_self_id)
+        for origin in InvocationOrigin:
+            if origin is InvocationOrigin.COMMAND:
+                continue
+            with (
+                self.subTest(origin=origin),
+                self.assertRaises((ValueError, InvalidInvocation)),
+            ):
+                self.issuer.issue(
+                    **{**facts, "origin": origin, "conversation_kind": None}
+                )
+        for bad in ("", " ", "receiver\n", "r" * 257, 7):
+            with self.subTest(invalid=type(bad)), self.assertRaises(ValueError):
+                self.issuer.issue(**{**facts, "bot_self_id": bad})
+        for key in ("adapter_id", "conversation_kind"):
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                self.issuer.issue(**{**facts, key: None})
 
     def test_anonymous_chat_context_cannot_be_issued(self):
         with self.assertRaises(InvalidInvocation):

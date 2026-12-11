@@ -54,6 +54,8 @@ class InvocationView:
     conversation_kind: InvocationConversationKind | None = None
     subscription_scope: InvocationSubscriptionScope | None = None
     public_session_id: str | None = None
+    # Receiver reported by the chat adapter for this root command, when available.
+    bot_self_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

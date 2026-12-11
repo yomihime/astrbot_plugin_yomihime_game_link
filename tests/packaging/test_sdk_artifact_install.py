@@ -17,7 +17,7 @@ from ygl_test_subject.extensions.disk_manifest import parse_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_WHEEL_SHA256 = (
-    "cda3ea947ffc36c17aa137f1ad65b4039a8d48c0d996d5358c00c43ffb68a999"
+    "4ac360a396e5cdb416a62baba0aeef3426b0abd99d6206f7c574948a18534cd2"
 )
 EXPECTED_RESOURCES = {
     f"yomihime_game_link_sdk/_examples/{example}/{filename}"
@@ -47,7 +47,7 @@ before={t.ident for t in threading.enumerate()}
 import yomihime_game_link_sdk as sdk
 phase[0]=False
 assert Path(sdk.__file__).resolve()==site_root/"yomihime_game_link_sdk/__init__.py"
-assert sdk.__version__=="0.1.0a25.dev55" and sdk.MODULE_ABI_VERSION=="2.0"
+assert sdk.__version__=="0.1.0a25.dev56" and sdk.MODULE_ABI_VERSION=="2.0"
 class ConfigDouble:
     async def current(self):
         return sdk.ConfigSnapshot(1, {"region": "cn"})
@@ -86,8 +86,8 @@ class InstalledArtifactTests(unittest.TestCase):
                 shutil.copy2(ROOT / relative, source_root / relative)
             (source_root / "docs").mkdir()
             shutil.copy2(
-                ROOT / "docs/sdk-wheel-dev55.md",
-                source_root / "docs/sdk-wheel-dev55.md",
+                ROOT / "docs/sdk-wheel-dev56.md",
+                source_root / "docs/sdk-wheel-dev56.md",
             )
             shutil.copytree(
                 ROOT / "yomihime_game_link_sdk",
@@ -134,7 +134,7 @@ class InstalledArtifactTests(unittest.TestCase):
             wheel_digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
             self.assertEqual(wheel_digest, EXPECTED_WHEEL_SHA256)
             self.assertEqual(
-                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
+                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev56-py3-none-any.whl"
             )
             with zipfile.ZipFile(wheel) as archive:
                 entries = set(archive.namelist())

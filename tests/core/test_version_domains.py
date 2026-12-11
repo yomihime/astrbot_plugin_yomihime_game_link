@@ -774,7 +774,7 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
 
         # Capture current, controlled build inputs; historical S2 evidence is
         # immutable and cannot be the current source fixture after an SDK change.
-        paths = ["LICENSE", "pyproject.toml", "setup.py", "docs/sdk-wheel-dev55.md"]
+        paths = ["LICENSE", "pyproject.toml", "setup.py", "docs/sdk-wheel-dev56.md"]
         paths += [
             "yomihime_game_link_sdk/" + name
             for name in (
@@ -809,7 +809,7 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
                 for path in paths
             ]
         }
-        self.assertEqual(ygl.__version__, "0.1.0a25.dev55")
+        self.assertEqual(ygl.__version__, "0.1.0a25.dev56")
         probe = r"""import hashlib, json, pathlib, sys, unittest
 selected = pathlib.Path(sys.argv[1]).resolve()
 repo = pathlib.Path(sys.argv[2]).resolve()
@@ -855,7 +855,7 @@ sys.exit(not r.wasSuccessful())
         reports = []
         with tempfile.TemporaryDirectory(prefix="source-release-") as workspace:
             for profile, release in (
-                ("current", "0.1.0a25.dev55"),
+                ("current", "0.1.0a25.dev56"),
                 ("counterfactual", "0.1.0a22"),
             ):
                 with self.subTest(profile=profile):
@@ -870,12 +870,12 @@ sys.exit(not r.wasSuccessful())
                         destination = selected / entry["path"]
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(original, destination)
-                        if release != "0.1.0a25.dev55" and entry["path"] in (
+                        if release != "0.1.0a25.dev56" and entry["path"] in (
                             "pyproject.toml",
                             "yomihime_game_link_sdk/version.py",
                         ):
                             altered = payload.replace(
-                                b"0.1.0a25.dev55", release.encode()
+                                b"0.1.0a25.dev56", release.encode()
                             )
                             self.assertNotEqual(altered, payload)
                             destination.write_bytes(altered)
