@@ -22,8 +22,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "a5ad5be80b8eebb7f409dc884d77b05ccfde612904f26b4f698b8bffb1d96433",
-      "size": 11268
+      "sha256": "fede71c71f648ddfcfb2573e989d4b1f6fc46e5a1312bf2e407260df4b4685b7",
+      "size": 12280
     },
     {
       "path": "LICENSE",
@@ -767,12 +767,12 @@
     },
     {
       "path": "main.py",
-      "sha256": "0bc9a2f41ec72d7a7ab491cad62685b48da3ebe1d3ba853a70af51c3abf08927",
+      "sha256": "49bc420058116c9eb6390f5c281d317debd6c8ca98e17071a468982eb8b83e9c",
       "size": 18615
     },
     {
       "path": "metadata.yaml",
-      "sha256": "7fab12d064735f3319524032884c30dda1b14c1280eefb12537a1fff28be797b",
+      "sha256": "09d1e254b77198f0b2f0b043451d244356b25e496dca9d11b100406ed3e8291a",
       "size": 323
     },
     {
@@ -1712,11 +1712,11 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "7443d2a0eee50720c744c276dd34feb51fa5df5b71266bea3ba480bd99ed0b69",
+  "payload_digest": "62b07e1d28b7967de8802140eb8428d38ec85d8e892f6733cb880c001b80b276",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"
   },
-  "release": "0.2.12",
+  "release": "0.2.13",
   "schema": "ygl.release/2"
 }
