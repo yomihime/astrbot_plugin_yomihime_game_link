@@ -60,11 +60,11 @@ python scripts/verify_frontend_build.py
 python scripts/build_release.py
 ```
 
-生成 `dist/astrbot_plugin_yomihime_game_link-v0.2.12.zip` 与 `dist/SHA256SUMS`。默认普通 ZIP 包含闭合全文件清单、私有 SDK 和完整静态页面，无需配置签名身份或逐包批准。显式 `--signing-key` / `--test-signing` 保留旧签名格式兼容，普通构建不需要这些参数。
+生成 `dist/astrbot_plugin_yomihime_game_link-v0.2.13.zip` 与 `dist/SHA256SUMS`。默认普通 ZIP 包含闭合全文件清单、私有 SDK 和完整静态页面，无需配置签名身份或逐包批准。显式 `--signing-key` / `--test-signing` 保留旧签名格式兼容，普通构建不需要这些参数。
 
-`--tag v0.2.12` 仅验证 metadata 版本，不创建 tag。Core 与 DLC 独立构建和发布；每 ZIP 严格小于 16,000,000 字节。Core 的默认分支归档同时支持 AstrBot 仓库链接安装。市场条目也可用 download_url 指向指定版本的 Release ZIP。详见[完整发布包](docs/release-packaging.md)。
+`--tag v0.2.13` 仅验证 metadata 版本，不创建 tag。Core 与 DLC 独立构建和发布；每 ZIP 严格小于 16,000,000 字节。Core 的默认分支归档同时支持 AstrBot 仓库链接安装。市场条目也可用 download_url 指向指定版本的 Release ZIP。详见[完整发布包](docs/release-packaging.md)。
 
-发布前，先运行前端构建和 `scripts/build_release.py`，再用 `python scripts/repository_archive.py --write-manifest dist/astrbot_plugin_yomihime_game_link-v0.2.12.zip` 刷新仓库根目录的 `release.json`。随该提交纳入更新的页面和清单。CI 会对照 Git 默认归档与 Release ZIP 的运行文件。
+发布前，先运行前端构建和 `scripts/build_release.py`，再用 `python scripts/repository_archive.py --write-manifest dist/astrbot_plugin_yomihime_game_link-v0.2.13.zip` 刷新仓库根目录的 `release.json`。随该提交纳入更新的页面和清单。CI 会对照 Git 默认归档与 Release ZIP 的运行文件。
 
 ### SDK 发行版本或 ABI 变化
 
