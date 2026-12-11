@@ -60,14 +60,14 @@ COMPOSER = "ff14.news.card"
 ADMINS = "ff14_news_admins"
 TARGETS = "ff14_news_targets"
 CATEGORIES = "8324,8325,8326,8327,5309,5310,5311,5312,5313"
-MAX_PAGES = 32
-MAX_ARTICLES = 1600
-MAX_REMEMBERED = 5000
+PAGE_BUDGET = 4
+RECENT_DETAILS = 50
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_BODY_CHARS = (
     500_000  # Full official major-version patch notes include large HTML tables.
 )
 DETAIL_BUDGET = 12
+DETAIL_CACHE_LIMIT = DETAIL_BUDGET
 HEAD_REFRESH = 4
 BODY_SNAPSHOT_CHARS = 1024
 CATEGORY_NAMES = {"8325": "公告"}
@@ -427,6 +427,14 @@ def _news_failure(error):
     return "payload_parse", None
 
 
+def _baseline_ids(payload, ids):
+    # A first archive scan usually marks almost the entire catalogue as
+    # historical. Both encodings describe the same set for lagging cursors.
+    if "non_baseline_ids" in payload:
+        return ids.difference(payload["non_baseline_ids"])
+    return set(payload.get("baseline_ids", ()))
+
+
 class NewsCollector:
     @staticmethod
     def validate_screenshot_detail(content: bytes, news_id: str, version: str) -> bool:
@@ -475,7 +483,10 @@ class NewsCollector:
         if (
             known_ids is None
             and previous is not None
-            and previous.completeness is ObservationCompleteness.COMPLETE
+            and (
+                previous.completeness is ObservationCompleteness.COMPLETE
+                or "coverage" in prior
+            )
         ):
             known_ids = [row["id"] for row in prior.get("articles", ())]
         started = monotonic()
@@ -506,7 +517,11 @@ class NewsCollector:
                 payload = await self._read(
                     ObservedHttp(), known_ids=known_ids, prior=prior
                 )
-            completeness = ObservationCompleteness.COMPLETE
+            completeness = (
+                ObservationCompleteness.PARTIAL
+                if "coverage" in payload
+                else ObservationCompleteness.COMPLETE
+            )
         except (
             ValueError,
             TimeoutError,
@@ -519,9 +534,9 @@ class NewsCollector:
                 raise
             if control is not None:
                 raise control from None
+            code, status = _news_failure(exc)
             port = getattr(bound, "diagnostics", None)
             if port is not None:
-                code, status = _news_failure(exc)
                 try:
                     await port.emit(
                         "FF14NewsFailure",
@@ -546,20 +561,9 @@ class NewsCollector:
                 except Exception:
                     # Optional diagnostics never replace the business outcome.
                     pass
-            # Preserve the last committed refresh position and all confirmed
-            # versions. Failed detail IO cannot erase the previous diff baseline.
-            payload = {
-                key: prior[key]
-                for key in (
-                    "details",
-                    "refresh_cursor",
-                    "poll_round",
-                    "pending_new_ids",
-                    "revisions",
-                )
-                if key in prior
-            }
-            payload["known_ids"] = known_ids
+            # Core retries from the last committed checkpoint. A failed sample
+            # reports the attempt and carries no article or subscription state.
+            payload = {"category": code, "stage": progress["stage"]}
             completeness = ObservationCompleteness.FAILED
         return Observation(
             uuid.uuid4().hex,
@@ -568,7 +572,9 @@ class NewsCollector:
             None,
             now,
             completeness,
-            tuple(row["id"] for row in payload.get("articles", ())),
+            tuple(payload["coverage"].pop("ids"))
+            if "coverage" in payload
+            else tuple(row["id"] for row in payload.get("articles", ())),
             payload,
         )
 
@@ -603,8 +609,9 @@ class NewsCollector:
             type(rows) is not list
             or len(rows) > 50
             or any(type(v) is not int for v in (total, pages, count))
-            or not 0 <= total <= MAX_ARTICLES
-            or not 0 <= pages <= MAX_PAGES
+            or total < 0
+            or pages < 0
+            or (total and not pages <= total <= pages * 50)
             or count != len(rows)
             or (total and (pages < 1 or not rows))
             or (not total and (rows or pages not in (0, 1)))
@@ -612,63 +619,188 @@ class NewsCollector:
             raise ValueError("news_pagination_invalid")
         return page
 
-    async def _read(self, http, *, known_ids=None, prior=None):
-        prior = prior or {}
-        if known_ids is None:
-            self._detail_cache.clear()
+    async def _window(self, http, prior):
         first = await self._page(http, 0)
         rows = list(first["Data"])
+        sampled_pages = {}
+        pages = first["PageCount"]
+        partial = pages > PAGE_BUDGET
+        start_page = prior.get("coverage", {}).get("next_page", 1) if partial else 1
+        if not 1 <= start_page < pages:
+            start_page = 1
+        stop_page = min(pages, start_page + PAGE_BUDGET - 1)
+        moved = False
         # Match Core's per-source concurrency bound. TaskGroup drains/cancels
         # siblings on failure or timeout before the collection can complete.
-        for start in range(1, first["PageCount"], 2):
+        for start in range(start_page, stop_page, 2):
             tasks = []
             async with asyncio.TaskGroup() as group:
-                for index in range(start, min(start + 2, first["PageCount"])):
+                for index in range(start, min(start + 2, stop_page)):
                     tasks.append(group.create_task(self._page(http, index)))
-            for task in tasks:
+            for index, task in enumerate(tasks, start):
                 page = task.result()
                 if (page["TotalCount"], page["PageCount"]) != (
                     first["TotalCount"],
                     first["PageCount"],
                 ):
-                    raise ValueError("news_pagination_changed")
+                    moved = True
                 rows.extend(page["Data"])
+                if (
+                    partial
+                    and len(first["Data"]) < RECENT_DETAILS
+                    and index < RECENT_DETAILS
+                ):
+                    sampled_pages[str(index)] = page["Data"]
         ids = [str(row.get("Id")) for row in rows if isinstance(row, dict)]
-        if len(rows) != first["TotalCount"] or len(set(ids)) != len(rows):
+        moved |= len(set(ids)) != len(rows)
+        if not partial and (moved or len(rows) != first["TotalCount"]):
             raise ValueError("news_pagination_incomplete")
-        # Detect insertions/reordering during traversal without relying on max ID.
-        if await self._page(http, 0) != first:
-            raise ValueError("news_pagination_changed")
-        by_id = {str(row["Id"]): row for row in rows}
-        if any(not _ID.fullmatch(news_id) for news_id in by_id):
+        head = await self._page(http, 0)
+        moved |= head != first
+        if moved:
+            if not partial or not head["Data"]:
+                raise ValueError("news_pagination_changed")
+            # Offset pages are not a consistent cut. Keep the verified newest
+            # head and retry this archive window, even if the catalog grew.
+            rows = head["Data"]
+            sampled_pages.clear()
+            stop_page = start_page
+        if any(
+            not isinstance(row, dict) or not _ID.fullmatch(str(row.get("Id")))
+            for row in rows
+        ):
             raise ValueError("news_id_invalid")
+        by_id = {str(row["Id"]): row for row in rows}
+        if len(by_id) != len(rows):
+            raise ValueError("news_id_invalid")
+        head_ids = [str(row["Id"]) for row in head["Data"]]
+        recent_ids = list(by_id)[:RECENT_DETAILS]
+        coverage = None
+        if partial:
+            coverage = {
+                "ids": list(by_id),
+                "first_page": start_page,
+                "stop_page": stop_page,
+                "next_page": 1 if stop_page >= pages else stop_page,
+                "catalog_signature": _digest([head["TotalCount"], pages, head_ids]),
+                "page_count": pages,
+                "total_count": head["TotalCount"],
+            }
+            if len(head_ids) < RECENT_DETAILS:
+                # If the source serves short pages, keep the verified prefix
+                # in true page order. A moving head invalidates old offsets.
+                old = prior.get("coverage", {})
+                pages_by_index = (
+                    dict(old.get("recent_pages", {}))
+                    if old.get("catalog_signature") == coverage["catalog_signature"]
+                    else {}
+                )
+                pages_by_index.update(
+                    {
+                        k: [str(row["Id"]) for row in records]
+                        for k, records in sampled_pages.items()
+                    }
+                )
+                pages_by_index["0"] = head_ids
+                recent_ids = []
+                coverage["recent_pages"] = {}
+                for index in range(min(pages, RECENT_DETAILS)):
+                    ids = pages_by_index.get(str(index), ())[
+                        : RECENT_DETAILS - len(recent_ids)
+                    ]
+                    if not ids:
+                        break
+                    coverage["recent_pages"][str(index)] = ids
+                    recent_ids.extend(ids)
+        return by_id, head_ids, recent_ids, coverage
+
+    async def _read(self, http, *, known_ids=None, prior=None):
+        prior = prior or {}
+        if known_ids is None:
+            self._detail_cache.clear()
+        by_id, head_ids, recent_ids, coverage = await self._window(http, prior)
+        prior_coverage = prior.get("coverage", {})
+        known = set(known_ids or ())
+        baseline_ids = _baseline_ids(prior, known)
+        current_ids = dict.fromkeys(by_id)
+        if coverage:
+            initial_sweep = prior_coverage.get("initial_sweep", known_ids is None)
+            if initial_sweep:
+                historic = (
+                    set(by_id) if known_ids is None else set(by_id).difference(head_ids)
+                )
+                baseline_ids.update(historic - known)
+            sweep_ids = set(prior_coverage.get("sweep_ids", ())) | set(by_id)
+            wrapped = (
+                coverage["stop_page"] > coverage["first_page"]
+                and coverage["next_page"] == 1
+            )
+            # A moving head or a changed page count can shift an ID past an
+            # offset boundary. Only a stable, complete rotation can forget it.
+            stable = coverage["first_page"] == 1 or (
+                prior_coverage.get("catalog_signature") == coverage["catalog_signature"]
+                and prior_coverage.get("stable", False)
+            )
+            coverage["stable"] = stable and (
+                coverage["stop_page"] > coverage["first_page"]
+            )
+            complete_sweep = (
+                wrapped
+                and coverage["stable"]
+                and len(sweep_ids) == coverage["total_count"]
+            )
+            current_ids.update(
+                dict.fromkeys(
+                    key
+                    for key in (known_ids or ())
+                    if not complete_sweep or key in sweep_ids
+                )
+            )
+            coverage["sweep_ids"] = [] if wrapped else sorted(sweep_ids)
+            coverage["initial_sweep"] = initial_sweep and not complete_sweep
+        elif prior_coverage.get("initial_sweep"):
+            # A shrinking archive now fits one round. Its unseen old pages
+            # finish initialization silently, just as the partial windows did.
+            baseline_ids.update(set(by_id).difference(head_ids, known))
+        # Older checkpoints duplicated confirmed articles in a details map.
+        # Old failed checkpoints could contain only that map.
+        previous_rows = {item["id"]: item for item in prior.get("articles", ())}
+        previous_rows.update(prior.get("details", {}))
+        # Old snapshots kept counters for missing entries in a second map.
+        revisions = dict(prior.get("archived_revisions", prior.get("revisions", {})))
+        for key, item in previous_rows.items():
+            if item.get("version"):
+                revisions.setdefault(key, item)
+        recent = set(recent_ids)
         details = {
-            key: dict(value)
-            for key, value in prior.get("details", {}).items()
-            if key in by_id
+            key: item
+            for key, item in previous_rows.items()
+            if key in recent and item.get("detail_complete")
         }
-        # Shared, durable revision counters, not per-recipient counters. Retain
-        # compact entries even when an ID leaves the current archive window.
-        revisions = {
-            key: dict(value) for key, value in prior.get("revisions", {}).items()
-        }
-        for key, value in prior.get("details", {}).items():
-            if value.get("version") and key not in revisions:
-                revisions[key] = {"version": value["version"], "revision": 1}
+        notices = {}
         round_number = int(prior.get("poll_round", 0))
-        cursor = str(prior.get("refresh_cursor", ""))
+        cursors = dict(prior_coverage.get("detail_cursors", {}))
+        window = str(coverage["first_page"]) if coverage else ""
+        cursor = (
+            str(cursors.get(window, ""))
+            if coverage
+            else str(prior.get("refresh_cursor", ""))
+        )
         pending_new_ids = [
-            key for key in prior.get("pending_new_ids", ()) if key in by_id
+            key for key in prior.get("pending_new_ids", ()) if key in current_ids
         ]
         if known_ids is not None:
-            known = set(known_ids)
             pending_new_ids = list(
                 dict.fromkeys(
                     pending_new_ids
-                    + [news_id for news_id in by_id if news_id not in known]
+                    + [
+                        news_id
+                        for news_id in by_id
+                        if news_id not in known and news_id not in baseline_ids
+                    ]
                 )
             )
-            fresh = pending_new_ids
+            fresh = [key for key in pending_new_ids if key in by_id]
             changed = [
                 news_id
                 for news_id in by_id
@@ -677,11 +809,27 @@ class NewsCollector:
                 != self._list_signature(by_id[news_id])
             ]
             # Poll the current headlines every round, rotate the archive as well.
-            # A maximum scan costs 32 pages + one head check + 12 details,
-            # below the source's 60 RPM cap. Concurrency remains two.
+            # Each archive window resumes its own detail rotation after restart.
+            # Reserve one slot for it if fresh work persists between polls.
+            priority_limit = DETAIL_BUDGET - bool(
+                coverage and prior.get("pending_new_ids")
+            )
             priority = list(
                 dict.fromkeys(fresh + changed + list(by_id)[:HEAD_REFRESH])
-            )[:DETAIL_BUDGET]
+            )[:priority_limit]
+            missing_recent = [
+                key
+                for key in recent_ids
+                if key in by_id and key not in details and key not in priority
+            ]
+            # Fill missing headline details over successive polls, still
+            # reserving archive rotation slots when the source has older pages.
+            backfill_slots = (
+                DETAIL_BUDGET
+                - len(priority)
+                - (HEAD_REFRESH if len(current_ids) > RECENT_DETAILS else 0)
+            )
+            priority += missing_recent[: max(0, backfill_slots)]
             remaining = sorted((key for key in by_id if key not in priority), key=int)
             rotating = [
                 key for key in remaining if not cursor or int(key) > int(cursor)
@@ -708,38 +856,93 @@ class NewsCollector:
                     cached = article(detail["Data"])
                     cached["list_signature"] = self._list_signature(row)
                     self._detail_cache[cache_key] = dict(cached)
-                    while len(self._detail_cache) > MAX_ARTICLES:
+                    while len(self._detail_cache) > DETAIL_CACHE_LIMIT:
                         del self._detail_cache[next(iter(self._detail_cache))]
                 old_revision = revisions.get(news_id)
-                revision = (old_revision["revision"] if old_revision else 0) + (
+                revision = (old_revision.get("revision", 1) if old_revision else 0) + (
                     old_revision is None or old_revision["version"] != cached["version"]
                 )
                 revisions[news_id] = {
                     "version": cached["version"],
                     "revision": revision,
                 }
-                details[news_id] = {**cached, "revision": revision}
-                if len(revisions) > MAX_REMEMBERED:
-                    raise ValueError("news_backlog_limit")
+                updated = {**cached, "revision": revision}
+                if news_id in recent:
+                    old = details.get(news_id)
+                    if (
+                        old
+                        and old.get("detail_digest")
+                        and all(
+                            old.get(field) == value
+                            for field, value in updated.items()
+                            if field not in ("published", "list_signature")
+                        )
+                    ):
+                        updated["detail_digest"] = old["detail_digest"]
+                    details[news_id] = updated
+                elif news_id in fresh or (
+                    old_revision and old_revision["version"] != updated["version"]
+                ):
+                    # Preserve only this poll's card fields for an archive
+                    # event. Once evaluated, the outbox owns the pending card.
+                    notices[news_id] = {
+                        field: updated[field]
+                        for field in ("title", "category", "published", "summary")
+                    }
             pending_new_ids = [key for key in pending_new_ids if key not in selected]
             if selected_rotation:
                 cursor = selected_rotation[-1]
         # A list record (even if it happens to contain Content) is not proof of
         # a complete detail response. Only confirmed details establish versions.
-        result = [
-            details[key]
-            if key in details
-            else article(
-                {name: value for name, value in row.items() if name != "Content"}
-            )
-            for key, row in by_id.items()
-        ]
+        result = []
+        for key in current_ids:
+            if key in details:
+                item = details[key]
+                if not item.get("detail_digest"):
+                    item = {**item, "revision": revisions[key].get("revision", 1)}
+                    material = {
+                        field: value
+                        for field, value in item.items()
+                        if field not in ("published", "list_signature")
+                    }
+                    item["detail_digest"] = _digest(material)
+                result.append(item)
+            elif key in revisions:
+                entry = revisions[key]
+                result.append(
+                    {
+                        "id": key,
+                        "version": entry["version"],
+                        "revision": entry.get("revision", 1),
+                        **notices.get(key, {}),
+                    }
+                )
+            else:
+                result.append(
+                    {"id": key, "detail_complete": False, "version": None}
+                    if key in recent
+                    else {"id": key}
+                )
         self._detail_cache.clear()
+        if coverage:
+            cursors[window] = cursor
+            coverage["detail_cursors"] = {
+                page: value
+                for page, value in cursors.items()
+                if int(page) < coverage["page_count"]
+            }
+        baseline_ids.intersection_update(current_ids)
+        baseline_data = {}
+        if len(baseline_ids) > len(current_ids) // 2:
+            baseline_data["non_baseline_ids"] = sorted(
+                current_ids.keys() - baseline_ids
+            )
+        elif baseline_ids:
+            baseline_data["baseline_ids"] = sorted(baseline_ids)
         return {
             "articles": result,
-            "revisions": revisions,
-            "known_ids": list(by_id),
-            "details": details,
+            **({"coverage": coverage} if coverage else {}),
+            **baseline_data,
             "refresh_cursor": cursor,
             "poll_round": round_number + 1,
             "pending_new_ids": pending_new_ids,
@@ -754,86 +957,152 @@ class NewsCollector:
 
 class NewsEvaluator:
     def evaluate(self, subscription, observation, previous_state):
+        return self._evaluate(observation, previous_state, None, use_checkpoint=False)
+
+    def evaluate_checkpoint(
+        self, subscription, observation, previous_state, previous_observation
+    ):
+        return self._evaluate(
+            observation, previous_state, previous_observation, use_checkpoint=True
+        )
+
+    def _evaluate(
+        self, observation, previous_state, previous_observation, *, use_checkpoint
+    ):
         state = previous_state.value if previous_state is not None else None
-        if observation.completeness is not ObservationCompleteness.COMPLETE:
+        if observation.completeness is ObservationCompleteness.FAILED:
             return EvaluationDecision(state, False)
-        rows = list(observation.payload["articles"])
-        if state is None:
-            state = {
-                "seen": [row["id"] for row in rows],
-                "pending": [],
-                "schema": 3,
-                "latest": {},
-                "last_revisions": {},
-            }
-        seen = set(state["seen"])
+        latest = dict(state.get("latest", {})) if state else {}
+        last_revisions = dict(state.get("last_revisions", {})) if state else {}
+        seen = set(state.get("seen", ())) if state else set()
+        if (
+            state
+            and state.get("schema") in (4, 5)
+            and previous_observation is not None
+            and previous_observation.key == observation.key
+            and (
+                previous_observation.completeness is ObservationCompleteness.COMPLETE
+                or (
+                    previous_observation.completeness is ObservationCompleteness.PARTIAL
+                    and "coverage" in previous_observation.payload
+                )
+            )
+        ):
+            from_cursor = state["schema"] == 5
+            awaiting = set(state.get("awaiting", ()))
+            for row in previous_observation.payload["articles"]:
+                key = row["id"]
+                if from_cursor:
+                    if key not in awaiting:
+                        seen.add(key)
+                    if row.get("version"):
+                        last_revisions[key] = row.get("revision", 1)
+                if row.get("version") and row.get("revision", 1) == last_revisions.get(
+                    key
+                ):
+                    latest.setdefault(key, row)
+        if (
+            observation.completeness is not ObservationCompleteness.COMPLETE
+            and "coverage" not in observation.payload
+        ):
+            # A partial cursor cannot supply the last complete article on the
+            # next call. Preserve only the facts needed for that comparison.
+            if state and use_checkpoint and state.get("schema") in (4, 5):
+                state = {
+                    **state,
+                    "schema": 4,
+                    "seen": sorted(seen),
+                    "last_revisions": last_revisions,
+                    "latest": {
+                        key: self._comparison(row) for key, row in latest.items()
+                    },
+                }
+            return EvaluationDecision(state, False)
+        rows = observation.payload["articles"]
+        if state is None or (state.get("schema") == 5 and previous_observation is None):
+            seen.update(row["id"] for row in rows)
+            state = state or {"pending": [], "schema": 5}
         current_ids = {row["id"] for row in rows}
-        latest = {
-            key: dict(value)
-            for key, value in state.get("latest", {}).items()
-            if key in current_ids
-        }
-        last_revisions = dict(state.get("last_revisions", {}))
+        seen.update(_baseline_ids(observation.payload, current_ids))
+        latest = {key: value for key, value in latest.items() if key in current_ids}
         pending = [dict(item) for item in state["pending"]]
-        if state.get("schema") != 3:
+        if state.get("schema") not in (3, 4, 5):
             # Pending deliveries retain their original committed event identity.
             for item in pending:
                 if state.get("schema") != 2:
                     item["legacy_event"] = True
                 else:
                     item["legacy_hash_event"] = True
-        for row in rows:
-            item = dict(row)
+        queued = {
+            (item["id"], item["revision"], item["version"])
+            for item in pending
+            if not item.get("legacy_event") and not item.get("legacy_hash_event")
+        }
+        for item in rows:
             news_id, version = item["id"], item.get("version")
-            if (
-                not item.get("detail_complete")
-                or type(version) is not str
-                or not _HASH.fullmatch(version)
-            ):
+            if type(version) is not str or not _HASH.fullmatch(version):
                 continue
             old = latest.get(news_id)
             revision = item.get("revision", 1)
             if type(revision) is not int or revision < 1:
                 raise ValueError("news_revision_invalid")
-            item["revision"] = revision
             previous_revision = last_revisions.get(news_id)
             is_new = news_id not in seen
-            migrated_change = (
-                state.get("schema") == 2
+            version_changed = (
+                (state.get("schema") == 2 or use_checkpoint)
                 and old is not None
                 and old.get("version") is not None
                 and old.get("version") != version
             )
-            if (
+            identity = (news_id, revision, version)
+            if identity not in queued and (
                 is_new
-                or migrated_change
+                or version_changed
                 or (previous_revision is not None and revision > previous_revision)
             ):
                 event_item = {
-                    key: value
-                    for key, value in item.items()
-                    if key not in ("body_snapshot", "list_signature")
+                    key: item[key]
+                    for key in (
+                        "id",
+                        "version",
+                        "title",
+                        "category",
+                        "published",
+                        "summary",
+                    )
+                    if key in item
                 }
+                event_item["revision"] = revision
+                if "title" not in event_item:
+                    # A paused subscription can outlive the one-poll notice
+                    # for an archive revision. Its verified ID still links to
+                    # the original; unavailable display fields stay explicit.
+                    event_item.update(
+                        title=f"官网新闻 {news_id}",
+                        category="未知",
+                        published="发布时间未保留",
+                        summary="请查看官方原文。",
+                    )
                 if not is_new:
                     event_item["change_summary"] = (
                         change_excerpt(old, item)
                         if old is not None
+                        and "body_hash" in old
+                        and item.get("detail_complete")
                         else "文章内容已有修改，旧正文不在当前保留范围内，请查看原文。"
                     )
                 pending.append(event_item)
+                queued.add(identity)
             # A known legacy/baseline ID with no body is learned silently.
             seen.add(news_id)
             # Migrated IDs adopt the shared collector revision; only an actual
             # hash change emits. Stale observations cannot roll back the baseline.
-            if previous_revision is None or revision >= previous_revision:
+            if not use_checkpoint and (
+                previous_revision is None or revision >= previous_revision
+            ):
                 last_revisions[news_id] = revision
-                latest[news_id] = item
-        if (
-            len(seen) > MAX_REMEMBERED
-            or len(last_revisions) > MAX_REMEMBERED
-            or len(pending) > MAX_ARTICLES
-        ):
-            raise ValueError("news_backlog_limit")
+                if item.get("detail_complete"):
+                    latest[news_id] = item
         selected, pending = pending[:3], pending[3:]
         events = []
         for item in selected:
@@ -851,17 +1120,42 @@ class NewsEvaluator:
                     PublicEventContribution(COMPOSER, item["id"] + ":" + digest, item),
                 )
             )
-        return EvaluationDecision(
-            {
-                "schema": 3,
-                "seen": sorted(seen),
-                "latest": latest,
-                "last_revisions": last_revisions,
+        if use_checkpoint:
+            # The scheduler commits the exact observation and this queue
+            # together. Only newly discovered IDs still waiting for their
+            # first detail differ from the seen set derivable from that cursor.
+            next_state = {"schema": 5, "pending": pending}
+            awaiting = current_ids - seen
+            if awaiting:
+                next_state["awaiting"] = sorted(awaiting)
+        else:
+            next_state = {
+                "schema": 4,
+                "seen": sorted(seen & current_ids),
+                "latest": {key: self._comparison(row) for key, row in latest.items()},
+                "last_revisions": {
+                    key: revision
+                    for key, revision in last_revisions.items()
+                    if key in current_ids
+                },
                 "pending": pending,
-            },
-            False,
-            events=tuple(events),
-        )
+            }
+        return EvaluationDecision(next_state, False, events=tuple(events))
+
+    @staticmethod
+    def _comparison(row):
+        return {
+            key: row[key]
+            for key in (
+                "title",
+                "category",
+                "body_hash",
+                "resources_hash",
+                "body_snapshot",
+                "version",
+            )
+            if key in row
+        }
 
 
 class NewsComposer:

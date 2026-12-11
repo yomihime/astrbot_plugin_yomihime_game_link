@@ -34,6 +34,7 @@
 /yomihime_game_link_sdk -export-ignore
 
 /modules/* export-ignore
+/modules/snapshot_formats.py -export-ignore
 /modules/ff14 -export-ignore
 /modules/ff14/pages/* export-ignore
 /modules/ff14/pages/dist -export-ignore
@@ -44,6 +45,7 @@
 /scripts/admin_credentials.py -export-ignore
 /scripts/configure_source_credentials.py -export-ignore
 /scripts/migrate_private_storage.py -export-ignore
+/scripts/compact_legacy_database.py -export-ignore
 
 # Preserve upstream license text, including its original trailing blank lines.
 /pages/00-game-link/licenses/*.txt whitespace=-blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol

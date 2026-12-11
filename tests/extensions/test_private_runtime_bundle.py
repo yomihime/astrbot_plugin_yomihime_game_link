@@ -12,9 +12,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ygl_test_subject.extensions import runtime_bundle
 from ygl_test_subject.extensions.hot_update_protocol import payload_digest
-from ygl_test_subject.extensions.runtime_bundle import (
+
+from tests.fixtures import legacy_runtime_bundle as runtime_bundle
+from tests.fixtures.legacy_runtime_bundle import (
     RuntimeBundleError,
     RuntimeBundleStore,
 )

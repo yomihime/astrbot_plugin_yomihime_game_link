@@ -69,7 +69,7 @@ class AlphaReleaseTests(unittest.TestCase):
         )
         self.assertNotIn("migration", descriptor)
         schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(schema), {"web_public_origin"})
+        self.assertEqual(set(schema), {"web_public_origin", "cleanup_legacy_cache"})
         runtime = (ROOT / "adapters/astrbot/runtime.py").read_text(encoding="utf-8")
         self.assertNotIn("load_prepared_input", runtime)
         self.assertNotIn("ordinary_migration", runtime)

@@ -304,8 +304,6 @@ class JobsService:
     async def submit(self, caller, request):
         check = self._caller_check(caller)
         check()
-        await self.repository.expire(_now())
-        check()
         if type(request) is not JobRequest:
             raise JobError("invalid_job_request")
         descriptor = self._descriptor(caller.module_id, _text(request.handler_id))
@@ -472,13 +470,15 @@ class JobsService:
         if self._started:
             return
         await self.repository.recover(_now())
-        await self.repository.expire(_now())
         self._started = True
         self._driver = asyncio.create_task(self._drive(), name="ygl:jobs-driver")
         self._wake.set()
 
     def notify_changed(self):
         self._wake.set()
+
+    async def prune_expired(self):
+        return await self.repository.prune_expired(_now())
 
     def _busy_jobs(self):
         # A cancelled supervisor can finish before its resistant handler.
@@ -494,7 +494,6 @@ class JobsService:
         while not self._closed:
             await self._wake.wait()
             self._wake.clear()
-            await self.repository.expire(_now())
             if self._draining_modules:
                 candidates = await self.repository.queued(
                     self.max_running, exclude_modules=tuple(self._draining_modules)
@@ -543,6 +542,9 @@ class JobsService:
                         await self.repository.reject_queued(
                             candidate["job_id"], code, _now()
                         )
+                        # A full page can consist entirely of obsolete jobs.
+                        # No running claim would otherwise wake the next page.
+                        self._wake.set()
 
     def _claim_done(self, row, record, task):
         if self._claims.get(row["job_id"]) is record:
@@ -1075,6 +1077,7 @@ class _Control:
                 content,
                 visibility=CacheVisibility.USER,
                 cache_class=ResourceCacheClass.OUTPUT,
+                purpose="jobs",
             )
             entries.append(
                 {

@@ -36,7 +36,7 @@ parser.add_argument(
 )
 parser.add_argument("--dlc-zip", required=True, type=Path)
 parser.add_argument("--test-signing-key", required=True, type=Path)
-parser.add_argument("--approved-fallback", action="store_true")
+parser.add_argument("--previously-approved", action="store_true")
 parser.add_argument("--only-unsigned", action="store_true")
 args = parser.parse_args()
 dlc_zip = args.dlc_zip.resolve(strict=True)
@@ -483,7 +483,7 @@ async def main():
                     "expected_revision": 0,
                 },
             )
-            if args.approved_fallback:
+            if args.previously_approved:
                 initial_plan = await admin(
                     "inspect", {"core_epoch": epoch, "package_id": "steam_dlc"}
                 )
@@ -544,39 +544,18 @@ async def main():
             plan = await admin(
                 "inspect", {"core_epoch": epoch, "package_id": "steam_dlc"}
             )
-            if args.approved_fallback:
+            if args.previously_approved:
                 manager = owner()._runtime._independent_packages
-                await eventually(
-                    lambda: (p := manager.packages.get("steam_dlc")) is not None
-                    and p.active
-                    and p.fallback
-                    and p.published
+                await eventually(lambda: "steam_dlc" not in manager.packages)
+                plan = await admin(
+                    "inspect", {"core_epoch": epoch, "package_id": "steam_dlc"}
                 )
-                stable = []
-                for _ in range(2):
-                    plan = await admin(
-                        "inspect", {"core_epoch": epoch, "package_id": "steam_dlc"}
-                    )
-                    assert (
-                        plan["running_version"] == "0.3.0"
-                        and plan["state"] == "fallback"
-                    ), plan
-                    stable.append(
-                        {
-                            k: plan[k]
-                            for k in (
-                                "state",
-                                "running_version",
-                                "running_digest",
-                                "grant_revision",
-                                "artifact_revision",
-                            )
-                        }
-                    )
-                assert stable[0] == stable[1]
+                assert (
+                    plan["running_version"] is None
+                    and plan["reason_code"] == "approval_required"
+                ), plan
                 record(
-                    "approved_signed_last_good_fallback_stable_before_fresh_unsigned_approval",
-                    snapshots=stable,
+                    "new_unsigned_install_waits_for_fresh_approval_and_never_executes_old_code"
                 )
                 result["trace_next_approval"] = True
             await admin(

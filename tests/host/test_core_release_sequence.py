@@ -7,6 +7,7 @@ import base64
 import hashlib
 import importlib
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
@@ -16,17 +17,20 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from ygl_test_subject.bootstrap.loader import (
-    ArtifactCache,
-    CoreGeneration,
     validate_core_release,
 )
+from ygl_test_subject.bootstrap.release_heads import migrate_release_heads
 from ygl_test_subject.extensions.hot_update_protocol import payload_digest
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleError
+from ygl_test_subject.extensions.installed_release import InstalledRelease
+from ygl_test_subject.extensions.release_limits import RuntimeBundleError
+
+from tests.fixtures.legacy_artifact_cache import ArtifactCache
+from tests.fixtures.legacy_artifact_cache import LegacyCoreGeneration as CoreGeneration
 
 
 def sha(data):
@@ -204,6 +208,39 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
                 await instance._start_generation()
             generation.assert_not_called()
         self.assertEqual(instance._state, "failed")
+
+    def test_host_registration_accepts_a_parent_alias_and_keeps_exact_metadata(self):
+        instance = self.shell()
+        root = instance._plugin_root = self.install(2, ordinary=True)
+        identity = {"author": "yomihime", "name": "astrbot_plugin_yomihime_game_link"}
+        alias = root / ".."
+        registered = SimpleNamespace(
+            activated=True,
+            **identity,
+            version="v0.2.2",
+            star_cls=instance,
+            root_dir_name=root.name,
+            module=SimpleNamespace(__file__=str(alias / root.name / "main.py")),
+        )
+        instance._host_context = SimpleNamespace(get_all_stars=lambda: [registered])
+        guard = instance._host_installation_guard(identity, "0.2.2")
+        with patch.object(
+            Path, "resolve", side_effect=AssertionError("hot-path disk access")
+        ):
+            self.assertTrue(guard())
+            registered.module.__file__ = str(root / "replacement.py")
+            self.assertFalse(guard())
+
+    def test_control_endpoint_waits_for_host_page_publication(self):
+        shell = self.shell()
+        endpoint = object()
+        shell._runtime = SimpleNamespace(ready=True, _control_endpoint=endpoint)
+        shell._state = "initializing"
+        self.assertIsNone(shell.get_ygl_endpoint_v1())
+        shell._state = "active"
+        self.assertIs(shell.get_ygl_endpoint_v1(), endpoint)
+        shell._stopping = True
+        self.assertIsNone(shell.get_ygl_endpoint_v1())
 
     async def ordinary_runtime(self, *, lose_during_migration=False):
         from tests.extensions.test_private_runtime_bundle import _release, _write
@@ -562,7 +599,7 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
             return real_replace(source, target)
 
         with patch(
-            "ygl_test_subject.bootstrap.artifact_cache.os.replace",
+            "tests.fixtures.legacy_artifact_cache.os.replace",
             side_effect=fail_pins,
         ):
             with self.assertRaisesRegex(OSError, "metadata replace failure"):
@@ -583,20 +620,16 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.cache.root / orphan_key).is_dir())
         unadmitted = self.cache.store.capture(candidate, json.loads(raw), kind="core")
         self.bundles.append(unadmitted)
-        instance = self.shell()
-        with patch.object(unadmitted, "mount_core") as mount:
-            with self.assertRaisesRegex(RuntimeBundleError, "core_admission_missing"):
-                await instance._run_candidate(
-                    self.cache, unadmitted, orphan_key, fallback=False
-                )
-            mount.assert_not_called()
+        with self.assertRaisesRegex(RuntimeBundleError, "core_admission_missing"):
+            self.cache.check_core_admission(unadmitted)
         unadmitted.release()
         fallback.release()
         old.release()
         self.cache.close()
 
         script = """import asyncio,sys,tests
-from ygl_test_subject.bootstrap.loader import ArtifactCache,validate_core_release
+from tests.fixtures.legacy_artifact_cache import ArtifactCache
+from ygl_test_subject.bootstrap.loader import validate_core_release
 async def run():
     cache=ArtifactCache(sys.argv[1])
     async def validate(raw,sig,bundle): return validate_core_release(raw,sig,bundle)
@@ -647,7 +680,7 @@ asyncio.run(run())
         installation = self.install(2)
         key = sha((installation / "release.json").read_bytes())
         with patch(
-            "ygl_test_subject.bootstrap.artifact_cache.os.replace",
+            "tests.fixtures.legacy_artifact_cache.os.replace",
             side_effect=OSError("injected initial ledger failure"),
         ):
             with self.assertRaisesRegex(OSError, "initial ledger failure"):
@@ -672,7 +705,7 @@ asyncio.run(run())
             return real_replace(source, target)
 
         with patch(
-            "ygl_test_subject.bootstrap.artifact_cache.os.replace",
+            "tests.fixtures.legacy_artifact_cache.os.replace",
             side_effect=fail_nonempty_head,
         ):
             with self.assertRaisesRegex(OSError, "first head failure"):
@@ -693,7 +726,8 @@ asyncio.run(run())
         self.cache.publish("ygl_core", key)
         lower = self.install(1)
         script = """import asyncio,sys,tests
-from ygl_test_subject.bootstrap.loader import ArtifactCache,validate_core_release
+from tests.fixtures.legacy_artifact_cache import ArtifactCache
+from ygl_test_subject.bootstrap.loader import validate_core_release
 async def run():
     cache=None
     try:
@@ -732,60 +766,331 @@ asyncio.run(run())
                 return lambda *args, **kwargs: lambda callback: callback
 
         star = types.ModuleType("astrbot.api.star")
-        star.Star = type("Star", (), {})
+        star.Star = type("Star", (), {"terminate": AsyncMock()})
         star.register = lambda *args, **kwargs: lambda cls: cls
+        api = types.ModuleType("astrbot.api")
+        api.logger = logging.getLogger("test.astrbot.plugin.game_link")
         event = types.ModuleType("astrbot.api.event")
         event.AstrMessageEvent, event.filter = object, Filters()
         with patch.dict(
-            sys.modules, {"astrbot.api.star": star, "astrbot.api.event": event}
+            sys.modules,
+            {"astrbot.api": api, "astrbot.api.star": star, "astrbot.api.event": event},
         ):
             sys.modules.pop("ygl_test_subject.main", None)
             module = importlib.import_module("ygl_test_subject.main")
         self.addCleanup(sys.modules.pop, "ygl_test_subject.main", None)
+        self.shell_module = module
         instance = module.YomihimeGameLink.__new__(module.YomihimeGameLink)
         instance._host_context, instance._data_root = self.context, self.data
         instance._stopping, instance._host_config = False, None
+        instance._state = "initializing"
         instance._generation = instance._runtime = None
         instance._pages = instance._admin_pages = None
         return instance
 
-    async def test_actual_thin_shell_rejects_missing_and_stale_before_mount(self):
-        installation = self.install(2)
-        raw = (installation / "release.json").read_bytes()
-        unadmitted = self.cache.store.capture(
-            installation, json.loads(raw), kind="core"
-        )
-        self.bundles.append(unadmitted)
-        instance = self.shell()
-        with patch.object(unadmitted, "mount_core") as mount:
-            with self.assertRaisesRegex(RuntimeBundleError, "core_admission_missing"):
-                await instance._run_candidate(
-                    self.cache, unadmitted, sha(raw), fallback=False
+    async def test_start_failure_logged_before_failed_cleanup_keeps_owner(self):
+        from ygl_test_subject.bootstrap.coordinator import CoordinatorKernelV1
+        from ygl_test_subject.bootstrap.loader import CoreGeneration as RealGeneration
+
+        shell = self.registered(self.install(1, ordinary=True))
+        kernel = CoordinatorKernelV1()
+        cause = sqlite3.OperationalError("private raw SQL")
+        cause.sqlite_errorname = "SQLITE_FULL"
+        failure = RuntimeError("private raw path")
+        failure.__cause__ = cause
+        failure.code = "private_arbitrary_code"
+        cleanup_entered = asyncio.Event()
+        settle = asyncio.Event()
+        observe_quiet = kernel.await_quiet
+
+        async def observe_once(*args):
+            if waits.await_count != 1:
+                self.fail("startup retried the terminal cleanup task")
+            return await observe_quiet(*args)
+
+        async def fail_cleanup(generation):
+            cleanup_entered.set()
+            await settle.wait()
+            raise OSError("private cleanup detail")
+
+        with (
+            patch(
+                "ygl_test_subject.bootstrap.loader.get_coordinator", return_value=kernel
+            ),
+            patch("ygl_test_subject.bootstrap.coordinator.RuntimeOwnerLock") as lock,
+            patch.object(
+                InstalledRelease, "require_current_metadata", side_effect=failure
+            ),
+            patch.object(RealGeneration, "_cleanup", fail_cleanup),
+            patch.object(kernel, "await_quiet", side_effect=observe_once) as waits,
+            self.assertLogs("test.astrbot.plugin.game_link", "INFO") as logs,
+        ):
+            startup = asyncio.create_task(shell._start_generation())
+            try:
+                await asyncio.wait_for(cleanup_entered.wait(), 3)
+                self.assertEqual(shell._state, "failed")
+                error_logs = [line for line in logs.output if line.startswith("ERROR")]
+                self.assertEqual(len(error_logs), 1)
+                self.assertIn("核对安装清单", error_logs[0])
+                self.assertIn(
+                    "type=RuntimeError cause=OperationalError sqlite_errorname=SQLITE_FULL",
+                    error_logs[0],
                 )
+            finally:
+                settle.set()
+                with self.assertRaises(RuntimeError) as raised:
+                    await asyncio.wait_for(startup, 3)
+            self.assertIs(raised.exception, failure)
+            waits.assert_awaited_once()
+            self.assertEqual(waits.await_args.args[-1], 0.25)
+            generation = shell._generation
+            record = kernel._record(generation.scope)
+            self.assertTrue(record.fenced)
+            self.assertIs(record.cleanup, generation.cleanup_task)
+            self.assertIsInstance(record.cleanup.exception(), OSError)
+            blocked = await kernel.acquire_core(
+                generation.scope, object(), record.epoch, "a" * 64
+            )
+            self.assertEqual(blocked["state"], "parked")
+            lock.return_value.close.assert_not_called()
+        self.assertNotIn("private", " ".join(logs.output))
+
+    async def test_parked_logs_once_and_owner_rejection_exposes_only_safe_reason(self):
+        for reason in ("data_dir_busy", "private_raw_path"):
+            with self.subTest(reason=reason):
+                shell = self.registered(self.install(1, ordinary=True))
+                with (
+                    patch("ygl_test_subject.main.CoreGeneration") as factory,
+                    patch(
+                        "ygl_test_subject.main.asyncio.sleep", new_callable=AsyncMock
+                    ),
+                    self.assertLogs("test.astrbot.plugin.game_link", "INFO") as logs,
+                ):
+                    generation = factory.return_value
+                    generation.receipt = None
+                    generation.acquire = AsyncMock(
+                        side_effect=[
+                            {"state": "parked"},
+                            {"state": "parked"},
+                            {
+                                "state": "rejected",
+                                "error": reason,
+                                "owner_token": "private_token",
+                            },
+                        ]
+                    )
+                    with self.assertRaisesRegex(RuntimeError, "core_owner_rejected"):
+                        await shell._start_generation()
+                lines = "\n".join(logs.output)
+                self.assertEqual(lines.count("等待上一代"), 1)
+                self.assertEqual(
+                    lines.count("data_dir_busy"), int(reason == "data_dir_busy")
+                )
+                self.assertNotIn("private", lines)
+
+    def test_startup_diagnostics_filters_winerror_sqlite_and_suppressed_context(self):
+        self.shell()
+        details = self.shell_module._startup_error_details
+        win_failure = OSError("sensitive path")
+        win_failure.winerror = 5
+        self.assertEqual(details(win_failure), "type=OSError winerror=5")
+        sqlite_failure = sqlite3.OperationalError("sensitive SQL")
+        sqlite_failure.sqlite_errorname = "SQLITE_PRIVATE_SECRET"
+        sqlite_failure.__context__ = win_failure
+        self.assertEqual(
+            details(sqlite_failure), "type=OperationalError cause=OSError winerror=5"
+        )
+        sqlite_failure.__suppress_context__ = True
+        self.assertEqual(details(sqlite_failure), "type=OperationalError")
+
+    def test_startup_failure_origin_picks_last_plugin_cause_frame(self):
+        self.shell()
+        namespace = "_ygl_runtime_test"
+        external = {"__name__": namespace + ".packages.p_other.external"}
+        exec(
+            compile(
+                "def run():\n    raise OSError('private text')", "private/path", "exec"
+            ),
+            external,
+        )
+        core = {
+            "__name__": namespace + ".features.storage",
+            "external": external["run"],
+        }
+        exec(compile("def start():\n    external()", "private/path", "exec"), core)
+        try:
+            core["start"]()
+        except OSError as cause:
+            failure = RuntimeError("private SQL")
+            failure.__cause__ = cause
+            self.assertEqual(
+                self.shell_module._startup_error_details(failure, namespace),
+                "type=RuntimeError cause=OSError cause_at=storage.start:2",
+            )
+
+    def test_readonly_startup_facts_limit_types_names_and_ranges(self):
+        self.shell()
+        details = self.shell_module._startup_error_details
+        failure = sqlite3.OperationalError("UPDATE private_data")
+        failure.sqlite_errorcode = sqlite3.SQLITE_READONLY_DIRECTORY
+        failure.sqlite_errorname = "SQLITE_READONLY_DIRECTORY"
+        failure.ygl_readonly_facts = {
+            "db_file": "runtime.sqlite3",
+            "storage_layout": "legacy_review_required",
+            "db_bytes": 2**63 - 1,
+            "win_readonly": False,
+            "query_only": 0,
+            "win_db_write": 5,
+            "win_dir_add_file": None,
+            "journal_readonly": None,
+            "win_journal_write": -1,
+            "wal_readonly": True,
+            "win_wal_write": 5,
+            "shm_readonly": False,
+            "win_shm_write": 0,
+            "absolute_path": "secret",
+        }
+        wrapper = RuntimeError("secret")
+        wrapper.__cause__ = failure
+        self.assertEqual(
+            details(wrapper),
+            "type=RuntimeError cause=OperationalError sqlite_errorname=SQLITE_READONLY_DIRECTORY "
+            "db_file=runtime.sqlite3 storage_layout=legacy_review_required db_bytes=9223372036854775807 "
+            "win_readonly=False query_only=0 win_db_write=5 win_dir_add_file=unknown "
+            "win_journal_write=-1 wal_readonly=True win_wal_write=5 shm_readonly=False win_shm_write=0",
+        )
+        failure.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        self.assertNotIn("db_file", details(wrapper))
+        failure.sqlite_errorcode = sqlite3.SQLITE_READONLY
+        failure.ygl_readonly_facts.update(
+            db_file="/secret/runtime.sqlite3",
+            storage_layout="secret",
+            db_bytes=-1,
+            win_readonly=1,
+            query_only=True,
+            win_db_write="secret",
+            win_dir_add_file=2**32,
+            journal_readonly="secret",
+            win_journal_write=-2,
+            wal_readonly=1,
+            win_wal_write=2**32,
+            shm_readonly=0,
+            win_shm_write=False,
+        )
+        self.assertEqual(
+            details(wrapper),
+            "type=RuntimeError cause=OperationalError sqlite_errorname=SQLITE_READONLY_DIRECTORY",
+        )
+
+    async def test_page_close_gate_blocks_successor_and_closes_both_pages_once(self):
+        from ygl_test_subject.bootstrap.coordinator import CoordinatorKernelV1
+
+        for path in ("startup", "unload", "installation_lost", "clean_unload"):
+            with self.subTest(path=path):
+                shell = self.registered(self.install(1, ordinary=True))
+                kernel = CoordinatorKernelV1()
+                runtime = Mock(
+                    ready=True,
+                    initialize=AsyncMock(),
+                    cleanup_until_quiet=AsyncMock(),
+                    fence_durable_owner=AsyncMock(),
+                )
+                public, admin = Mock(), Mock()
+                if path == "startup":
+                    admin.register.side_effect = RuntimeError("failed to register")
+                if path != "clean_unload":
+                    broken = admin if path == "unload" else public
+                    broken.close.side_effect = RuntimeError("failed to close")
+                module = SimpleNamespace(
+                    AstrBotRuntime=Mock(return_value=runtime),
+                    PublicPages=Mock(return_value=public),
+                    AdminPages=Mock(return_value=admin),
+                )
+                with (
+                    patch(
+                        "ygl_test_subject.bootstrap.loader.get_coordinator",
+                        return_value=kernel,
+                    ),
+                    patch(
+                        "ygl_test_subject.bootstrap.coordinator.RuntimeOwnerLock"
+                    ) as lock,
+                    patch.object(
+                        self.shell_module.importlib,
+                        "import_module",
+                        return_value=module,
+                    ),
+                ):
+                    if path == "startup":
+                        with self.assertRaisesRegex(RuntimeError, "failed to register"):
+                            await shell._start_generation()
+                    else:
+                        await shell._start_generation()
+                        self.assertEqual(shell._state, "active")
+                    generation = shell._generation
+                    if path == "installation_lost":
+                        shell._host_context.get_all_stars = lambda: []
+                        self.assertFalse(generation.installation_current())
+                        await asyncio.sleep(0)
+                        await generation.cleanup_task
+                    if path != "startup":
+                        await shell.terminate()
+                    public.close.assert_called_once_with()
+                    admin.close.assert_called_once_with()
+                    runtime.sync_fence.assert_called_once_with()
+                    if path == "clean_unload":
+                        self.assertTrue(generation._released)
+                        lock.return_value.close.assert_called_once_with()
+                    else:
+                        record = kernel._record(generation.scope)
+                        self.assertTrue(record.close_failed)
+                        self.assertFalse(generation._released)
+                        self.assertIsNone(record.cleanup.exception())
+                        result = await kernel.acquire_core(
+                            generation.scope, object(), record.epoch, "a" * 64
+                        )
+                        self.assertEqual(result["state"], "parked")
+                        lock.return_value.close.assert_not_called()
+
+    def registered(self, installation):
+        instance = self.shell()
+        instance._plugin_root = installation
+        doc = json.loads((installation / "release.json").read_bytes())
+        registration = SimpleNamespace(
+            activated=True,
+            **doc["plugin_id"],
+            star_cls=instance,
+            module=SimpleNamespace(__file__=str(installation / "main.py")),
+            version=doc["release"],
+            root_dir_name=installation.name,
+        )
+        instance._host_context = SimpleNamespace(get_all_stars=lambda: [registration])
+        return instance
+
+    async def test_signed_entry_rejects_changed_bytes_before_import(self):
+        installation = self.install(2)
+        shell = self.registered(installation)
+        (installation / "requirements.txt").write_bytes(b"extra")
+        with patch.object(InstalledRelease, "mount_core") as mount:
+            with self.assertRaises(RuntimeBundleError):
+                await shell._start_generation()
             mount.assert_not_called()
-        stale, key = await self.capture(installation)
-        await self.capture(self.install(3))
-        with patch.object(stale, "mount_core") as mount:
-            with self.assertRaisesRegex(
-                RuntimeBundleError, "core_release_sequence_rejected"
-            ):
-                await instance._run_candidate(self.cache, stale, key, fallback=False)
-            mount.assert_not_called()
+        self.assertEqual(shell._state, "failed")
+        self.assertIsNone(shell._runtime)
 
     async def test_actual_native_entry_rejects_external_downgrade_and_collision(self):
-        await self.capture(self.install(2))
+        old, digest = await self.capture(self.install(2))
+        self.cache.publish("ygl_core", digest)
+        old.release()
+        self.cache.close()
         for installation in (self.install(1), self.install(2, "collision")):
-            instance = self.shell()
-            instance._plugin_root = installation
-            with patch("ygl_test_subject.main.CoreGeneration") as generation:
-                with self.assertRaisesRegex(
-                    RuntimeBundleError, "core_release_sequence_rejected"
-                ):
+            instance = self.registered(installation)
+            with patch.object(InstalledRelease, "mount_core") as mount:
+                with self.assertRaisesRegex(RuntimeBundleError, "core_release_replay"):
                     await instance._start_generation()
-                generation.assert_not_called()
+                mount.assert_not_called()
             self.assertEqual(instance._state, "failed")
         self.assertEqual(
-            next(iter(self.cache.release_heads.values()))["release_sequence"], 2
+            next(iter(migrate_release_heads(self.data).values()))["release_sequence"], 2
         )
 
     async def test_actual_shell_compatible_forward_sequence_runs_without_restart(self):
@@ -815,25 +1120,23 @@ asyncio.run(run())
             def close(self):
                 pass
 
-        instance = self.shell()
+        self.cache.close()
         for sequence in (2, 3):
-            if sequence == 3:
-                self.cache = self.new_cache()
-            bundle, key = await self.capture(self.install(sequence))
+            instance = self.registered(self.install(sequence))
             with patch(
                 "ygl_test_subject.main.importlib.import_module",
                 return_value=SimpleNamespace(
                     AstrBotRuntime=Runtime, PublicPages=Pages, AdminPages=Pages
                 ),
             ):
-                await instance._run_candidate(self.cache, bundle, key, fallback=False)
+                await instance._start_generation()
             self.generations.append(instance._generation)
             self.assertEqual(instance._state, "active")
             self.assertEqual(instance._running_version, f"0.2.{sequence}")
             self.assertTrue(instance._runtime.ready)
             self.assertEqual((await instance._generation.terminate())["state"], "quiet")
         self.assertEqual(
-            next(iter(self.cache.release_heads.values()))["release_sequence"], 3
+            next(iter(migrate_release_heads(self.data).values()))["release_sequence"], 3
         )
 
 

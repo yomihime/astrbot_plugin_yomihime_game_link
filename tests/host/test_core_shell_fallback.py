@@ -4,6 +4,7 @@ import base64
 import hashlib
 import importlib
 import json
+import logging
 import sqlite3
 import sys
 import tempfile
@@ -47,12 +48,18 @@ class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
             star_module.Star = Star
             star_module.register = lambda *args, **kwargs: lambda cls: cls
             star_module.StarTools = SimpleNamespace(get_data_dir=lambda name: data)
+            api_module = types.ModuleType("astrbot.api")
+            api_module.logger = logging.getLogger("test.astrbot.plugin.game_link")
             event_module = types.ModuleType("astrbot.api.event")
             event_module.AstrMessageEvent = object
             event_module.filter = Filters()
             with patch.dict(
                 sys.modules,
-                {"astrbot.api.star": star_module, "astrbot.api.event": event_module},
+                {
+                    "astrbot.api": api_module,
+                    "astrbot.api.star": star_module,
+                    "astrbot.api.event": event_module,
+                },
             ):
                 sys.modules.pop("ygl_test_subject.main", None)
                 shell = importlib.import_module("ygl_test_subject.main")

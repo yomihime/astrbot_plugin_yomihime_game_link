@@ -349,19 +349,26 @@ class BackgroundTimeout15Tests(unittest.IsolatedAsyncioTestCase):
         )
         return fixture
 
+    async def failure_count(self, fixture):
+        return await fixture.database.executor.run_read(
+            lambda unit: unit.execute(
+                "SELECT sum(failure_count) FROM b04_collection_jobs"
+            ).fetchone()[0]
+        )
+
     async def rows(self, fixture):
         return await fixture.database.executor.run_read(
             lambda unit: (
                 tuple(
                     tuple(r)
                     for r in unit.execute(
-                        "SELECT observation_id,completeness FROM b04_observations ORDER BY observation_id"
+                        "SELECT snapshot_id,completeness FROM collection_snapshots ORDER BY snapshot_id"
                     )
                 ),
                 tuple(
                     r[0]
                     for r in unit.execute(
-                        "SELECT observation_id FROM b04_collection_jobs ORDER BY job_key"
+                        "SELECT current_snapshot_id FROM b04_collection_jobs ORDER BY job_key"
                     )
                 ),
                 unit.execute(
@@ -505,18 +512,11 @@ class BackgroundTimeout15Tests(unittest.IsolatedAsyncioTestCase):
                             release.set()
                             await cancel_task(task)
                     observations, pointers, active = await self.rows(fixture)
-                    self.assertFalse(
-                        any(state != "failed" for _, state in observations)
-                    )
+                    self.assertEqual(observations, ())
                     self.assertTrue(all(value is None for value in pointers))
-                    if mode == "deadline":
-                        self.assertEqual(
-                            len(observations),
-                            1,
-                            "safe failure bookkeeping may persist under live lease",
-                        )
-                    else:
-                        self.assertEqual(observations, ())
+                    self.assertEqual(
+                        await self.failure_count(fixture), int(mode == "deadline")
+                    )
                     self.assertEqual(active, 0)
                     self.assertEqual(fixture.database.executor._outstanding, 0)
                     self.assertFalse(fixture.scheduler._active)
@@ -558,7 +558,8 @@ class BackgroundTimeout15Tests(unittest.IsolatedAsyncioTestCase):
         result = await fixture.scheduler.run_due_job((await fixture.candidates())[0])
         self.assertTrue(result.failed)
         self.assertEqual(fixture.collector.calls, 0)
-        self.assertEqual((await self.rows(fixture))[0][0][1], "failed")
+        self.assertEqual((await self.rows(fixture))[0], ())
+        self.assertEqual(await self.failure_count(fixture), 1)
         (trace,) = diagnostics.snapshot()["attempts"]
         self.assertEqual(trace["core_failure_code"], "core_deadline")
         self.assertEqual(
@@ -625,7 +626,7 @@ class BackgroundTimeout15Tests(unittest.IsolatedAsyncioTestCase):
 
                 def commit(unit):
                     failed = unit.execute(
-                        "SELECT COUNT(*) FROM b04_observations WHERE completeness='failed'"
+                        "SELECT COUNT(*) FROM b04_collection_jobs WHERE failure_count>0"
                     ).fetchone()[0]
                     if failed and not intercepted:
                         intercepted.append(True)
@@ -655,9 +656,10 @@ class BackgroundTimeout15Tests(unittest.IsolatedAsyncioTestCase):
                         await cancel_task(task)
                 observations, pointers, active = await self.rows(fixture)
                 self.assertEqual(result.committed, not expiry_wins)
-                self.assertEqual(len(observations), 0 if expiry_wins else 1)
-                if observations:
-                    self.assertEqual(observations[0][1], "failed")
+                self.assertEqual(observations, ())
+                self.assertEqual(
+                    await self.failure_count(fixture), int(not expiry_wins)
+                )
                 self.assertTrue(all(value is None for value in pointers))
                 self.assertEqual(active, 0)
                 if expiry_wins:
@@ -808,7 +810,7 @@ class CalendarRealCoreTimeout15Tests(unittest.IsolatedAsyncioTestCase):
                         tuple(
                             tuple(row)
                             for row in unit.execute(
-                                "SELECT completeness,payload_json FROM b04_observations WHERE observation_id=?",
+                                "SELECT completeness,payload_json FROM collection_snapshots WHERE snapshot_id=?",
                                 (result.observation.observation_id,),
                             )
                         ),
@@ -872,7 +874,7 @@ class CalendarRealCoreTimeout15Tests(unittest.IsolatedAsyncioTestCase):
                     tuple(
                         tuple(row)
                         for row in unit.execute(
-                            "SELECT observation_id,completeness FROM b04_observations ORDER BY observation_id"
+                            "SELECT snapshot_id,completeness FROM collection_snapshots ORDER BY snapshot_id"
                         )
                     ),
                 )

@@ -49,43 +49,6 @@ class PublisherTrust:
     async def evaluate(
         self, raw_release, signature, *, host_plugin_id, permission_projection
     ):
-        return await self._evaluate(
-            raw_release,
-            signature,
-            host_plugin_id=host_plugin_id,
-            permission_projection=permission_projection,
-            enforce_head=True,
-        )
-
-    async def evaluate_cached(
-        self,
-        raw_release,
-        signature,
-        *,
-        host_plugin_id,
-        permission_projection,
-        pinned_digest,
-    ):
-        """Internal exact-pin recovery; never exposed through control or SDK APIs."""
-        if hashlib.sha256(raw_release).hexdigest() != pinned_digest:
-            raise PolicyError("artifact_tampered")
-        return await self._evaluate(
-            raw_release,
-            signature,
-            host_plugin_id=host_plugin_id,
-            permission_projection=permission_projection,
-            enforce_head=False,
-        )
-
-    async def _evaluate(
-        self,
-        raw_release,
-        signature,
-        *,
-        host_plugin_id,
-        permission_projection,
-        enforce_head,
-    ):
         """Read-only prepare check; caller must verify captured payload inventory too.
 
         artifact_digest is SHA256(raw release.json), whose validated inventory binds
@@ -164,15 +127,11 @@ class PublisherTrust:
         head = await self.repository.head(
             release["package_id"], key_id, release["channel"]
         )
-        if (
-            enforce_head
-            and head
-            and (
-                release["release_sequence"] < head["release_sequence"]
-                or (
-                    release["release_sequence"] == head["release_sequence"]
-                    and digest != head["artifact_digest"]
-                )
+        if head and (
+            release["release_sequence"] < head["release_sequence"]
+            or (
+                release["release_sequence"] == head["release_sequence"]
+                and digest != head["artifact_digest"]
             )
         ):
             raise PolicyError("release_downgrade")

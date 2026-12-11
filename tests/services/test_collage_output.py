@@ -137,10 +137,12 @@ class _CachingScope:
         visibility,
         ttl_seconds,
         cache_class=ResourceCacheClass.DERIVED,
+        purpose=None,
     ):
         assert media_type == "image/png"
         assert visibility is CacheVisibility.USER
         assert cache_class is ResourceCacheClass.OUTPUT
+        assert purpose == "collages"
         assert ttl_seconds > 0
         self.stores += 1
         asset_id = f"stored-page-{self.stores}"

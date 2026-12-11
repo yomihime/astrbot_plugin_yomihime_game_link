@@ -18,7 +18,6 @@ from unittest import mock
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ygl_test_subject.bootstrap.loader import validate_core_release
 from ygl_test_subject.extensions.hot_update_protocol import parse_release
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleStore
 
 import scripts.build_dashboard_zip as zip_builder
 from scripts.build_dashboard_zip import (
@@ -37,6 +36,7 @@ from scripts.build_dashboard_zip import (
     validate_wheel,
 )
 from scripts.build_release import build_sdk_wheel
+from tests.fixtures.legacy_runtime_bundle import RuntimeBundleStore
 
 ROOT = Path(__file__).resolve().parents[2]
 

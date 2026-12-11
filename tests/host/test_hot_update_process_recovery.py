@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from ygl_test_subject.bootstrap.loader import ArtifactCache, CoreGeneration
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleStore
-
 from tests.extensions.test_private_runtime_bundle import _release, _write
+from tests.fixtures.legacy_artifact_cache import ArtifactCache
+from tests.fixtures.legacy_artifact_cache import LegacyCoreGeneration as CoreGeneration
+from tests.fixtures.legacy_runtime_bundle import RuntimeBundleStore
 from tests.host import test_private_core_integration as fixture
 
 PHASES = (
@@ -379,7 +379,7 @@ async def _cleanup_retention(root, cooperative):
         [
             sys.executable,
             "-c",
-            "import sys,tests; from ygl_test_subject.bootstrap.artifact_cache import ArtifactCache; ArtifactCache(sys.argv[1])",
+            "import sys,tests; from tests.fixtures.legacy_artifact_cache import ArtifactCache; ArtifactCache(sys.argv[1])",
             str(host.data),
         ],
         capture_output=True,

@@ -460,28 +460,67 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             managed_module_owners=managed_module_owners,
         )
 
-    async def test_idle_pump_retries_cache_maintenance_after_one_minute(self):
-        clock = [0.0]
-        runtime = self._runtime(monotonic_clock=lambda: clock[0], pump_interval=0.001)
-        ticks = iter((0.0, 1.0, 59.0, 60.0))
+    async def test_periodic_gc_compacts_preexisting_free_pages(self):
+        from ygl_test_subject.infrastructure.sqlite import space_reclamation
+
+        runtime = self._runtime(
+            utc_clock=lambda: datetime(2030, 1, 2, 5, 59).astimezone(UTC)
+        )
+        executor = runtime.database.executor
+
+        def seed(unit):
+            unit.execute("CREATE TABLE gc_fixture(id INTEGER PRIMARY KEY, value BLOB)")
+            unit.execute("INSERT INTO gc_fixture VALUES(1,zeroblob(2097152))")
+            unit.execute("DELETE FROM gc_fixture")
+
+        try:
+            await executor.run_transaction(seed)
+            before = runtime.database.path.stat().st_size
+            completed = asyncio.Event()
+            reclaim = executor.reclaim_free_space
+
+            async def observe(**kwargs):
+                result = await reclaim(**kwargs)
+                if result[0] == "compacted":
+                    completed.set()
+                return result
+
+            with (
+                patch.object(space_reclamation, "_MIN_FREE_BYTES", 512 * 1024),
+                patch.object(executor, "reclaim_free_space", side_effect=observe),
+            ):
+                await runtime.start()
+                await asyncio.wait_for(completed.wait(), timeout=5)
+            self.assertLess(runtime.database.path.stat().st_size, before)
+        finally:
+            await runtime.close()
+
+    async def test_maintenance_retries_while_delivery_is_busy(self):
+        runtime = self._runtime()
         completed = asyncio.Event()
-
-        async def tick():
-            clock[0] = next(ticks, 60.0)
-
         attempts = []
+        delivery_busy = asyncio.Event()
 
-        async def prune():
-            attempts.append(clock[0])
+        async def stuck(**_):
+            delivery_busy.set()
+            await asyncio.Future()
+
+        async def budget():
+            attempts.append(1)
             if len(attempts) == 1:
                 raise RuntimeError("private-sentinel")
-            completed.set()
-            return 0
+            if delivery_busy.is_set():
+                completed.set()
+            return False
 
         with (
-            patch.object(runtime.delivery, "dispatch_due_digests", side_effect=tick),
+            patch(
+                "ygl_test_subject.services.core_runtime._CACHE_MAINTENANCE_INTERVAL",
+                0.01,
+            ),
+            patch.object(runtime.delivery, "dispatch_due_digests", side_effect=stuck),
             patch.object(
-                runtime.repositories.cache, "prune_expired", side_effect=prune
+                runtime.repositories.cache, "maintain_budget", side_effect=budget
             ),
             self.assertLogs(
                 "ygl_test_subject.services.core_runtime", "WARNING"
@@ -490,11 +529,10 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await runtime.start()
                 await asyncio.wait_for(completed.wait(), timeout=5)
-                self.assertEqual(attempts, [0.0, 60.0])
                 self.assertIsNone(runtime._pump_failure)
             finally:
                 await runtime.close()
-        self.assertIn("query cache maintenance failed", "\n".join(logs.output))
+        self.assertIn("cache budget maintenance failed", "\n".join(logs.output))
         self.assertNotIn("private-sentinel", "\n".join(logs.output))
 
     async def _public_web_runtime(self, *, detached=False, block_root=False):

@@ -1086,7 +1086,7 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
         persisted = await changed_core.runtime_repository.current_intent("ff14", "ff14")
         self.assertIsNotNone(persisted)
         self.assertTrue(persisted.desired_enabled)
-        self.assertIsNone(runtime._isolated_extension_dir)
+        self.assertFalse(list(runtime._data_dir.glob("ygl-disabled-extensions-*")))
         await terminate_and_drain(runtime)
 
     async def test_content_addressed_bundle_upgrade_preserves_disabled_intent(self):
@@ -1503,7 +1503,7 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 for row in unit.execute(
                     "SELECT o.completeness FROM b04_background_jobs b "
                     "JOIN b04_collection_jobs j ON j.job_key=b.job_key "
-                    "JOIN b04_observations o ON o.observation_id=j.observation_id"
+                    "JOIN collection_snapshots o ON o.snapshot_id=j.current_snapshot_id"
                 )
             )
         )

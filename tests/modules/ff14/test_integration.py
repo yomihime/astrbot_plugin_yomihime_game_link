@@ -470,7 +470,7 @@ class FF14InstalledModuleTests(unittest.IsolatedAsyncioTestCase):
                         for row in unit.execute(
                             "SELECT o.completeness FROM b04_background_jobs b "
                             "JOIN b04_collection_jobs j ON j.job_key=b.job_key "
-                            "JOIN b04_observations o ON o.observation_id=j.observation_id"
+                            "JOIN collection_snapshots o ON o.snapshot_id=j.current_snapshot_id"
                         )
                     )
                 )

@@ -40,7 +40,7 @@ from .identity import (
     PrincipalResolutionDenied,
     PrincipalResolutionUnavailable,
 )
-from .managed_resources import drain_on_cancel
+from .managed_resources import drain_on_cancel, resource_source
 
 _T = TypeVar("_T")
 
@@ -440,7 +440,15 @@ class _ResourceAccessCoordinator:
                 try:
                     self._check_admission()
                     await self._assert_grant_current()
-                    await self.__file_store.commit(stage, metadata)
+                    await self.__file_store.commit(
+                        stage,
+                        metadata,
+                        placement=(
+                            resource_source(self.__invocation.module_id),
+                            "registered",
+                            None,
+                        ),
+                    )
                     committed = True
                     self._check_admission()
                     grant_deadline = await self._assert_grant_current()
@@ -501,6 +509,8 @@ class _ResourceAccessCoordinator:
         visibility: CacheVisibility | None = None,
         ttl_seconds: float | None = None,
         cache_class: ResourceCacheClass = ResourceCacheClass.DEFAULT,
+        purpose: str | None = None,
+        public_item_key: str | None = None,
     ) -> ResourceReference:
         validate_contract(visibility)
         if type(cache_class) is not ResourceCacheClass:
@@ -523,6 +533,8 @@ class _ResourceAccessCoordinator:
                     module_id=self.__invocation.module_id,
                     ttl_seconds=ttl_seconds,
                     cache_class=cache_class,
+                    purpose=purpose,
+                    public_item_key=public_item_key,
                     check=self._admit,
                     authorization_deadline=deadline
                     if scope.grant is not None
@@ -848,6 +860,8 @@ class ResourceAccessService(ResourceAccess):
         visibility: CacheVisibility | None = None,
         ttl_seconds: float | None = None,
         cache_class: ResourceCacheClass = ResourceCacheClass.DEFAULT,
+        purpose: str | None = None,
+        public_item_key: str | None = None,
     ) -> ResourceReference:
         return await self.__coordinator.store(
             media_type,
@@ -855,6 +869,8 @@ class ResourceAccessService(ResourceAccess):
             visibility=visibility,
             ttl_seconds=ttl_seconds,
             cache_class=cache_class,
+            purpose=purpose,
+            public_item_key=public_item_key,
         )
 
     async def pin(self, asset_ids, *, lease_seconds=300):

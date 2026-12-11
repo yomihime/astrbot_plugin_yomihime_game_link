@@ -16,10 +16,8 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ygl_test_subject.bootstrap.loader import validate_core_release
 from ygl_test_subject.extensions.hot_update_protocol import parse_release
-from ygl_test_subject.extensions.runtime_bundle import (
-    RuntimeBundleError,
-    RuntimeBundleStore,
-)
+from ygl_test_subject.extensions.installed_release import InstalledRelease
+from ygl_test_subject.extensions.release_limits import RuntimeBundleError
 
 from scripts import build_dashboard_zip as dashboard
 from scripts import build_release
@@ -119,7 +117,8 @@ class CompleteReleaseTests(unittest.TestCase):
         self.assertIn("release-key.json", {row["path"] for row in release["files"]})
         self.assertEqual(release["channel"], "preview")
         self.assertEqual(release["release_sequence"], 1)
-        bundle = RuntimeBundleStore().capture(self.root, release, kind="core")
+        bundle = InstalledRelease(self.root, "core")
+        bundle.verify_signed_inventory()
         self.addCleanup(bundle.release)
         self.assertEqual(
             validate_core_release(
@@ -141,17 +140,16 @@ class CompleteReleaseTests(unittest.TestCase):
         self.assertNotIn("release-key.json", files)
         self.assertNotIn("release_sequence", release)
         self.assertNotIn("channel", release)
-        store = RuntimeBundleStore()
-        bundle = store.capture(self.root, release, kind="core")
+        bundle = InstalledRelease(self.root, "core")
         self.addCleanup(bundle.release)
         self.assertEqual(
             validate_core_release(files["release.json"], None, bundle)["role"], "core"
         )
         with self.assertRaisesRegex(RuntimeBundleError, "core_release_invalid"):
             validate_core_release(files["release.json"], b"{}", bundle)
-        (self.root / "Release.Sig.JSON").write_bytes(b"{}")
-        with self.assertRaisesRegex(RuntimeBundleError, "unlisted_file"):
-            store.capture(self.root, release, kind="core")
+        (self.root / "release.sig.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(RuntimeBundleError, "artifact_tampered"):
+            InstalledRelease(self.root, "core")
 
     def test_tagged_ordinary_prerelease_uses_host_version_with_optional_v(self):
         version = "1.0.0-rc.4+build.07"
@@ -253,14 +251,14 @@ class CompleteReleaseTests(unittest.TestCase):
                     base64.b64decode(signature["signature_base64"]),
                     files["release.json"],
                 )
-            # Clear prior signature before testing the distinct unsigned artifact.
-            bundle = RuntimeBundleStore().capture(self.root, release, kind="dlc")
+            bundle = InstalledRelease(self.root, "dlc")
+            bundle.verify_signed_inventory()
             bundle.release()
 
     def test_tamper_missing_and_extra_files_fail_closed(self):
         for mutation in ("tamper", "missing", "extra"):
             with self.subTest(mutation=mutation):
-                files = self.unpack(self.make())
+                self.unpack(self.make())
                 main = self.root / "main.py"
                 if mutation == "tamper":
                     main.write_bytes(b"changed")
@@ -269,9 +267,7 @@ class CompleteReleaseTests(unittest.TestCase):
                 else:
                     (self.root / "extra.txt").write_bytes(b"unexpected")
                 with self.assertRaises(RuntimeBundleError):
-                    RuntimeBundleStore().capture(
-                        self.root, parse_release(files["release.json"]), kind="core"
-                    )
+                    InstalledRelease(self.root, "core").verify_signed_inventory()
                 (self.root / "extra.txt").unlink(missing_ok=True)
 
     def test_path_collisions_and_size_budgets(self):
@@ -418,9 +414,8 @@ class CompleteReleaseTests(unittest.TestCase):
         packed = self.unpack(
             envelope.complete(files, ROOT, "core", signing_key=self.key)
         )
-        bundle = RuntimeBundleStore().capture(
-            self.root, parse_release(packed["release.json"]), kind="core"
-        )
+        bundle = InstalledRelease(self.root, "core")
+        bundle.verify_signed_inventory()
         self.addCleanup(bundle.release)
         validate_core_release(
             packed["release.json"], packed["release.sig.json"], bundle

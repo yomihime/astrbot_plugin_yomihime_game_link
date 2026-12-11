@@ -26,7 +26,8 @@ from uuid import UUID
 
 from ...services.runtime_effect_gate import current_effect_guard
 from ..sync_diagnostics import record_cache_sqlite_read
-from .database import SQLiteDatabase, SQLiteUnitOfWork
+from . import space_reclamation
+from .database import SQLiteBusyError, SQLiteDatabase, SQLiteUnitOfWork
 
 T = TypeVar("T")
 _CAPACITY = 64
@@ -101,6 +102,7 @@ class SQLiteExecutor:
         self._outstanding = 0
         self._idle: asyncio.Event | None = None
         self._initialize_lock = asyncio.Lock()
+        self.space_maintenance_lock = asyncio.Lock()
         self._initialized = False
         self._initialization_version = 0
 
@@ -189,7 +191,7 @@ class SQLiteExecutor:
             return version
 
     async def initialize(self) -> int:
-        """Validate integrity and apply migrations once on the worker."""
+        """Open the database and apply pending migrations once on the worker."""
 
         return await self._ensure_initialized()
 
@@ -198,6 +200,47 @@ class SQLiteExecutor:
 
         await self._ensure_initialized()
         await self._submit("verify", None, "DEFERRED")
+
+    async def reclaim_free_space(self, *, continuing=False) -> tuple[str, int]:
+        """Start daily maintenance or run one more pending incremental slice."""
+        if self.space_maintenance_lock.locked():
+            return "busy", 0
+        operation = None
+        stop = threading.Event()
+
+        def compact(unit):
+            gate = operation.gate if operation is not None else None
+            return space_reclamation.compact(
+                unit, self.database.path, stop.is_set, gate, continuing=continuing
+            )
+
+        try:
+            async with self.space_maintenance_lock:
+                stats = await self.run_read(
+                    lambda unit: space_reclamation.reclaimable_pages(
+                        unit, continuing=continuing
+                    )
+                )
+                if stats is None:
+                    return "idle", 0
+                if stats[0] == "offline_required":
+                    return "offline_required", 0
+                operation = self._capture_effect()
+                return await self._submit(
+                    "compact", compact, "EXCLUSIVE", operation, on_cancel=stop.set
+                )
+        except SQLiteBusyError:
+            return "busy", 0
+        except sqlite3.Error as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 255
+            if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                return "busy", 0
+            if code == sqlite3.SQLITE_FULL:
+                return "low_space", 0
+            raise
+        finally:
+            if operation is not None:
+                operation.finish()
 
     async def run_transaction(
         self,
@@ -258,6 +301,8 @@ class SQLiteExecutor:
         begin_mode: str,
         operation=None,
         timing=None,
+        *,
+        on_cancel=None,
     ) -> Any:
         loop, idle = self._bind_loop()
         await self._slots.acquire()
@@ -292,6 +337,8 @@ class SQLiteExecutor:
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError as cancelled:
+            if on_cancel is not None:
+                on_cancel()
             # A queued job owns its capacity until the SQLite connection has
             # committed/rolled back and closed. Drain it before propagating the
             # caller's cancellation, even if the worker itself raised.
@@ -346,7 +393,7 @@ class SQLiteExecutor:
             finally:
                 connection.close()
             return None
-        if job.kind not in {"read", "transaction"} or job.callback is None:
+        if job.kind not in {"read", "transaction", "compact"} or job.callback is None:
             raise SQLiteExecutorError("invalid worker job")
 
         if job.operation is not None:
@@ -354,6 +401,9 @@ class SQLiteExecutor:
         connection = self.database.connect()
         unit = SQLiteUnitOfWork(connection, begin_mode=job.begin_mode)
         try:
+            if job.kind == "compact":
+                connection.execute("PRAGMA busy_timeout=0")
+                connection.execute("PRAGMA locking_mode=EXCLUSIVE")
             unit._begin_sync()
             try:
                 if job.operation is not None:

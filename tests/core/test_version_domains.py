@@ -947,12 +947,12 @@ sys.exit(not r.wasSuccessful())
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
         from ygl_test_subject.bootstrap.loader import validate_core_release
-        from ygl_test_subject.extensions.runtime_bundle import (
+
+        from tests.extensions.test_private_runtime_bundle import SDK, _release, _write
+        from tests.fixtures.legacy_runtime_bundle import (
             RuntimeBundleError,
             RuntimeBundleStore,
         )
-
-        from tests.extensions.test_private_runtime_bundle import SDK, _release, _write
 
         key = Ed25519PrivateKey.generate()
         public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)

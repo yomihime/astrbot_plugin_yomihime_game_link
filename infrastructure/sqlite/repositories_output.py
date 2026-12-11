@@ -109,6 +109,18 @@ class SQLiteRootOutputRepository:
             raise RuntimeError("root output generation CAS failed")
         return generation
 
+    async def prune_expired(self, *, now: datetime) -> int:
+        cutoff = _stamp(_utc(now, "now") - self.retention)
+        return await self.database.executor.run_transaction(
+            lambda unit: unit.execute(
+                "DELETE FROM b04_root_outputs WHERE rowid IN ("
+                "SELECT rowid FROM b04_root_outputs WHERE state IN ('completed','unknown') "
+                "AND updated_at < ? LIMIT 128)",
+                (cutoff,),
+            ).rowcount,
+            begin_mode="IMMEDIATE",
+        )
+
     async def claim(
         self,
         root_invocation_id: str,
@@ -127,8 +139,9 @@ class SQLiteRootOutputRepository:
 
         def _worker(unit: SQLiteUnitOfWork):
             unit.execute(
-                "DELETE FROM b04_root_outputs WHERE state IN ('completed','unknown') AND updated_at < ?",
-                (cutoff,),
+                "DELETE FROM b04_root_outputs WHERE root_invocation_id=? "
+                "AND state IN ('completed','unknown') AND updated_at < ?",
+                (root_invocation_id, cutoff),
             )
             row = self._lookup(unit, root_invocation_id)
             if row is None:

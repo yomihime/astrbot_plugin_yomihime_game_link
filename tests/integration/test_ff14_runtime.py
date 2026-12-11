@@ -245,7 +245,7 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 for row in unit.execute(
                     "SELECT o.completeness FROM b04_background_jobs b "
                     "JOIN b04_collection_jobs j ON j.job_key=b.job_key "
-                    "JOIN b04_observations o ON o.observation_id=j.observation_id"
+                    "JOIN collection_snapshots o ON o.snapshot_id=j.current_snapshot_id"
                 )
             )
         )
@@ -593,10 +593,12 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     tuple(
                         row[0]
                         for row in unit.execute(
-                            "SELECT observation_id FROM b04_collection_jobs ORDER BY job_key"
+                            "SELECT current_snapshot_id FROM b04_collection_jobs ORDER BY job_key"
                         )
                     ),
-                    unit.execute("SELECT COUNT(*) FROM b04_observations").fetchone()[0],
+                    unit.execute(
+                        "SELECT COUNT(*) FROM collection_snapshots"
+                    ).fetchone()[0],
                 )
             )
 

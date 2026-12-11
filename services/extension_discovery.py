@@ -60,9 +60,10 @@ class ExtensionDiscovery:
     def is_tombstoned(self, instance):
         return self._tombstones.get(id(instance)) is instance
 
-    def prune_tombstones(self):
+    def prune_tombstones(self, metadata_snapshot=None):
         """Called by event-loop reconciliation, the other tombstone writer."""
-        metadata_snapshot = tuple(self.context.get_all_stars())
+        if metadata_snapshot is None:
+            metadata_snapshot = tuple(self.context.get_all_stars())
         present = {
             id(getattr(meta, "star_cls", None)): getattr(meta, "star_cls", None)
             for meta in metadata_snapshot
@@ -71,9 +72,10 @@ class ExtensionDiscovery:
             key: obj for key, obj in self._tombstones.items() if present.get(key) is obj
         }
 
-    def scan(self):
+    def scan(self, metadata_snapshot=None):
         # SQL workers also scan. Their snapshots must not prune retirements.
-        metadata_snapshot = tuple(self.context.get_all_stars())
+        if metadata_snapshot is None:
+            metadata_snapshot = tuple(self.context.get_all_stars())
         found = []
         rejections = {}
         for metadata in metadata_snapshot:

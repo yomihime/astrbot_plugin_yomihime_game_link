@@ -732,14 +732,18 @@ class FFLogsCharacterLookup:
         unsaved = set()
         write_started = monotonic()
         saved = set()
-        verified = {**cached, **good}
-        updates_needed = verified.keys() - compact_covered
-        if cache is not None and compact and updates_needed:
-            expires_at = max(used_dates.values()) + HISTORY_CACHE_TTL
+        # Legacy rows are usable for their remaining TTL. Repacking a cache
+        # hit would store the same ranking twice without fetching newer data.
+        if cache is not None and compact and good:
+            verified = {key: cached[key] for key in compact_covered} | good
+            newest_fetch = max(acquired[key] for key in good)
             written = set()
             for group in (*compact[1:], compact[0]):
                 anchor = group == compact[0]
-                if updates_needed.isdisjoint(group) and not (anchor and written):
+                # Older single-key readers discover siblings through the first
+                # slice. Batch readers already request every slice directly.
+                publish_anchor = anchor and written and not callable(lookup_many)
+                if good.keys().isdisjoint(group) and not publish_anchor:
                     continue
                 active()
                 if monotonic() >= stop_at:
@@ -781,16 +785,20 @@ class FFLogsCharacterLookup:
                     payload = complete_payload(cache_key, group, members, times)
                     # The container lives until its newest member expires.
                     # Restore independently checks every original acquisition time.
-                    if times:
-                        expires_at = max(
-                            expires_at, max(times.values()) + HISTORY_CACHE_TTL
-                        )
-                    ttl = expires_at - time()
+                    newest = max(times.values(), default=newest_fetch)
+                    if anchor and not callable(lookup_many):
+                        # A discovery anchor must remain visible while its newly
+                        # published siblings are live, even if the anchor is empty.
+                        newest = max(newest, newest_fetch)
+                    ttl = newest + HISTORY_CACHE_TTL - time()
                     if ttl <= 0:
                         break
                     async with asyncio.timeout(max(0, stop_at - monotonic())):
                         await cache.put(cache_key, payload, ttl_seconds=ttl)
                     written.update(members.keys() & verified.keys())
+                    if callable(lookup_many):
+                        # These rows can already be read if a later slice fails.
+                        saved.update(members.keys() & good.keys())
                 except CacheUnavailable:
                     break
                 except (PermissionError, ServiceUnavailable, OperationTimeout):

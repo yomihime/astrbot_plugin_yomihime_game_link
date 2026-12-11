@@ -63,7 +63,7 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    async def test_public_web_manifest_change_installs_new_slot_without_old_slot_mutation(
+    async def test_public_web_manifest_change_uses_the_current_installed_declarations(
         self,
     ):
         manifest_path = self.plugin_root / "modules" / "ff14" / "yomihime.manifest.json"
@@ -115,28 +115,16 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
             json.dumps(old, ensure_ascii=False, indent=2), encoding="utf8"
         )
         previous = install_bundled_package(self.plugin_root, self.data_root)
-        before = {
-            str(path.relative_to(previous.extension_root)): path.read_bytes()
-            for path in previous.extension_root.rglob("*")
-            if path.is_file()
-        }
+        legacy = discover_packages(previous.extension_root)[0].manifest
         manifest_path.write_bytes(current_bytes)
         replacement = install_bundled_package(self.plugin_root, self.data_root)
-        self.assertNotEqual(previous.extension_root, replacement.extension_root)
-        self.assertEqual(
-            before,
-            {
-                str(path.relative_to(previous.extension_root)): path.read_bytes()
-                for path in previous.extension_root.rglob("*")
-                if path.is_file()
-            },
-        )
+        self.assertEqual(previous.extension_root, replacement.extension_root)
+        self.assertFalse(tuple(self.data_root.iterdir()))
         self.assertEqual(current["contract_version"], "2.0")
         self.assertEqual(
             (replacement.package_dir / "yomihime.manifest.json").read_bytes(),
             current_bytes,
         )
-        legacy = discover_packages(previous.extension_root)[0].manifest
         self.assertEqual(legacy.contract_version, "2.0")
         self.assertEqual(legacy.modules[0].tools, ())
         self.assertIsNone(legacy.modules[0].model_tool_name)
@@ -158,15 +146,12 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
                 capability["invocation_policy"] = "command_and_public_web"
         old["contract_version"] = "2.0"
         old["modules"][0]["pages"] = current["modules"][0]["pages"]
-        # A second current-ABI declaration remains a separate immutable slot.
+        # The next install is resolved at the original Host path.
         manifest_path.write_text(
             json.dumps(old, ensure_ascii=False, indent=2), encoding="utf8"
         )
         legacy15 = install_bundled_package(self.plugin_root, self.data_root)
-        self.assertNotIn(
-            legacy15.extension_root,
-            (previous.extension_root, replacement.extension_root),
-        )
+        self.assertEqual(legacy15.extension_root, previous.extension_root)
         package15 = discover_packages(legacy15.extension_root)[0].manifest
         self.assertEqual(package15.contract_version, "2.0")
         self.assertEqual(package15.modules[0].tools, ())
@@ -185,18 +170,8 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
                 for capability in package15.modules[0].capabilities
             )
         )
-        self.assertEqual(
-            before,
-            {
-                str(path.relative_to(previous.extension_root)): path.read_bytes()
-                for path in previous.extension_root.rglob("*")
-                if path.is_file()
-            },
-        )
-        self.assertEqual(
-            (replacement.package_dir / "yomihime.manifest.json").read_bytes(),
-            current_bytes,
-        )
+        self.assertEqual(replacement.inventory.manifest, current_bytes)
+        self.assertFalse(tuple(self.data_root.iterdir()))
 
     def assert_ff14_factory_contract(self, instance, health) -> None:
         handlers = instance.handlers()
@@ -257,13 +232,11 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
     async def test_install_discovers_manifest_and_resolves_factory(self) -> None:
         result = install_bundled_package(self.plugin_root, self.data_root)
 
-        self.assertTrue(result.installed)
+        self.assertFalse(result.installed)
         self.assertTrue(result.trusted)
         self.assertEqual(result.package_dir, result.extension_root / "ff14")
-        self.assertEqual(
-            result.extension_root.parent, self.data_root / "bundled_extensions"
-        )
-        self.assertRegex(result.extension_root.name, r"^[0-9a-f]{64}$")
+        self.assertEqual(result.extension_root, self.plugin_root / "modules")
+        self.assertFalse(tuple(self.data_root.iterdir()))
         discovered = discover_packages(result.extension_root)
         self.assertEqual(len(discovered), 1)
         package = discovered[0]
@@ -311,7 +284,7 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
 
             result = install_bundled_package(plugin_root, data_root)
 
-            self.assertTrue(result.installed)
+            self.assertFalse(result.installed)
             self.assertTrue(result.trusted)
             package = discover_packages(result.extension_root)[0]
             owner = FilesystemFactorySource()
@@ -347,52 +320,16 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(after, before)
 
-    async def test_existing_user_data_is_never_overwritten_or_trusted_on_mismatch(
-        self,
-    ) -> None:
-        first = install_bundled_package(self.plugin_root, self.data_root)
-        readme = first.package_dir / "README.md"
-        readme.write_bytes(readme.read_bytes() + b"\nuser data\n")
-        before = readme.read_bytes()
-
-        second = install_bundled_package(self.plugin_root, self.data_root)
-
-        self.assertFalse(second.installed)
-        self.assertFalse(second.trusted)
-        self.assertEqual(second.reason, "existing_readme_mismatch")
-        self.assertEqual(readme.read_bytes(), before)
-
-    async def test_source_upgrade_uses_a_new_slot_and_keeps_old_data(self) -> None:
-        first = install_bundled_package(self.plugin_root, self.data_root)
-        old_files = {
-            path.relative_to(first.extension_root).as_posix(): path.read_bytes()
-            for path in first.extension_root.rglob("*")
-            if path.is_file()
-        }
-        old_readme = first.package_dir / "README.md"
-        original_source_readme = self.plugin_root / "modules" / "ff14" / "README.md"
-        original_source_readme.write_bytes(
-            original_source_readme.read_bytes() + b"\nBundled source revision 2.\n"
-        )
-
-        upgraded = install_bundled_package(self.plugin_root, self.data_root)
-
-        self.assertTrue(upgraded.installed)
-        self.assertTrue(upgraded.trusted)
-        self.assertNotEqual(upgraded.extension_root, first.extension_root)
-        self.assertTrue(first.extension_root.is_dir())
-        self.assertEqual(old_readme.read_bytes(), old_files["ff14/README.md"])
-        self.assertEqual(
-            {
-                path.relative_to(first.extension_root).as_posix(): path.read_bytes()
-                for path in first.extension_root.rglob("*")
-                if path.is_file()
-            },
-            old_files,
-        )
-        self.assertEqual(
-            discover_packages(upgraded.extension_root)[0].package_id, "ff14"
-        )
+    async def test_installed_source_is_independent_of_old_edited_slot(self):
+        old = self.data_root / "bundled_extensions" / ("1" * 64) / "ff14"
+        old.mkdir(parents=True)
+        marker = old / "module.py"
+        marker.write_bytes(b"raise AssertionError('old code executed')")
+        before = marker.read_bytes()
+        result = install_bundled_package(self.plugin_root, self.data_root)
+        self.assertEqual(result.package_dir, self.plugin_root / "modules" / "ff14")
+        self.assertEqual(marker.read_bytes(), before)
+        self.assertTrue(result.trusted)
 
     async def test_legacy_user_extension_and_runtime_database_are_untouched(
         self,
@@ -421,46 +358,26 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
         first = install_bundled_package(self.plugin_root, data_dir)
         self.assertTrue(first.trusted, first.reason)
         self.assertEqual(len(str(data_dir / "bundled_extensions")), 179)
-        self.assertEqual(
-            len(str(first.package_dir / "features" / "calendar_subscriptions.py")),
-            284,
-        )
+        self.assertFalse(tuple(data_dir.iterdir()))
+        self.assertEqual(first.package_dir, self.plugin_root / "modules" / "ff14")
         self.assertEqual(len(discover_packages(first.extension_root)), 1)
         second = install_bundled_package(self.plugin_root, data_dir)
         self.assertTrue(second.trusted, second.reason)
         self.assertFalse(second.installed)
         self.assertEqual(second.extension_root, first.extension_root)
 
-    async def test_fingerprint_slot_with_extra_data_is_fail_closed(self) -> None:
-        first = install_bundled_package(self.plugin_root, self.data_root)
-        extra = first.extension_root / "unexpected.txt"
-        extra.write_text("unknown slot content", encoding="utf-8")
-
-        second = install_bundled_package(self.plugin_root, self.data_root)
-
-        self.assertFalse(second.installed)
-        self.assertFalse(second.trusted)
-        self.assertEqual(second.reason, "existing_bundle_slot_mismatch")
-        self.assertEqual(extra.read_text(encoding="utf-8"), "unknown slot content")
-
-    async def test_staging_creation_permission_and_io_failures_are_distinct(
-        self,
-    ) -> None:
-        original_mkdir = Path.mkdir
-        for failure, reason in (
-            (PermissionError("private details"), "package_permission_denied"),
-            (FileNotFoundError("private details"), "package_root_unavailable"),
+    async def test_read_only_install_does_not_create_or_rename_files(self):
+        with (
+            patch.object(
+                Path, "mkdir", side_effect=AssertionError("write during load")
+            ),
+            patch.object(
+                os, "rename", side_effect=AssertionError("publish during load")
+            ),
         ):
-
-            def fail_staging(path, *args, **kwargs):
-                if path.name.startswith(".bundle-") and path.name.endswith(".stage"):
-                    raise failure
-                return original_mkdir(path, *args, **kwargs)
-
-            with self.subTest(reason=reason), patch.object(Path, "mkdir", fail_staging):
-                outcome = install_bundled_package(self.plugin_root, self.data_root)
-            self.assertFalse(outcome.trusted)
-            self.assertEqual(outcome.reason, reason)
+            self.assertTrue(
+                install_bundled_package(self.plugin_root, self.data_root).trusted
+            )
 
     async def test_unsupported_native_environment_keeps_the_safe_reason(self) -> None:
         from ygl_test_subject.infrastructure.windows.fs import WindowsScanError
@@ -534,7 +451,7 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((self.data_root / "bundled_extensions").exists())
         self.assertEqual(external.read_text(encoding="utf-8"), "EXTERNAL = True\n")
 
-    async def test_existing_extension_root_link_is_rejected(self) -> None:
+    async def test_existing_extension_root_link_is_ignored(self) -> None:
         outside = self.root / "outside"
         outside.mkdir()
         try:
@@ -544,378 +461,6 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
         except (NotImplementedError, OSError) as exc:
             self.skipTest(f"symlink creation is unavailable: {exc}")
 
-        with self.assertRaises(BundledExtensionError):
-            install_bundled_package(self.plugin_root, self.data_root)
+        result = install_bundled_package(self.plugin_root, self.data_root)
+        self.assertTrue(result.trusted)
         self.assertEqual(tuple(outside.iterdir()), ())
-
-
-class BundledPublishRecoveryTests(unittest.TestCase):
-    """Deterministic control-flow checks; synthetic IDs are not NTFS proof."""
-
-    def setUp(self):
-        from types import SimpleNamespace
-
-        from ygl_test_subject.adapters.astrbot import bundled
-
-        self.subject = bundled
-        platform = patch.object(
-            bundled, "os", SimpleNamespace(name="nt", rename=unittest.mock.Mock())
-        )
-        platform.start()
-        self.addCleanup(platform.stop)
-        self.root = Path("C:/controlled/bundled_extensions")
-        self.stage = self.root / ".original.stage"
-        self.target = self.root / "fingerprint"
-        identity = bundled._BundleDirectoryIdentity
-        self.parent = identity("volume", 71, 99, None)
-        self.staged = identity("volume", 71, 99, 123)
-        self.payload = {"original": object()}
-
-    @staticmethod
-    def denied(winerror=5):
-        error = PermissionError("injected final rename refusal")
-        if winerror is not None:
-            error.winerror = winerror
-        return error
-
-    def publish(self):
-        return self.subject._publish_staged_bundle(
-            self.root,
-            self.stage,
-            self.target,
-            self.payload,
-            self.parent,
-            self.staged,
-        )
-
-    def test_win5_absent_revalidated_stage_then_single_extra_rename(self):
-        with (
-            patch.object(
-                self.subject,
-                "_check_windows_slot",
-                side_effect=[
-                    (True, None, False),
-                    (False, None, True),
-                    (True, None, False),
-                    (True, None, False),
-                ],
-            ) as check,
-            patch.object(
-                self.subject.os, "rename", side_effect=[self.denied(), None]
-            ) as rename,
-        ):
-            self.assertEqual(self.publish(), (True, True, None))
-        self.assertEqual(rename.call_count, 2)
-        for call in rename.call_args_list:
-            self.assertEqual(call.args, (self.stage, self.target))
-        self.assertEqual(check.call_count, 4)
-        self.assertIs(check.call_args_list[2].args[2], self.payload)
-        self.assertEqual(check.call_args_list[3].kwargs, {"expected_id": 123})
-
-    def test_win5_or_fileexists_reuses_valid_competitor_without_retry(self):
-        for error in (self.denied(), FileExistsError()):
-            with (
-                self.subTest(error=type(error).__name__),
-                patch.object(
-                    self.subject,
-                    "_check_windows_slot",
-                    side_effect=[
-                        (True, None, False),
-                        (True, None, False),
-                    ],
-                ),
-                patch.object(self.subject.os, "rename", side_effect=error) as rename,
-            ):
-                self.assertEqual(self.publish(), (False, True, None))
-                self.assertEqual(rename.call_count, 1)
-
-    def test_competitor_mismatch_is_untrusted_without_retry(self):
-        with (
-            patch.object(
-                self.subject,
-                "_check_windows_slot",
-                side_effect=[
-                    (True, None, False),
-                    (False, "existing_readme_mismatch", False),
-                ],
-            ),
-            patch.object(
-                self.subject.os, "rename", side_effect=self.denied()
-            ) as rename,
-        ):
-            self.assertEqual(self.publish(), (False, False, "existing_readme_mismatch"))
-            self.assertEqual(rename.call_count, 1)
-
-    def test_fileexists_absent_does_not_publish_again(self):
-        with (
-            patch.object(
-                self.subject,
-                "_check_windows_slot",
-                side_effect=[
-                    (True, None, False),
-                    (False, None, True),
-                ],
-            ),
-            patch.object(
-                self.subject.os, "rename", side_effect=FileExistsError()
-            ) as rename,
-        ):
-            with self.assertRaises(FileExistsError):
-                self.publish()
-            self.assertEqual(rename.call_count, 1)
-
-    def test_other_final_permission_errors_do_not_observe_or_retry(self):
-        for winerror in (None, 32, 1314):
-            with (
-                self.subTest(winerror=winerror),
-                patch.object(
-                    self.subject,
-                    "_check_windows_slot",
-                    return_value=(True, None, False),
-                ) as check,
-                patch.object(
-                    self.subject.os, "rename", side_effect=self.denied(winerror)
-                ) as rename,
-            ):
-                with self.assertRaises(PermissionError):
-                    self.publish()
-                self.assertEqual(rename.call_count, 1)
-                self.assertEqual(check.call_count, 1)
-
-    def test_permanent_denial_never_attempts_third_publish(self):
-        with (
-            patch.object(
-                self.subject,
-                "_check_windows_slot",
-                side_effect=[
-                    (True, None, False),
-                    (False, None, True),
-                    (True, None, False),
-                    (False, None, True),
-                ],
-            ),
-            patch.object(
-                self.subject.os, "rename", side_effect=[self.denied(), self.denied()]
-            ) as rename,
-        ):
-            with self.assertRaises(PermissionError):
-                self.publish()
-            self.assertEqual(rename.call_count, 2)
-
-    def test_excluded_second_permission_error_does_not_observe_or_reuse_target(self):
-        for winerror in (None, 32, 1314):
-            second_error = self.denied(winerror)
-            with (
-                self.subTest(winerror=winerror),
-                patch.object(
-                    self.subject,
-                    "_check_windows_slot",
-                    side_effect=[
-                        (True, None, False),
-                        (False, None, True),
-                        (True, None, False),
-                        (True, None, False),
-                    ],
-                ) as check,
-                patch.object(
-                    self.subject.os, "rename", side_effect=[self.denied(), second_error]
-                ) as rename,
-            ):
-                with self.assertRaises(PermissionError) as raised:
-                    self.publish()
-                self.assertIs(raised.exception, second_error)
-                self.assertEqual(rename.call_count, 2)
-                # The fourth check would validate a competing target. An
-                # excluded second error must propagate before that observation.
-                self.assertEqual(check.call_count, 3)
-
-    def test_second_competitor_is_reused_with_no_third_publish(self):
-        for error in (FileExistsError(), self.denied()):
-            with (
-                self.subTest(error=type(error).__name__),
-                patch.object(
-                    self.subject,
-                    "_check_windows_slot",
-                    side_effect=[
-                        (True, None, False),
-                        (False, None, True),
-                        (True, None, False),
-                        (True, None, False),
-                    ],
-                ),
-                patch.object(
-                    self.subject.os, "rename", side_effect=[self.denied(), error]
-                ) as rename,
-            ):
-                self.assertEqual(self.publish(), (False, True, None))
-                self.assertEqual(rename.call_count, 2)
-
-    def test_stage_tamper_before_retry_prevents_second_rename(self):
-        with (
-            patch.object(
-                self.subject,
-                "_check_windows_slot",
-                side_effect=[
-                    (True, None, False),
-                    (False, None, True),
-                    (False, "existing_bundle_slot_mismatch", False),
-                ],
-            ),
-            patch.object(
-                self.subject.os, "rename", side_effect=self.denied()
-            ) as rename,
-        ):
-            self.assertEqual(
-                self.publish(), (False, False, "existing_bundle_slot_mismatch")
-            )
-            self.assertEqual(rename.call_count, 1)
-
-    def test_identity_or_close_unknown_prevents_second_rename(self):
-        for reason in ("bundle_identity_changed", "bundle_handle_close_failed"):
-            with (
-                self.subTest(reason=reason),
-                patch.object(
-                    self.subject,
-                    "_check_windows_slot",
-                    side_effect=[
-                        (True, None, False),
-                        (False, None, True),
-                        self.subject.BundledExtensionError(reason),
-                    ],
-                ),
-                patch.object(
-                    self.subject.os, "rename", side_effect=self.denied()
-                ) as rename,
-            ):
-                with self.assertRaises(BundledExtensionError):
-                    self.publish()
-                self.assertEqual(rename.call_count, 1)
-
-    def test_success_target_must_retain_staging_native_id(self):
-        different = self.subject._BundleDirectoryIdentity("volume", 71, 99, 456)
-        with (
-            patch.object(
-                self.subject, "_windows_bundle_identity", return_value=different
-            ),
-            patch.object(self.subject, "_matches_existing_slot") as matches,
-        ):
-            with self.assertRaises(BundledExtensionError):
-                self.subject._check_windows_slot(
-                    self.root, self.target, self.payload, self.parent, expected_id=123
-                )
-            matches.assert_not_called()
-
-    def test_competitor_may_have_different_stable_native_id(self):
-        competitor = self.subject._BundleDirectoryIdentity("volume", 71, 99, 456)
-        with (
-            patch.object(
-                self.subject, "_windows_bundle_identity", return_value=competitor
-            ),
-            patch.object(
-                self.subject, "_matches_existing_slot", return_value=(True, None)
-            ) as matches,
-        ):
-            self.assertEqual(
-                self.subject._check_windows_slot(
-                    self.root, self.target, self.payload, self.parent
-                ),
-                (True, None, False),
-            )
-            matches.assert_called_once_with(self.root, self.target, self.payload)
-
-    def test_parent_and_slot_substitution_are_not_trusted(self):
-        identity = self.subject._BundleDirectoryIdentity
-        before = identity("volume", 71, 99, 456)
-        for changed in (
-            identity("other", 71, 99, 456),
-            identity("volume", 72, 99, 456),
-            identity("volume", 71, 98, 456),
-            identity("volume", 71, 99, 457),
-            self.parent,
-        ):
-            with (
-                self.subTest(changed=changed),
-                patch.object(
-                    self.subject,
-                    "_windows_bundle_identity",
-                    side_effect=[before, changed],
-                ),
-                patch.object(
-                    self.subject, "_matches_existing_slot", return_value=(True, None)
-                ),
-            ):
-                with self.assertRaises(BundledExtensionError):
-                    self.subject._check_windows_slot(
-                        self.root, self.target, self.payload, self.parent
-                    )
-
-    def test_parent_substitution_is_not_absence(self):
-        changed = self.subject._BundleDirectoryIdentity("volume", 71, 98, None)
-        with patch.object(
-            self.subject, "_windows_bundle_identity", return_value=changed
-        ):
-            with self.assertRaises(BundledExtensionError):
-                self.subject._check_windows_slot(
-                    self.root, self.target, self.payload, self.parent
-                )
-
-    def test_non_windows_permission_denied_is_not_retried(self):
-        # Patch only the subject's os binding; pathlib and other modules retain
-        # the real OS, and no synthetic ID masquerades as native qualification.
-        from types import SimpleNamespace
-
-        rename = unittest.mock.Mock(side_effect=self.denied())
-        with (
-            patch.object(
-                self.subject, "os", SimpleNamespace(name="posix", rename=rename)
-            ),
-            patch.object(self.subject, "_windows_bundle_identity") as native,
-        ):
-            with self.assertRaises(PermissionError):
-                self.publish()
-            rename.assert_called_once_with(self.stage, self.target)
-            native.assert_not_called()
-
-    def test_native_close_failure_rejects_receipt_and_closes_other_handles(self):
-        from types import SimpleNamespace
-
-        from ygl_test_subject.infrastructure.windows import fs
-
-        native = SimpleNamespace(
-            CloseHandle=unittest.mock.Mock(side_effect=lambda handle: handle.value != 4)
-        )
-        handles = [fs._Handle(native, value) for value in range(1, 6)]
-        with (
-            patch.object(fs, "_Native", return_value=native),
-            patch.object(
-                fs,
-                "_parse_root",
-                return_value=SimpleNamespace(
-                    drive_root="C:/", components=("controlled", "bundled_extensions")
-                ),
-            ),
-            patch.object(fs, "_volume_name", return_value="volume"),
-            patch.object(fs, "_open_volume_root", return_value=handles[0]),
-            patch.object(fs, "_volume_serial", return_value=(71, 255)),
-            patch.object(fs, "_get_info"),
-            patch.object(fs, "_file_id", return_value=1),
-            patch.object(
-                fs, "_lookup_component", side_effect=[(handles[1], 2), (handles[2], 99)]
-            ),
-            patch.object(fs, "_reopen_directory", side_effect=handles[3:]),
-            patch.object(fs, "_enumerate", return_value=[]),
-            patch.object(fs, "_verify_opened"),
-        ):
-            with self.assertRaisesRegex(
-                BundledExtensionError, "bundle_handle_close_failed"
-            ):
-                self.subject._windows_bundle_identity(self.root, self.target)
-        self.assertEqual(native.CloseHandle.call_count, 5)
-        self.assertEqual(
-            [call.args[0].value for call in native.CloseHandle.call_args_list],
-            [5, 4, 3, 2, 1],
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
