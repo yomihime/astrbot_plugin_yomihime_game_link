@@ -69,7 +69,7 @@ IGNORED_DIRECTORIES = {
 
 @dataclass(frozen=True, slots=True)
 class BundledExtensionInstallation:
-    """Outcome of installing the built-in package into its content root."""
+    """Outcome of opening the built-in package at its installed location."""
 
     extension_root: Path
     package_dir: Path
@@ -137,9 +137,18 @@ def open_installed_builtin(release, selection):
     source = root / selection.source_directory
     package = source / selection.package_id
     prefix = package.relative_to(root).as_posix() + "/"
+    try:
+        manifest_bytes = release.read_resource(prefix + MANIFEST_FILENAME)
+    except (OSError, ValueError) as exc:
+        reason = (
+            "existing_manifest_mismatch"
+            if getattr(exc, "code", None) == "artifact_tampered"
+            else "bundle_unavailable"
+        )
+        raise BundledExtensionError(reason) from None
     inventory = CapturedAssemblyInventory(
         selection.package_id,
-        release.read_resource(prefix + MANIFEST_FILENAME),
+        manifest_bytes,
         {"assembly.json": release.read_resource(prefix + "assembly.json")},
     )
     manifest = parse_manifest(inventory.manifest)

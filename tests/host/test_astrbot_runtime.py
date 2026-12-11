@@ -13,6 +13,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ygl_test_subject.adapters.astrbot.bundled import (
@@ -58,6 +59,7 @@ from ygl_test_subject.services.core_runtime import (
 
 from tests.fixtures.managed_font import OfflineManagedFont
 from tests.fixtures.runtime_cleanup import terminate_and_drain
+from tests.host.test_bundled_extensions import pin_installed_fixture
 from yomihime_game_link_sdk.declarations import (
     CapabilityDescriptor,
     CapabilityEffect,
@@ -607,7 +609,7 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
             core = runtime.core_runtime
             candidate = core.extension_runtime.candidate("ff14").package
             packaged = discover_packages(self.plugin_root / "modules")[0]
-            self.assertNotEqual(
+            self.assertEqual(
                 packaged._provenance.root_locator, candidate._provenance.root_locator
             )
             self.assertEqual(
@@ -1064,8 +1066,9 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(runtime.ready)
         await terminate_and_drain(runtime)
 
-    async def test_content_addressed_bundle_upgrade_preserves_enabled_intent(self):
+    async def test_installed_bundle_upgrade_preserves_enabled_intent(self):
         runtime = self._runtime(_Context())
+        self.addAsyncCleanup(terminate_and_drain, runtime)
         await runtime.initialize()
         first_core = runtime.core_runtime
         self.assertIsNotNone(first_core)
@@ -1080,8 +1083,8 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await runtime.initialize()
         changed_core = runtime.core_runtime
         self.assertIsNotNone(changed_core)
-        self.assertNotEqual(changed_core.extension_root, first_extension_root)
-        self.assertTrue(first_extension_root.is_dir())
+        self.assertEqual(changed_core.extension_root, first_extension_root)
+        self.assertEqual(first_extension_root, self.plugin_root / "modules")
         self.assertTrue(changed_core.registry.snapshot().module("ff14/ff14").enabled)
         persisted = await changed_core.runtime_repository.current_intent("ff14", "ff14")
         self.assertIsNotNone(persisted)
@@ -1089,8 +1092,9 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(list(runtime._data_dir.glob("ygl-disabled-extensions-*")))
         await terminate_and_drain(runtime)
 
-    async def test_content_addressed_bundle_upgrade_preserves_disabled_intent(self):
+    async def test_installed_bundle_upgrade_preserves_disabled_intent(self):
         runtime = self._runtime(_Context())
+        self.addAsyncCleanup(terminate_and_drain, runtime)
         await runtime.initialize()
         first_core = runtime.core_runtime
         self.assertIsNotNone(first_core)
@@ -1137,8 +1141,8 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         changed_core = runtime.core_runtime
         self.assertIsNotNone(changed_core)
-        self.assertNotEqual(changed_core.extension_root, first_extension_root)
-        self.assertTrue(first_extension_root.is_dir())
+        self.assertEqual(changed_core.extension_root, first_extension_root)
+        self.assertEqual(first_extension_root, self.plugin_root / "modules")
         self.assertNotIn("ff14/ff14", changed_core.registry.snapshot().modules)
         persisted = await changed_core.runtime_repository.current_intent("ff14", "ff14")
         self.assertIsNotNone(persisted)
@@ -1147,7 +1151,8 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await terminate_and_drain(runtime)
 
     async def test_modified_existing_bundle_cannot_restore_enabled_intent(self):
-        runtime = self._runtime(_Context())
+        runtime = self._runtime(_Context(), http_transport_factory=_IdleTransport)
+        self.addAsyncCleanup(terminate_and_drain, runtime)
         await runtime.initialize()
         first_core = runtime.core_runtime
         self.assertIsNotNone(first_core)
@@ -1156,22 +1161,34 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await terminate_and_drain(runtime)
 
         manifest_path = package_dir / "yomihime.manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest["modules"][0]["commands"][0]["help_text"] += " changed"
-        manifest_path.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+        release = pin_installed_fixture(self.plugin_root)
+        self.addCleanup(release.release)
+        original_manifest = manifest_path.read_bytes()
+        changed_manifest = original_manifest.replace(
+            b'"help_text": ', b'"help_text":\t', 1
         )
-        changed_manifest = manifest_path.read_bytes()
+        self.assertNotEqual(changed_manifest, original_manifest)
+        self.assertEqual(json.loads(changed_manifest), json.loads(original_manifest))
+        manifest_path.write_bytes(changed_manifest)
 
-        await runtime.initialize()
+        with patch.object(
+            runtime, "_hot_generation", SimpleNamespace(bundle=release), create=True
+        ):
+            with self.assertRaisesRegex(RuntimeError, "existing_manifest_mismatch"):
+                await runtime.initialize()
 
-        changed_core = runtime.core_runtime
-        self.assertIsNotNone(changed_core)
+        self.assertFalse(runtime.ready)
+        self.assertIsNone(runtime.core_runtime)
         self.assertFalse(runtime._trusted_bundle)
-        self.assertNotEqual(changed_core.extension_root, first_core.extension_root)
-        self.assertEqual(changed_core.registry.snapshot().modules, {})
-        persisted = await changed_core.runtime_repository.current_intent("ff14", "ff14")
+        layout = resolve_private_storage(self.data_dir)
+        with layout.open_guard():
+            database = SQLiteDatabase(layout.database_path)
+            try:
+                persisted = await SQLiteModuleRuntimeRepository(
+                    database
+                ).current_intent("ff14", "ff14")
+            finally:
+                await database.executor.close()
         self.assertIsNotNone(persisted)
         self.assertTrue(persisted.desired_enabled)
         self.assertEqual(manifest_path.read_bytes(), changed_manifest)

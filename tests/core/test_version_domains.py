@@ -774,7 +774,7 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
 
         # Capture current, controlled build inputs; historical S2 evidence is
         # immutable and cannot be the current source fixture after an SDK change.
-        paths = ["LICENSE", "pyproject.toml", "setup.py", "docs/module-sdk.md"]
+        paths = ["LICENSE", "pyproject.toml", "setup.py", "docs/sdk-wheel-a24.md"]
         paths += [
             "yomihime_game_link_sdk/" + name
             for name in (

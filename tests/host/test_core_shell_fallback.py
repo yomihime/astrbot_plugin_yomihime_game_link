@@ -1,4 +1,4 @@
-"""Actual thin shell/cache/private Core/SQLite with offline Host adapter seams."""
+"""Signed Core upgrades through the native shell with an isolated SQLite store."""
 
 import base64
 import hashlib
@@ -10,6 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,15 +21,16 @@ from ygl_test_subject.infrastructure.sqlite.migrations import discover_migration
 
 from tests.extensions.test_private_runtime_bundle import _release, _write
 from tests.host.test_external_packages import _Font, _Transport
-from tests.host.test_private_core_integration import runtime_files
+from tests.host.test_private_core_integration import runtime_files, runtime_module
 
 
-class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
+class CoreShellRecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def run_case(self, changed_migration):
         with tempfile.TemporaryDirectory(prefix="ygl-core-shell-") as temp:
-            base = Path(temp)
+            base = Path(temp).resolve()
             installation, data = base / "install", base / "data"
             installation.mkdir()
+            data.mkdir()
 
             class Star:
                 def __init__(self, context, config=None):
@@ -68,6 +70,7 @@ class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
             public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
             key_id = hashlib.sha256(public).hexdigest()
             files = runtime_files()
+            files["main.py"] = (Path(__file__).parents[2] / "main.py").read_bytes()
             files["ygl-plugin.json"] = json.dumps(
                 {
                     "schema": "ygl.plugin/1",
@@ -85,12 +88,12 @@ class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
                 }
             ).encode()
 
-            def write(version):
+            def write(version, sequence):
                 _write(installation, files)
                 release = _release(files, package_id="ygl_core")
                 release.update(
                     release=version,
-                    release_sequence=1 if version == "1.0.0" else 2,
+                    release_sequence=sequence,
                     plugin_id={
                         "author": "yomihime",
                         "name": "astrbot_plugin_yomihime_game_link",
@@ -127,9 +130,10 @@ class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
                     (".adapters.astrbot.public_pages", ".adapters.astrbot.admin_pages")
                 ):
                     return SimpleNamespace(PublicPages=Pages, AdminPages=Pages)
-                module = real_import(name, *args, **kwargs)
                 if name.endswith(".adapters.astrbot.runtime"):
-                    actual = module.AstrBotRuntime
+                    actual = runtime_module(
+                        name.rsplit(".adapters.", 1)[0]
+                    ).AstrBotRuntime
 
                     def runtime(*args, **kwargs):
                         return actual(
@@ -143,29 +147,49 @@ class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
                         )
 
                     return SimpleNamespace(AstrBotRuntime=runtime)
-                return module
+                return real_import(name, *args, **kwargs)
 
+            registry = []
             context = SimpleNamespace(
-                get_all_stars=lambda: (), get_registered_star=lambda name: None
+                get_all_stars=lambda: registry,
+                get_registered_star=lambda name: next(
+                    (item for item in registry if item.name == name), None
+                ),
             )
 
-            def new_star():
+            def new_star(version):
                 with patch.dict(sys.modules, {"astrbot.api.star": star_module}):
                     instance = shell.YomihimeGameLink(context)
                 instance._plugin_root = installation
+                registry[:] = [
+                    SimpleNamespace(
+                        author="yomihime",
+                        name="astrbot_plugin_yomihime_game_link",
+                        version=version,
+                        activated=True,
+                        star_cls=instance,
+                        root_dir_name=installation.name,
+                        module=SimpleNamespace(__file__=str(installation / "main.py")),
+                    )
+                ]
                 return instance
 
-            write("1.0.0")
-            first = new_star()
-            with patch.object(
-                shell.importlib, "import_module", side_effect=controlled_import
-            ):
-                await first._start_generation()
-            self.assertEqual(first._state, "active")
-            database = Path(first._runtime._core.database.path).resolve(strict=True)
-            self.assertTrue(database.is_file())
-            first_epoch = first._generation.receipt["core_epoch"]
-            await first.terminate()
+            imports = SimpleNamespace(import_module=controlled_import)
+            write("1.0.0", 1)
+            first = new_star("1.0.0")
+            try:
+                with patch.object(shell, "importlib", imports):
+                    await first._start_generation()
+                self.assertEqual(first._state, "active")
+                database = Path(first._runtime._core.database.path).resolve(strict=True)
+                self.assertTrue(database.is_relative_to(data))
+                with closing(sqlite3.connect(database)) as connection:
+                    connection.execute("CREATE TABLE user_record (value TEXT)")
+                    connection.execute("INSERT INTO user_record VALUES ('original')")
+                    connection.commit()
+                first_epoch = first._generation.receipt["core_epoch"]
+            finally:
+                await first.terminate()
             source = files["services/core_runtime.py"]
             marker = b") -> CoreStartupReport:\n"
             self.assertIn(marker, source)
@@ -182,45 +206,55 @@ class CoreShellFallbackTest(unittest.IsolatedAsyncioTestCase):
                 files[f"{migration_dir}/{probe_file}"] = (
                     b"CREATE TABLE fallback_probe(id INTEGER);"
                 )
-            write("1.0.1")
-            successor = new_star()
+            write("1.0.1", 2)
+            successor = new_star("1.0.1")
             try:
-                with patch.object(
-                    shell.importlib, "import_module", side_effect=controlled_import
+                with (
+                    patch.object(shell, "importlib", imports),
+                    self.assertRaisesRegex(RuntimeError, "injected signed candidate"),
                 ):
-                    if changed_migration:
-                        with self.assertRaisesRegex(
-                            RuntimeError, "injected signed candidate"
-                        ):
-                            await successor._start_generation()
-                        self.assertEqual(successor._state, "failed")
-                        from contextlib import closing
-
-                        with closing(
-                            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
-                        ) as connection:
-                            self.assertIsNotNone(
-                                connection.execute(
-                                    "SELECT name FROM sqlite_master WHERE name='fallback_probe'"
-                                ).fetchone()
-                            )
-                    else:
-                        await successor._start_generation()
-                        self.assertEqual(successor._state, "fallback")
-                        self.assertEqual(successor._installed_version, "1.0.1")
-                        self.assertEqual(successor._running_version, "1.0.0")
-                        self.assertNotEqual(
-                            successor._installed_digest, successor._running_digest
-                        )
-                        self.assertGreater(
-                            successor._generation.receipt["core_epoch"], first_epoch + 1
-                        )
-                        self.assertTrue(successor._runtime.ready)
+                    await successor._start_generation()
+                self.assertEqual(successor._state, "failed")
+                self.assertEqual(successor._installed_version, "1.0.1")
+                self.assertIsNone(successor.get_ygl_endpoint_v1())
+                self.assertFalse(successor._runtime.ready)
+                self.assertFalse((data / "runtime-artifacts-v1").exists())
+                with closing(
+                    sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+                ) as connection:
+                    self.assertEqual(
+                        connection.execute("SELECT value FROM user_record").fetchall(),
+                        [("original",)],
+                    )
+                    self.assertEqual(
+                        bool(
+                            connection.execute(
+                                "SELECT name FROM sqlite_master WHERE name='fallback_probe'"
+                            ).fetchone()
+                        ),
+                        changed_migration,
+                    )
             finally:
                 await successor.terminate()
 
-    async def test_same_migrations_recovers_signed_cache_after_failed_start(self):
+            files["services/core_runtime.py"] = source
+            write("1.0.2", 3)
+            repaired = new_star("1.0.2")
+            try:
+                with patch.object(shell, "importlib", imports):
+                    await repaired._start_generation()
+                self.assertTrue(repaired._runtime.ready)
+                self.assertEqual(repaired._state, "active")
+                self.assertEqual(repaired._running_version, "1.0.2")
+                self.assertEqual(repaired._running_digest, repaired._installed_digest)
+                self.assertGreater(
+                    repaired._generation.receipt["core_epoch"], first_epoch + 1
+                )
+            finally:
+                await repaired.terminate()
+
+    async def test_failed_signed_upgrade_stays_closed_until_reinstalled(self):
         await self.run_case(False)
 
-    async def test_different_migrations_rejects_cache_without_rolling_back_data(self):
+    async def test_failed_signed_upgrade_preserves_committed_migration(self):
         await self.run_case(True)

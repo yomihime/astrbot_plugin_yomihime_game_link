@@ -10,7 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ygl_test_subject.adapters.astrbot.bundled import install_bundled_package
+from ygl_test_subject.adapters.astrbot.bundled import (
+    DEFAULT_BUNDLE_SELECTION,
+    install_bundled_package,
+    open_installed_builtin,
+)
+from ygl_test_subject.extensions.release_limits import RuntimeBundleError
+
+from tests.host.test_bundled_extensions import pin_installed_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,15 +44,23 @@ class TrustedAssemblyTests(unittest.TestCase):
             captured.files["assembly.json"] = b"{}"
 
     def test_installed_descriptor_tamper_or_extra_file_never_inherits_trust(self):
-        installed = install_bundled_package(self.plugin, self.data)
+        release = pin_installed_fixture(self.plugin)
+        self.addCleanup(release.release)
+        installed = open_installed_builtin(release, DEFAULT_BUNDLE_SELECTION)
         path = installed.package_dir / "assembly.json"
         before = path.read_bytes()
         path.write_bytes(b"{}")
-        self.assertFalse(install_bundled_package(self.plugin, self.data).trusted)
+        with self.assertRaisesRegex(RuntimeBundleError, "artifact_tampered"):
+            open_installed_builtin(release, DEFAULT_BUNDLE_SELECTION)
         path.write_bytes(before)
         extra = installed.package_dir / "unexpected.json"
         extra.write_bytes(b"{}")
-        self.assertFalse(install_bundled_package(self.plugin, self.data).trusted)
+        reopened = open_installed_builtin(release, DEFAULT_BUNDLE_SELECTION)
+        self.assertEqual(reopened.inventory.files, {"assembly.json": before})
+        with self.assertRaisesRegex(RuntimeBundleError, "resource_unavailable"):
+            release.read_resource("modules/ff14/unexpected.json")
+        with self.assertRaisesRegex(ValueError, "unsupported page resource extension"):
+            install_bundled_package(self.plugin, self.data)
 
     def test_adapter_requires_explicit_reviewed_selection_and_closed_refs(self):
         from ygl_test_subject.modules.ff14.assembly import SUPPORT

@@ -139,7 +139,7 @@ class ModulePageAssetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.normalize_plugin_page_path("../../outside.js")
 
-    def test_bundle_copy_and_candidate_manifest_binding(self):
+    def test_installed_bundle_and_candidate_manifest_binding(self):
         # Use the published package inputs only, never authoring/node_modules.
         import shutil
 
@@ -177,5 +177,5 @@ class ModulePageAssetTests(unittest.TestCase):
                 capture_page_resources(package._provenance, wrong)
             first = next(iter(resources))
             (installed.package_dir / first).write_bytes(b"modified")
-            repeated = install_bundled_package(plugin, data)
-            self.assertFalse(repeated.trusted)
+            with self.assertRaisesRegex(ValueError, "page resource hash mismatch"):
+                install_bundled_package(plugin, data)

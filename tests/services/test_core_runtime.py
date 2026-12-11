@@ -532,7 +532,8 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(runtime._pump_failure)
             finally:
                 await runtime.close()
-        self.assertIn("cache budget maintenance failed", "\n".join(logs.output))
+        self.assertIn("缓存容量清理失败", "\n".join(logs.output))
+        self.assertIn("RuntimeError", "\n".join(logs.output))
         self.assertNotIn("private-sentinel", "\n".join(logs.output))
 
     async def _public_web_runtime(self, *, detached=False, block_root=False):
@@ -2562,10 +2563,11 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 and runtime.database.executor._outstanding == 0
             )
             locker = runtime.database.connect()
-            locker.execute("BEGIN IMMEDIATE")
+            # Waking an idle Jobs driver reads the queue. Block that real read.
+            locker.execute("BEGIN EXCLUSIVE")
             runtime.jobs.notify_changed()
             await until(
-                lambda: "expire" in awaiting(runtime.jobs._driver)
+                lambda: "queued" in awaiting(runtime.jobs._driver)
                 and runtime.database.executor._outstanding > 0
             )
             cleanup = None

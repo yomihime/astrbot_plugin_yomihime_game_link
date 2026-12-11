@@ -16,11 +16,13 @@ from ygl_test_subject.adapters.astrbot.bundled import (
     install_bundled_package,
 )
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
-from ygl_test_subject.extensions.discovery import discover_packages
+from ygl_test_subject.extensions.discovery import _discover_windows, discover_packages
 from ygl_test_subject.extensions.factory_resolver import FilesystemFactorySource
+from ygl_test_subject.extensions.installed_release import InstalledRelease
 from ygl_test_subject.extensions.loader import CandidateState, ExtensionCandidate
 
 from scripts.build_release import build_release
+from scripts.release_envelope import release_manifest
 from yomihime_game_link_sdk.services import (
     ConfigSnapshot,
     HealthStatus,
@@ -30,6 +32,21 @@ from yomihime_game_link_sdk.services import (
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE_SOURCE = ROOT / "modules"
+
+
+def pin_installed_fixture(root):
+    files = {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in (root / "modules").rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    doc = release_manifest(
+        files,
+        {"author": "tests", "name": "fixture", "version": "1.0.0"},
+        {"package_id": "ygl_core"},
+    )
+    (root / "release.json").write_text(json.dumps(doc), encoding="utf-8")
+    return InstalledRelease(root, "core")
 
 
 class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
@@ -383,7 +400,10 @@ class BundledExtensionTests(unittest.IsolatedAsyncioTestCase):
         from ygl_test_subject.infrastructure.windows.fs import WindowsScanError
 
         with (
-            patch("ygl_test_subject.adapters.astrbot.bundled.os.name", "nt"),
+            patch(
+                "ygl_test_subject.adapters.astrbot.bundled.discover_packages",
+                _discover_windows,
+            ),
             patch(
                 "ygl_test_subject.infrastructure.windows.fs._check_runtime",
                 side_effect=WindowsScanError("unsupported_environment"),
