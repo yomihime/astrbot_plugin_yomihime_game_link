@@ -154,7 +154,9 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in dashboard.ROOT_FILES:
-                (root / name).write_bytes(b"synthetic root input")
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"synthetic root input")
             with self.assertRaisesRegex(
                 FileNotFoundError, "npm run build --prefix pages/frontend"
             ):
