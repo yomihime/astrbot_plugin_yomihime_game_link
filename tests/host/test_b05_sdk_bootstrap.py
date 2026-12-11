@@ -88,7 +88,9 @@ class SDKBootstrapTests(unittest.TestCase):
         repository = self.temp_root / "synthetic-plugin-root"
         repository.mkdir()
         for name in ROOT_FILES:
-            (repository / name).write_text("fixture", encoding="utf-8")
+            path = repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture", encoding="utf-8")
         for name in RUNTIME_DIRS:
             (repository / name).mkdir()
         _write_operator_script_fixtures(repository)
@@ -183,7 +185,9 @@ class SDKBootstrapTests(unittest.TestCase):
         repository = self.temp_root / "snapshot-plugin-root"
         repository.mkdir()
         for name in ROOT_FILES:
-            (repository / name).write_bytes((ROOT / name).read_bytes())
+            path = repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / name).read_bytes())
         for name in RUNTIME_DIRS:
             (repository / name).mkdir()
         _write_operator_script_fixtures(repository)
@@ -318,7 +322,9 @@ class SDKBootstrapTests(unittest.TestCase):
         incomplete_repository = self.temp_root / "missing-readme-plugin-root"
         incomplete_repository.mkdir()
         for name in ROOT_FILES:
-            (incomplete_repository / name).write_bytes(b"fixture")
+            path = incomplete_repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
         for name in RUNTIME_DIRS:
             (incomplete_repository / name).mkdir()
         (incomplete_repository / "README.md").unlink()
