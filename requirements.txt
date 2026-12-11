@@ -1,12 +1,18 @@
 # Runtime dependencies of the AstrBot plugin Core. The public SDK wheel stays
 # host-independent and declares no runtime dependencies.
-aiohttp>=3.13.2
-yarl>=1.22.0
-cryptography>=46.0.3
-icalendar>=7.3.0
-python-dateutil>=2.9.0.post0
-tzdata>=2026.4
+# ClientSession(middlewares=...)
+aiohttp>=3.12
+yarl
+# Ed25519PublicKey.from_public_bytes
+cryptography>=2.6
+# Component.decoded() returns text for UID, SUMMARY and STATUS.
+icalendar>=7
+# dateutil.tz.resolve_imaginary
+python-dateutil>=2.7
+tzdata
 # Core image rendering. The SDK remains definition-only with no dependencies.
-Pillow>=12.3.0
-resvg_py>=0.5.0
-qrcode>=8.2
+# Image.Resampling.LANCZOS
+Pillow>=9.1
+# svg_to_bytes(..., skip_system_fonts=True) returning PNG bytes
+resvg_py>=0.1.6
+qrcode

@@ -199,8 +199,8 @@ for(const bundleRoot of bundleRoots)for(const packageName of (await readdir(reso
  projected.push({package:packageName,resources:generated});
 }
 const loaderFunction = (name, cases, error) =>
- `export async function ${name}(entry){switch(entry){\n${[...new Set(cases)].sort().join('\n')}\ndefault:throw Error(${JSON.stringify(error)});}}\n`;
-await writeFile(resolve(shell,'module-loader.js'),"export const sharedRuntimeUrl=new URL('./runtime.js',import.meta.url).href;\n"+
+ `export async function ${name}(entry) {\nswitch (entry) {\n${[...new Set(cases)].sort().join('\n')}\ndefault: throw new Error('${error}');\n}\n}\n`;
+await writeFile(resolve(shell,'module-loader.js'),"export const sharedRuntimeUrl = new URL('./runtime.js', import.meta.url).href;\n"+
  loaderFunction('loadPage',branches,'Unknown module page')+
  loaderFunction('loadPresentation',presentationBranches,'Unknown module presentation'));
 const template='<template id="module-style-assets"></template>';

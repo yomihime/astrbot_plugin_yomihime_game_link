@@ -7,7 +7,9 @@ import stat
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ygl_test_subject.core.ports import SecretOwner
@@ -25,7 +27,10 @@ from ygl_test_subject.infrastructure.secret_store import (
     SecretStoreUnavailable,
     SQLiteSecretStore,
 )
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.database import (
+    SQLiteDatabase,
+    StorageEpochChangedError,
+)
 
 from yomihime_game_link_sdk.storage import SecretRef
 
@@ -179,6 +184,143 @@ class SelectorFailureTests(unittest.TestCase):
                 resolve_private_storage(fixture_root / "synthetic-data")
             self.assertEqual(error.exception.code, "ambiguous_storage")
             inventory.assert_not_called()
+
+
+class LegacyLayoutWithoutPrivateBaseTests(unittest.TestCase):
+    def setUp(self):
+        from ygl_test_subject.infrastructure import private_storage
+        from ygl_test_subject.infrastructure.windows import private_storage as windows
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.local = root / "local"
+        self.local.mkdir()
+        self.data = root / "data"
+        self.data.mkdir()
+        self.database = self.data / "runtime.sqlite3"
+        self.instance = (
+            self.local
+            / "yomihime-game-link"
+            / "instances"
+            / private_storage.instance_identity(self.data)
+        )
+        self.enterContext(
+            patch.object(
+                private_storage, "os", SimpleNamespace(name="nt", path=os.path)
+            )
+        )
+        self.enterContext(
+            patch.object(
+                windows, "identity_private_base", side_effect=ManagedKeyFileError
+            )
+        )
+        self.enterContext(
+            patch.object(
+                windows, "current_user_local_app_data", return_value=self.local
+            )
+        )
+        self.create_private_directory = self.enterContext(
+            patch.object(windows, "create_private_directory")
+        )
+
+    def _create_database(self):
+        with closing(sqlite3.connect(self.database, autocommit=True)) as connection:
+            connection.execute("CREATE TABLE synthetic (value TEXT)")
+            connection.execute("INSERT INTO synthetic VALUES ('legacy')")
+
+    def test_existing_database_opens_without_creating_private_scaffolding(self):
+        self._create_database()
+        before = self.database.read_bytes()
+
+        layout = resolve_private_storage(self.data)
+
+        self.assertEqual(layout.security_status, "legacy_review_required")
+        self.assertEqual(layout.database_path, self.database)
+        self.assertIsNone(layout.instance_root)
+        self.assertFalse(self.instance.parent.parent.exists())
+        self.assertEqual(self.database.read_bytes(), before)
+        self.create_private_directory.assert_not_called()
+
+    def test_private_selector_storage_or_unknown_artifact_blocks_fallback(self):
+        self._create_database()
+        self.instance.mkdir(parents=True)
+        self.assertEqual(
+            resolve_private_storage(self.data).database_path, self.database
+        )
+        for name in ("active.json", "storage", "storage-" + "1" * 32, "unknown"):
+            with self.subTest(name=name):
+                pending = self.instance / name
+                pending.touch()
+                try:
+                    with self.assertRaises(PrivateStorageError) as error:
+                        resolve_private_storage(self.data)
+                    self.assertEqual(error.exception.code, "ambiguous_storage")
+                finally:
+                    pending.unlink()
+        self.create_private_directory.assert_not_called()
+
+    def test_private_root_and_nonstandard_sidecar_are_rejected(self):
+        self._create_database()
+        sidecar = self.database.with_suffix(".sqlite3-wal")
+        sidecar.mkdir()
+        with self.assertRaises(PrivateStorageError):
+            resolve_private_storage(self.data)
+        private_root = self.instance.parent / "other" / "storage"
+        private_root.mkdir(parents=True)
+        (private_root / "runtime.sqlite3").touch()
+        with self.assertRaises(PrivateStorageError):
+            resolve_private_storage(private_root)
+
+    def test_empty_old_storage_scaffold_can_open_existing_ordinary_database(self):
+        self._create_database()
+        scaffold = self.instance / "storage"
+        scaffold.mkdir(parents=True)
+        self.assertEqual(
+            resolve_private_storage(self.data).database_path, self.database
+        )
+        (scaffold / "runtime.sqlite3").touch()
+        with self.assertRaises(PrivateStorageError):
+            resolve_private_storage(self.data)
+
+    def test_legacy_companions_without_ordinary_database_do_not_open(self):
+        (self.data / "keys").mkdir()
+        with self.assertRaises(PrivateStorageError):
+            resolve_private_storage(self.data)
+        self.assertFalse(self.database.exists())
+        self.database.mkdir()
+        with self.assertRaises(PrivateStorageError):
+            resolve_private_storage(self.data)
+        self.create_private_directory.assert_not_called()
+
+    def test_unknown_private_inventory_blocks_fallback(self):
+        self._create_database()
+        self.instance.mkdir(parents=True)
+        original_lstat = Path.lstat
+
+        def inaccessible(path):
+            if path == self.instance:
+                raise PermissionError
+            return original_lstat(path)
+
+        with (
+            patch.object(Path, "lstat", inaccessible),
+            self.assertRaises(PrivateStorageError),
+        ):
+            resolve_private_storage(self.data)
+        self.create_private_directory.assert_not_called()
+
+    def test_fenced_legacy_database_stays_fenced(self):
+        database = SQLiteDatabase(self.database)
+        database.initialize()
+        with closing(sqlite3.connect(self.database, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE private_storage_epoch SET state='fenced',operation_id='synthetic'"
+            )
+
+        layout = resolve_private_storage(self.data)
+
+        with self.assertRaises(StorageEpochChangedError):
+            SQLiteDatabase(layout.database_path).initialize()
+        self.create_private_directory.assert_not_called()
 
 
 @unittest.skipUnless(os.name == "nt", "Windows native storage boundary")

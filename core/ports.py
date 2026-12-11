@@ -1817,6 +1817,16 @@ class BindingRepository(Protocol):
 
 
 class GrantStore(Protocol):
+    async def reserve_player_exchange(
+        self, grant: Grant, operation: str, attempt: str
+    ) -> bool:
+        """Reserve submission once on this exact current grant, including after restart."""
+        ...
+
+    async def cancel_unsent_player_exchange(self, operation: str, attempt: str) -> None:
+        """Release a fence only if its own transport never started writing."""
+        ...
+
     async def current_grant(self, grant_id: str) -> Grant | None: ...
 
     async def list_for(
@@ -1842,7 +1852,12 @@ class LoginSessionRepository(Protocol):
     async def current(self, session_id: str) -> LoginSession | None: ...
 
     async def next_generation(
-        self, principal_id: str, module_id: str, *, expected_generation: int
+        self,
+        principal_id: str,
+        module_id: str,
+        *,
+        expected_generation: int,
+        source_id: str | None = None,
     ) -> LoginSession: ...
 
     async def save(
@@ -1871,6 +1886,7 @@ class AuthorizationRepository(GrantStore, LoginSessionRepository, Protocol):
         *,
         expected_generation: int,
         expected_grant_revision: int | None,
+        expired_predecessor: SecretRef | None = None,
     ) -> tuple[LoginSession, Grant]:
         """Atomically complete the verified session and create or rotate grant.
 
@@ -1882,6 +1898,8 @@ class AuthorizationRepository(GrantStore, LoginSessionRepository, Protocol):
         with matching owner/module and reject old, superseded, cancelled or
         expired sessions. Any failed session CAS or grant CAS rolls back both
         writes and exposes neither a completed session nor a new grant.
+        Replacing an expired player row additionally requires the exact
+        previous secret reference verified under the current source issuer.
         """
         ...
 
@@ -1997,7 +2015,11 @@ class SafeFileStore(Protocol):
     ) -> FileStage: ...
 
     async def commit(
-        self, stage: FileStage, metadata: ResourceMetadata
+        self,
+        stage: FileStage,
+        metadata: ResourceMetadata,
+        *,
+        placement: tuple[str, str, str | None] | None = None,
     ) -> ResourceMetadata: ...
 
     async def read(self, asset_id: str, scope: OwnerScope) -> bytes: ...

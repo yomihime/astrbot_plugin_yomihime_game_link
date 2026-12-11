@@ -1,6 +1,8 @@
 import asyncio
+import os
 import shutil
 import sqlite3
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +83,95 @@ class SQLiteDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(actual_versions, expected_versions)
         finally:
             connection.close()
+
+    @unittest.skipUnless(os.name == "nt", "Windows file attributes and share modes")
+    def test_readonly_migration_reports_write_access_without_changing_database(self):
+        path = self.root / "runtime.sqlite3"
+        database = SQLiteDatabase(path, migrations_dir=self._base_only_migrations())
+        database.initialize()
+        contents = path.read_bytes()
+        entries = set(self.root.iterdir())
+        path.chmod(stat.S_IREAD)
+        try:
+            with self.assertRaises(sqlite3.OperationalError) as raised:
+                SQLiteDatabase(
+                    path, storage_layout="legacy_review_required"
+                ).initialize()
+            self.assertEqual(raised.exception.sqlite_errorcode, sqlite3.SQLITE_READONLY)
+            self.assertEqual(
+                raised.exception.ygl_readonly_facts,
+                {
+                    "db_file": "runtime.sqlite3",
+                    "storage_layout": "legacy_review_required",
+                    "db_bytes": len(contents),
+                    "win_readonly": True,
+                    "query_only": 0,
+                    "win_db_write": 5,
+                    "win_dir_add_file": 0,
+                    "win_journal_write": -1,
+                    "win_wal_write": -1,
+                    "win_shm_write": -1,
+                },
+            )
+            self.assertTrue(
+                path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            )
+            self.assertEqual(path.read_bytes(), contents)
+            self.assertEqual(set(self.root.iterdir()), entries)
+        finally:
+            path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+    @unittest.skipUnless(os.name == "nt", "Win32 file access")
+    def test_readonly_sidecar_diagnostics_open_existing_files_only(self):
+        from ygl_test_subject.infrastructure.windows.sqlite_access import (
+            inspect_write_access,
+        )
+
+        path = self.root / "runtime.sqlite3"
+        journal = self.root / "runtime.sqlite3-journal"
+        path.write_bytes(b"main")
+        journal.write_bytes(b"journal")
+        journal.chmod(stat.S_IREAD)
+        try:
+            facts = inspect_write_access(path)
+            self.assertEqual(facts["win_db_write"], 0)
+            self.assertEqual(facts["win_journal_write"], 5)
+            self.assertIs(facts["journal_readonly"], True)
+            self.assertEqual(facts["win_wal_write"], -1)
+            self.assertEqual(facts["win_shm_write"], -1)
+            self.assertEqual(set(self.root.iterdir()), {path, journal})
+            self.assertEqual(
+                (path.read_bytes(), journal.read_bytes()), (b"main", b"journal")
+            )
+        finally:
+            journal.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+    @unittest.skipUnless(os.name == "nt", "Win32 sharing violations")
+    def test_readonly_diagnostics_identify_another_handles_share_mode(self):
+        from ygl_test_subject.infrastructure.windows import fs
+
+        path = self.root / "runtime.sqlite3"
+        SQLiteDatabase(path, migrations_dir=self._base_only_migrations()).initialize()
+        native = fs._Native()
+        value = fs._handle_value(
+            native.CreateFileW(
+                str(path),
+                fs.FILE_READ_DATA,
+                fs.FILE_SHARE_READ,
+                None,
+                fs.OPEN_EXISTING,
+                fs.FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+        )
+        self.assertIsNotNone(value)
+        with fs._Handle(native, value):
+            with self.assertRaises(sqlite3.OperationalError) as raised:
+                SQLiteDatabase(path).initialize()
+            facts = raised.exception.ygl_readonly_facts
+            self.assertIs(facts["win_readonly"], False)
+            self.assertEqual(facts["win_db_write"], 32)
+            self.assertEqual(facts["win_dir_add_file"], 0)
 
     def test_schema_170_upgrade_preserves_existing_values_bindings_and_cas(
         self,

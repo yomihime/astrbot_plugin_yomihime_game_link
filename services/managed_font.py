@@ -16,6 +16,7 @@ from ..presentation.bundled_font import (
 )
 from ..presentation.card_bitmap import BitmapUnavailable
 from ..presentation.system_font import SystemFontProvider
+from .managed_resources import drain_on_cancel
 
 FONT_URL = (
     "https://raw.githubusercontent.com/notofonts/noto-cjk/"
@@ -52,6 +53,7 @@ class ManagedFont:
         self._revision = 0
         self._generation = 0
         self._upload_lock = asyncio.Lock()
+        self._upload_settled = None
         self._state, self._source, self._error = "stopped", "none", None
 
     def provider(self):
@@ -87,15 +89,16 @@ class ManagedFont:
         generation = self._generation
         try:
             try:
-                content = self._read()
-                self._provider = self._canonical(content)
+                self._provider = await asyncio.to_thread(
+                    lambda: self._canonical(self._read())
+                )
                 self._source = "canonical"
                 self._change("ready")
                 return
             except Exception:
                 pass
             try:
-                self._provider = SystemFontProvider()
+                self._provider = await asyncio.to_thread(SystemFontProvider)
                 self._source = "system"
             except BitmapUnavailable:
                 self._provider, self._source = None, "none"
@@ -121,7 +124,6 @@ class ManagedFont:
             raise ValueError("invalid_resource_file")
         with self._path.open("rb") as stream:
             content = stream.read(FONT_SIZE + 1)
-        self._verify(content)
         return content
 
     @staticmethod
@@ -143,7 +145,7 @@ class ManagedFont:
             raise _FontParseFailure("font_parse_failed") from None
         return provider
 
-    def _install(self, content):
+    def _stage(self, content):
         provider = self._canonical(content)
         self._safe_root(create=True)
         temporary = None
@@ -155,17 +157,45 @@ class ManagedFont:
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, self._path)
-        finally:
+        except BaseException:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-        self._provider, self._source = provider, "canonical"
-        self._change("ready")
+            raise
+        return provider, temporary
+
+    async def _install(self, content, check_current):
+        staged = None
+
+        async def stage():
+            nonlocal staged
+            staged = await asyncio.to_thread(self._stage, content)
+
+        try:
+            # A cancelled caller still owns the temp file until the worker
+            # returns. Only this event loop can approve and publish it.
+            await drain_on_cancel(stage())
+            provider, temporary = staged
+            self._safe_root()
+            check_current()
+            os.replace(temporary, self._path)
+            staged = None
+            self._provider, self._source = provider, "canonical"
+            self._change("ready")
+        finally:
+            if staged is not None:
+                await drain_on_cancel(
+                    asyncio.to_thread(staged[1].unlink, missing_ok=True)
+                )
 
     async def _download(self):
         generation = self._generation
         if self._closed:
             return
+
+        def check_current():
+            if self._closed or generation != self._generation:
+                raise asyncio.CancelledError
+
         self._change("downloading")
         error = "download_connection"
         try:
@@ -208,7 +238,7 @@ class ManagedFont:
                         if self._closed or generation != self._generation:
                             return
                         try:
-                            self._install(content)
+                            await self._install(content, check_current)
                         except _FontParseFailure:
                             error = "download_fontparse"
                             break
@@ -238,13 +268,15 @@ class ManagedFont:
             if response.content_length not in (None, FONT_SIZE):
                 raise _DownloadFailure("download_length")
             content = bytearray()
+            digest = sha256()
             async for chunk in response.content.iter_chunked(65536):
                 if len(content) + len(chunk) > FONT_SIZE:
                     raise _DownloadFailure("download_length")
                 content.extend(chunk)
+                digest.update(chunk)
             if len(content) != FONT_SIZE:
                 raise _DownloadFailure("download_length")
-            if sha256(content).hexdigest() != FONT_SHA256:
+            if digest.hexdigest() != FONT_SHA256:
                 raise _DownloadFailure("download_digest")
             return bytes(content)
 
@@ -262,8 +294,8 @@ class ManagedFont:
 
     async def upload(self, content, check):
         generation = self._generation
-        self._verify(content)
         async with self._upload_lock:
+            await asyncio.to_thread(self._verify, content)
             if self._closed or generation != self._generation:
                 raise ValueError("font_manager_closed")
             # Hold writer ownership through cancellation, authorization and
@@ -271,6 +303,16 @@ class ManagedFont:
             self._change("checking")
             error = "upload_cancelled"
             installed = False
+            settled = self._upload_settled = asyncio.get_running_loop().create_future()
+
+            def authorize():
+                nonlocal error
+                error = "upload_rejected"
+                check()
+                if self._closed or generation != self._generation:
+                    raise ValueError("font_manager_closed")
+                error = "upload_write"
+
             try:
                 task = self._task
                 if task is not None and not task.done():
@@ -278,21 +320,20 @@ class ManagedFont:
                     # A cancelled child is an expected result; cancellation of
                     # this upload itself must still propagate to the caller.
                     await asyncio.gather(task, return_exceptions=True)
-                error = "upload_rejected"
-                check()
-                if self._closed or generation != self._generation:
-                    raise ValueError("font_manager_closed")
+                authorize()
                 try:
-                    self._install(content)
+                    await self._install(content, authorize)
                 except _FontParseFailure:
                     error = "upload_fontparse"
                     raise
-                except Exception:
-                    error = "upload_write"
+                except asyncio.CancelledError:
+                    error = "upload_cancelled"
                     raise
                 installed = True
                 return self.status()
             finally:
+                self._upload_settled = None
+                settled.set_result(None)
                 if (
                     not installed
                     and not self._closed
@@ -306,10 +347,13 @@ class ManagedFont:
         self._closed = True
         self._generation += 1
         generation, task = self._generation, self._task
+        upload = self._upload_settled
         if task is not None:
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        if upload is not None:
+            await asyncio.shield(upload)
         if generation != self._generation:
             return
         self._task = None

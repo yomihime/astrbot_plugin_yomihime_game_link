@@ -1,3 +1,4 @@
 # Optional controller only. Reuse an installed Edge/Chrome/Chromium.
 # Do not run playwright install; missing browser means text-only delivery.
-playwright>=1.48.0,<2
+# BrowserContext.route_web_socket
+playwright>=1.48

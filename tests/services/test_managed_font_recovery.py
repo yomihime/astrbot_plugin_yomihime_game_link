@@ -1,8 +1,9 @@
 """Deterministic upload/download ownership and failure recovery; no sockets."""
 
 import asyncio
+import threading
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 from ygl_test_subject.services import managed_font as fonts
@@ -24,7 +25,7 @@ class UploadRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         self.manager._closed = False
         if source == "canonical":
-            self.manager._install(self.content)
+            await self.manager._install(self.content, lambda: None)
         else:
             self.manager._provider = object() if source == "system" else None
             self.manager._source = source
@@ -203,5 +204,97 @@ class UploadRecoveryTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.manager._upload_lock.release()
         results = await asyncio.gather(*tasks)
-        self.assertEqual(checks, [1, 2])
+        self.assertEqual(checks, [1, 1, 2, 2])
         self.assertTrue(all(result["state"] == "ready" for result in results))
+
+    @contextmanager
+    def pause_after_staging(self):
+        loop = asyncio.get_running_loop()
+        staged, release = asyncio.Event(), threading.Event()
+        original = self.manager._stage
+
+        def stage(content):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            prepared = original(content)
+            loop.call_soon_threadsafe(staged.set)
+            if not release.wait(timeout=5):
+                prepared[1].unlink(missing_ok=True)
+                raise AssertionError("test did not release the staging worker")
+            return prepared
+
+        with patch.object(self.manager, "_stage", stage):
+            try:
+                yield staged, release
+            finally:
+                release.set()
+
+    async def test_upload_rechecks_authorization_after_staging(self):
+        self.manager._closed = False
+        allowed = True
+
+        def authorize():
+            if not allowed:
+                raise PermissionError
+
+        with self.pause_after_staging() as (staged, release):
+            upload = asyncio.create_task(self.manager.upload(self.content, authorize))
+            try:
+                await asyncio.wait_for(staged.wait(), timeout=5)
+                self.assertFalse(self.manager._path.exists())
+                self.assertEqual(len(list(self.root.glob(".font-*"))), 1)
+                allowed = False
+                release.set()
+                with self.assertRaises(PermissionError):
+                    await upload
+            finally:
+                release.set()
+                await asyncio.gather(upload, return_exceptions=True)
+        self.assertEqual(self.manager.status()["error"], "upload_rejected")
+        self.assertFalse(self.manager._path.exists())
+        self.assertFalse(list(self.root.glob(".font-*")))
+
+    async def test_cancelled_download_drains_staging_before_close_returns(self):
+        self.manager._closed = False
+        session = fixture.DownloadSession([fixture.DownloadResponse(self.content)])
+        with (
+            patch("aiohttp.ClientSession", session),
+            self.pause_after_staging() as (staged, release),
+        ):
+            task = self.manager._task = asyncio.create_task(self.manager._download())
+            try:
+                await asyncio.wait_for(staged.wait(), timeout=5)
+                closing = asyncio.create_task(self.manager.close())
+                await asyncio.sleep(0)
+                self.assertFalse(closing.done())
+                self.assertFalse(task.done())
+                release.set()
+                await closing
+                self.assertTrue(task.cancelled())
+            finally:
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(self.manager.status()["state"], "stopped")
+        self.assertFalse(self.manager._path.exists())
+        self.assertFalse(list(self.root.glob(".font-*")))
+
+    async def test_close_waits_for_staged_upload_and_fences_its_publication(self):
+        self.manager._closed = False
+        with self.pause_after_staging() as (staged, release):
+            upload = asyncio.create_task(
+                self.manager.upload(self.content, lambda: None)
+            )
+            try:
+                await asyncio.wait_for(staged.wait(), timeout=5)
+                closing = asyncio.create_task(self.manager.close())
+                await asyncio.sleep(0)
+                self.assertFalse(closing.done())
+                release.set()
+                with self.assertRaisesRegex(ValueError, "font_manager_closed"):
+                    await upload
+                await closing
+            finally:
+                release.set()
+                await asyncio.gather(upload, return_exceptions=True)
+        self.assertEqual(self.manager.status()["state"], "stopped")
+        self.assertFalse(self.manager._path.exists())
+        self.assertFalse(list(self.root.glob(".font-*")))

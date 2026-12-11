@@ -53,3 +53,60 @@ AstrBot 4.29.1父页bridge用普通Dashboard JWT发送API请求，没有向插�
 ## 测试边界
 
 离线合同测试读取并核验官方独立源码，真实集成测试执行完整宿主安装、鉴权和页面服务。测试根目录、JWT/凭据及所有来源响应均为隔离 fixture；不代表用户生产实例、真实业务 API 或 Windows 原生文件系统实机通过。
+
+## Player roles on private reads
+
+The host may set `PlayerReadPolicy.role_query` to `PlayerRoleQuery("role_id", "server", ("eur", "asia"))` when the issuer attests one role. The names and accepted regions are host configuration. The signed ticket must contain a single decimal-string `role_id` and a `region` from that list. The SDK call takes the same source and path as above. Before sending the GET, Core verifies the stored ticket against the current issuer key, audience, client, purpose, login nonce, expiration and grant account. It then supplies the two query fields. A change of role requires a fresh issuer confirmation.
+
+## Matching a private read to a credential presented by the current player
+
+A cooperating resource server can opt in to credential-bound reads. Declare its source with `authorization_only: true` and zero redirects. In trusted host composition, set `PlayerReadPolicy.delivery` to a `PlayerDelivery` and supply the issuer's `delivery_endpoint`. The latter must use the fixed resource hostname and verified HTTPS on port 443. One policy covers one module, owner capability and source. It can allow an account GET with one account parameter and a role GET using the configured role and region parameters. The login issuer independently verifies the player's original credential, then includes its exact-byte SHA-256, the decimal account ID in `sub`, and the configured policy's `scope` in `read_contract` in the signed login ticket. A role read also needs its signed role and region.
+
+A module uses the private generation's public SDK:
+
+```python
+expected = ygl.PlayerReadExpectation(account_id, cookie_sha256, role_id, region)
+response = await scope.http.fetch_player(ygl.HttpRequest(source_id, path), expected=expected)
+```
+
+For an account read omit both role arguments. The request has no headers, query or body. Core compares the supplied expectations against the signed ticket before deriving URL parameters. The credential digest is never a URL parameter. A grant for another player or digest cannot establish ownership of a newly submitted credential.
+
+Core sends a bounded HTTPS POST to the configured material endpoint with its grant ticket as a Bearer token and a JSON object identifying the nonce, client, source, module, capability, purpose, policy contract, GET origin, path, ordered query, account and credential digest. The destination operator authenticates that ticket, authorizes the exact request, and returns an object with the identical `target`, an `expires_at` UTC epoch within 60 seconds, a `cookies` object and a `proof` value. The target object must match the POST body field for field. The endpoint must issue material redeemable only once for the specified request. The host restricts cookie and proof header names to its configured profile and constructs the request itself. It verifies the live grant, ticket, invocation and material lifetime before sending and before returning the response. Credentials live in memory for one request. Known credential values in the response are redacted. SourceHttp returns only the fixed source URL in `final_url`.
+
+The loopback tests use a separate test CA and fabricated credentials. A live service needs participation from its identity and resource servers.
+
+### Application headers on the approved resource GET
+
+Trusted host composition may set `account_headers` or `role_headers` on
+`PlayerDelivery`. Each applies to its own fixed path. For example, an
+independent archive source can use these settings on its account endpoint:
+
+```python
+PlayerDelivery(
+    "/profile",
+    account_headers=PlayerApplicationHeaders(
+        (("User-Agent", "Archive/3"), ("X-App-Version", "3.0")),
+        issuer_device=True,
+        device_format="app",
+    ),
+)
+```
+
+The supported constant names are `User-Agent`, `Origin`, `Referer`,
+`X-Requested-With`, `X-App-Version`, `x-rpc-app_version`,
+`x-rpc-client_type`, and `x-rpc-language`. Each has its own bounded syntax.
+The account and role configurations enter the signed `read_contract`.
+Changing either requires a new login confirmation. Omitting both preserves
+the existing scope and material wire format.
+
+For a configured path, the material request's `target.application` contains
+the constant name/value map under `constants` and the boolean `issuer_device`.
+When true, it also specifies `device_format`. The cooperating issuer verifies
+the target against the ticket, returns the exact target and adds one `device`
+object to the material. The issuer supplies its own account-bound lowercase
+UUID in `id` and its validated fingerprint in `fp`. The `app` format sends
+`X-App-Device-Id` and `X-App-Device-Fingerprint` (64 lowercase hex digits).
+The `rpc` format sends `x-rpc-device_id` and `x-rpc-device_fp` (13 lowercase
+hex digits). The format selects field names and validation only. The SDK
+caller still supplies only its existing read expectations. Core includes the
+device values in response redaction and rechecks the grant before the GET.

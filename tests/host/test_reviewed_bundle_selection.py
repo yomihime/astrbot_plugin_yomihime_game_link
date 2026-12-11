@@ -33,13 +33,15 @@ class ReviewedBundleSelectionTests(unittest.TestCase):
         self.plugin.mkdir()
         self.data.mkdir()
 
-    def test_minimal_selected_by_host_uses_same_capture_and_immutable_install(self):
+    def test_minimal_selected_by_host_captures_the_installed_directory(self):
         source = self.plugin / "examples/modules/minimal"
         shutil.copytree(ROOT / "examples/modules/minimal", source)
         selection = ReviewedBundleSelection("minimal", "examples/modules")
         installed = install_bundled_package(self.plugin, self.data, selection=selection)
         self.assertTrue(installed.trusted)
-        self.assertTrue(installed.installed)
+        self.assertFalse(installed.installed)
+        self.assertEqual(installed.package_dir, source)
+        self.assertEqual(list(self.data.iterdir()), [])
         self.assertEqual(installed.inventory.package_id, "minimal")
         discovered = discover_packages(installed.extension_root)
         self.assertEqual([package.package_id for package in discovered], ["minimal"])
@@ -54,8 +56,8 @@ class ReviewedBundleSelectionTests(unittest.TestCase):
         self.assertFalse(reused.installed)
         self.assertEqual(reused.extension_root, installed.extension_root)
         (installed.package_dir / "pages/entry.js").write_bytes(b"untrusted")
-        refused = install_bundled_package(self.plugin, self.data, selection=selection)
-        self.assertFalse(refused.trusted)
+        with self.assertRaisesRegex(ValueError, "page resource hash mismatch"):
+            install_bundled_package(self.plugin, self.data, selection=selection)
 
     def test_empty_selection_needs_no_module_directory_and_writes_nothing(self):
         result = install_bundled_package(self.plugin, self.data, selection=None)

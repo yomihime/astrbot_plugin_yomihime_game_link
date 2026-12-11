@@ -48,6 +48,18 @@ from ...yomihime_game_link_sdk.services import ModuleHandlers as ModuleHandlers
 from ...yomihime_game_link_sdk.services import ModuleInstance as ModuleInstance
 from ...yomihime_game_link_sdk.services import ModuleRecords as ModuleRecords
 from ...yomihime_game_link_sdk.services import ModuleServices as ModuleServices
+from ...yomihime_game_link_sdk.services import (
+    PlayerExchangeFieldsResult as PlayerExchangeFieldsResult,
+)
+from ...yomihime_game_link_sdk.services import (
+    PlayerExchangeResult as PlayerExchangeResult,
+)
+from ...yomihime_game_link_sdk.services import (
+    PlayerReadExpectation as PlayerReadExpectation,
+)
+from ...yomihime_game_link_sdk.services import (
+    PlayerReferenceField as PlayerReferenceField,
+)
 from ...yomihime_game_link_sdk.services import ResolvedIdentity as ResolvedIdentity
 from ...yomihime_game_link_sdk.services import ResourceAccess as ResourceAccess
 from ...yomihime_game_link_sdk.services import ResourceCacheStats as ResourceCacheStats
@@ -258,6 +270,77 @@ def _safe_http_headers(headers: Mapping[str, str], *, response: bool = False):
         )
         raise ValueError(message)
     return result
+
+
+def check_PlayerReferenceField(self) -> None:
+    prefixes = {"session": "ygls1_", "login": "ygll1_", "cookie": "yglc1_"}
+    if (
+        type(self.purpose) is not str
+        or self.purpose not in prefixes
+        or type(self.version) is not int
+        or self.version not in (1, 2)
+        or type(self.reference) is not str
+    ):
+        raise ValueError("invalid issuer field")
+    prefix = ("v2_" if self.version == 2 else "") + prefixes[self.purpose]
+    if not re.fullmatch(prefix + "[0-9a-f]{64}", self.reference):
+        raise ValueError("invalid issuer field")
+
+
+def check_PlayerExchangeFieldsResult(self) -> None:
+    if (
+        type(self.code) is not int
+        or not -(2**31) <= self.code <= 0
+        or type(self.fields) is not tuple
+        or len(self.fields) > 3
+    ):
+        raise ValueError("invalid issuer outcome")
+    if self.code < 0:
+        if self.fields or self.account_alias is not None:
+            raise ValueError("unexpected rejected issuer fields")
+        return
+    if not self.fields or (
+        self.account_alias is not None
+        and (
+            type(self.account_alias) is not str
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.account_alias)
+        )
+    ):
+        raise ValueError("invalid issuer fields")
+    for item in self.fields:
+        if type(item) is not PlayerReferenceField:
+            raise ValueError("invalid issuer field")
+        check_PlayerReferenceField(item)
+    if len({item.purpose for item in self.fields}) != len(self.fields):
+        raise ValueError("duplicate issuer fields")
+
+
+def check_PlayerExchangeResult(self) -> None:
+    if type(self.code) is not int or not -(2**31) <= self.code <= 0:
+        raise ValueError("invalid issuer outcome")
+    if self.code < 0 and self.reference is None:
+        return
+    if (
+        self.code
+        or type(self.reference) is not str
+        or not re.fullmatch("ygl[sc]1_[0-9a-f]{64}", self.reference)
+    ):
+        raise ValueError("invalid issuer outcome")
+
+
+def check_PlayerReadExpectation(self) -> None:
+    """Policy-level grant matching follows the canonical DTO shape check."""
+    if type(self.credential_sha256) is not str or any(
+        value is not None and type(value) is not str
+        for value in (
+            self.account_id,
+            self.role_id,
+            self.region,
+            self.form_choice,
+            self.application_sha256,
+        )
+    ):
+        raise TypeError("invalid player expectation fields")
 
 
 def check_HttpRequest(self) -> None:
@@ -1135,8 +1218,11 @@ class Grant:
     secret_ref: SecretRef | None
     status: GrantStatus
     expires_at: datetime | None = None
+    source_id: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_id is not None:
+            _manifest_identifier(self.source_id, "player authorization source")
         for field in ("grant_id", "principal_id", "account_id"):
             value = getattr(self, field)
             if (
@@ -1195,8 +1281,11 @@ class LoginSession:
     generation: int
     status: LoginSessionStatus
     expires_at: datetime
+    source_id: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_id is not None:
+            _manifest_identifier(self.source_id, "player authorization source")
         for field in ("session_id", "principal_id"):
             value = getattr(self, field)
             if (

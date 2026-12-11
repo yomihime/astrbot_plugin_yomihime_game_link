@@ -791,8 +791,8 @@ class B04SubscriptionServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         previous_inputs = []
 
-        def evaluator(subscription, observation, previous_state):
-            previous_inputs.append(previous_state)
+        def evaluator(subscription, observation, previous_state, previous_observation):
+            previous_inputs.append((previous_state, previous_observation))
             return validate_contract(
                 EvaluationDecision(
                     {"baseline": observation.data_version}, False, None, None, None
@@ -813,9 +813,11 @@ class B04SubscriptionServiceTests(unittest.IsolatedAsyncioTestCase):
             observed = await self.observation_for(
                 created, identity=f"fresh-{version}", version=version
             )
-            with patch.object(self.public_evaluator, "evaluate", side_effect=evaluator):
+            with patch.object(
+                self.public_evaluator, "evaluate_checkpoint", new=evaluator, create=True
+            ):
                 self.assertTrue(await self.evaluate(observed))
-            self.assertIsNone(previous_inputs[-1])
+            self.assertEqual(previous_inputs[-1], (None, None))
             saved = await self.scheduler.current_checkpoint(
                 created.subscription_id, baseline.key
             )

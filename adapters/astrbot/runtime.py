@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-import tempfile
 import weakref
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -40,6 +39,7 @@ from ...infrastructure.private_storage import resolve_private_storage
 from ...infrastructure.secret_codec import AESGCMSecretCodec
 from ...infrastructure.sqlite.database import SQLiteDatabase
 from ...infrastructure.sync_diagnostics import measure_stage
+from ...presentation.bitmap_worker import render_bitmap
 from ...presentation.command_card import CommandCardRenderer
 from ...presentation.command_text import project_command_heading
 from ...presentation.rendering import GenericDisplayRenderer, RenderingBounds
@@ -88,6 +88,7 @@ from .bundled import (
     BundledExtensionError,
     ReviewedBundleSelection,
     install_bundled_package,
+    open_installed_builtin,
 )
 from .command_bridge import AstrBotCommandBridge, CommandHelp, CommandInvocation
 from .diagnostics import (
@@ -134,8 +135,12 @@ _BUNDLE_FAILURE_DIAGNOSTICS = {
         "恢复完整模块后重载插件。"
     ),
     "unsupported_environment": (
-        "当前 Windows/Python 环境未通过安全扫描器资格验证。请使用已支持的运行环境并重启宿主，"
-        "或向维护者提供脱敏的环境信息进行核验。"
+        "内置模块安全扫描需要兼容的 Win32 文件接口、结构布局和本地 NTFS 目录。"
+        "请检查文件系统、模块目录路径及宿主运行环境后重载插件。"
+    ),
+    "volume_query_failed": (
+        "内置模块安全扫描无法通过文件句柄读取卷信息。请检查模块目录所在卷是否可用，"
+        "以及宿主进程是否具有读取权限。"
     ),
     "package_permission_denied": "插件数据目录访问被拒绝。请由管理员检查目录权限后重载插件。",
     "extension_root_permission_denied": "内置模块目录访问被拒绝。请由管理员检查目录权限后重载插件。",
@@ -565,12 +570,14 @@ class AstrBotRuntime:
         *,
         plugin_root: str | Path,
         data_dir: str | Path,
+        installed_release=None,
         config: Mapping[str, object] | None = None,
         plain_factory: PlainFactory | None = None,
         chain_factory: MessageChainFactory | None = None,
         image_factory: ImageFactory | None = None,
         core_factory: Callable[..., CoreRuntime] = CoreRuntime,
         http_transport_factory: Callable[[], object] | None = None,
+        player_issuers=(),
         font_manager_factory=ManagedFont,
         bundled_selection: ReviewedBundleSelection | None = DEFAULT_BUNDLE_SELECTION,
     ) -> None:
@@ -592,12 +599,16 @@ class AstrBotRuntime:
         self._plugin_root = Path(plugin_root)
         # Credential authority has its own reviewed release input. Malformed
         # policy aborts initialization; UI fallback cannot grant credentials.
-        self._external_source_policies = ExternalSourcePolicies.load(self._plugin_root)
+        self._external_source_policies = ExternalSourcePolicies.load(
+            self._plugin_root, installed_release
+        )
         self._source_authorizations = AuthorizationManagement(
             self._external_source_policies
         )
         try:
-            self._static_page_projection = StaticPageProjection.load(self._plugin_root)
+            self._static_page_projection = StaticPageProjection.load(
+                self._plugin_root, installed_release
+            )
         except (OSError, ValueError, TypeError):
             # A malformed optional UI composition cannot grant external pages.
             self._static_page_projection = StaticPageProjection()
@@ -618,6 +629,7 @@ class AstrBotRuntime:
         self._core_factory = core_factory
         if http_transport_factory is not None and not callable(http_transport_factory):
             raise TypeError("http_transport_factory must be callable")
+        self._player_issuers = tuple(player_issuers)
         self._http_transport_factory = http_transport_factory
         self._lock = asyncio.Lock()
         self._evidence_seal = object()
@@ -637,7 +649,6 @@ class AstrBotRuntime:
         self._assembly_lease = None
         self._bundle_failure_reason: str | None = None
         self._source_credential_policies: tuple[SourceCredentialPolicy, ...] = ()
-        self._isolated_extension_dir: tempfile.TemporaryDirectory[str] | None = None
         self._ready = False
         self._generation = 0
         self._closing = False
@@ -1971,8 +1982,6 @@ class AstrBotRuntime:
             generation = self._generation
             if self._core is not None or self._http_transport is not None:
                 await self._close_owned_runtime()
-            else:
-                self._cleanup_isolated_extension_dir()
 
             self._message_receipts.close()
             self._message_receipts = _MessageReceipts()
@@ -1983,9 +1992,28 @@ class AstrBotRuntime:
             self._trusted_bundle = False
             self._bundle_failure_reason = None
             try:
-                installation = install_bundled_package(
-                    self._plugin_root, self._data_dir, selection=self._bundled_selection
+                release = getattr(
+                    getattr(self, "_hot_generation", None), "bundle", None
                 )
+                installed_namespace = None
+                if hasattr(release, "inventory"):
+                    installation = open_installed_builtin(
+                        release, self._bundled_selection
+                    )
+                    if installation.trusted:
+                        relative = installation.package_dir.relative_to(
+                            self._plugin_root
+                        )
+                        installed_namespace = ".".join(
+                            (release.namespace, *relative.parts)
+                        )
+                else:
+                    installation = await asyncio.to_thread(
+                        install_bundled_package,
+                        self._plugin_root,
+                        self._data_dir,
+                        selection=self._bundled_selection,
+                    )
             except BundledExtensionError as exc:
                 self._bundle_failure_reason = self._safe_bundle_reason(exc.code)
                 raise RuntimeError(self._bundle_failure_diagnostic()) from None
@@ -1998,7 +2026,9 @@ class AstrBotRuntime:
             if installation.trusted:
                 extension_root = installation.extension_root
                 self._assembly_lease = ReviewedSupportLease(
-                    installation.inventory.files, selected=True
+                    installation.inventory.files,
+                    selected=True,
+                    installed_namespace=installed_namespace,
                 )
                 support = self._assembly_lease.support
                 try:
@@ -2026,10 +2056,7 @@ class AstrBotRuntime:
                     + self._external_source_policies.credential_policies
                 )
             else:
-                self._isolated_extension_dir = tempfile.TemporaryDirectory(
-                    prefix="ygl-disabled-extensions-", dir=self._data_dir
-                )
-                extension_root = Path(self._isolated_extension_dir.name)
+                extension_root = self._plugin_root
                 defaults = {}
                 subscription_gates = MappingProxyType({})
                 self._source_credential_policies = (
@@ -2074,9 +2101,15 @@ class AstrBotRuntime:
                 storage_guard = layout.open_guard(isolate_credentials=True)
                 storage_guard.__enter__()
                 self._private_storage_guard = storage_guard
+                from ...infrastructure.sqlite.migrations import installed_migrations
+
                 database = SQLiteDatabase(
                     layout.database_path,
+                    storage_layout=layout.security_status,
                     migration_commit_guard=self._migration_commit_guard(),
+                    migration_source=(lambda: installed_migrations(release))
+                    if hasattr(release, "inventory")
+                    else None,
                 )
                 self._installation_trust = ExternalInstallationTrust(
                     database,
@@ -2106,6 +2139,8 @@ class AstrBotRuntime:
                 core = self._core_factory(
                     database=database,
                     extension_root=extension_root,
+                    extension_scanner=installation.scanner
+                    or (None if installation.trusted else lambda _: ()),
                     file_root=self._data_dir / "files",
                     secret_root=layout.secret_root,
                     secret_codec=AESGCMSecretCodec(managed_keys),
@@ -2127,7 +2162,10 @@ class AstrBotRuntime:
                     identity_namespace=PLUGIN_NAME,
                     factory_source=PackageFactorySources(
                         ReviewedInventoryFactorySource(
-                            installation.inventory, selected=True
+                            installation.inventory,
+                            selected=True,
+                            installed_namespace=installed_namespace,
+                            package_dir=installation.package_dir,
                         )
                     )
                     if installation.trusted
@@ -2150,6 +2188,8 @@ class AstrBotRuntime:
                     commentary_port=AstrBotSubscriptionCommentary(self._context),
                     analysis_port=AstrBotCommandAnalysis(self._context),
                     source_credential_policies=self._source_credential_policies,
+                    player_issuers=self._player_issuers,
+                    player_read_policies=tuple(i.policy for i in self._player_issuers),
                     managed_source_credentials=(
                         (self._assembly.managed_credentials if self._assembly else ())
                         + self._external_source_policies.managed_credentials
@@ -2220,7 +2260,6 @@ class AstrBotRuntime:
                     if self._private_storage_guard is not None:
                         self._private_storage_guard.__exit__(None, None, None)
                         self._private_storage_guard = None
-                    self._cleanup_isolated_extension_dir()
                     if self._assembly_lease is not None:
                         self._assembly_lease.release()
                         self._assembly_lease = None
@@ -2339,7 +2378,6 @@ class AstrBotRuntime:
                     if self._assembly_lease is not None:
                         self._assembly_lease.release()
                         self._assembly_lease = None
-                    self._cleanup_isolated_extension_dir()
                     await self._close_http_transport()
                 else:
                     raise CoreRuntimeCleanupPending("core_runtime_close")
@@ -2380,12 +2418,9 @@ class AstrBotRuntime:
             await self._publish_tools_or_close(core)
             hot = getattr(self, "_hot_generation", None)
             if hot is not None:
-                from ...bootstrap.loader import ArtifactCache
                 from ...services.external_packages import IndependentPackageRuntime
 
-                cache = getattr(hot, "cache", None) or ArtifactCache(self._data_dir)
-                hot.cache = cache
-                self._independent_packages = IndependentPackageRuntime(self, hot, cache)
+                self._independent_packages = IndependentPackageRuntime(self, hot)
                 from ...services.hot_update_admin import HotUpdateAdmin
 
                 self._hot_update_admin = HotUpdateAdmin(
@@ -2740,10 +2775,6 @@ class AstrBotRuntime:
                 await self._close_http_transport()
             except BaseException as exc:
                 pending.append(("http_transport_close", exc))
-            try:
-                self._cleanup_isolated_extension_dir()
-            except BaseException as exc:
-                pending.append(("isolated_extension_dir", exc))
         if pending:
             if len(pending) == 1 and isinstance(
                 pending[0][1], CoreRuntimeCleanupPending
@@ -2878,12 +2909,6 @@ class AstrBotRuntime:
             CapabilityHealth(HealthStatus.AVAILABLE, "local_transport_ready")
         )
 
-    def _cleanup_isolated_extension_dir(self) -> None:
-        directory = self._isolated_extension_dir
-        if directory is not None:
-            directory.cleanup()
-            self._isolated_extension_dir = None
-
     @staticmethod
     def _safe_bundle_reason(reason: str | None) -> str:
         return (
@@ -2980,7 +3005,8 @@ class AstrBotRuntime:
                     # Text-only overflow has no asset or raster reservation.
                     # Fence retained catalog facts without loading logo bytes.
                     self._core.require_help_source_current(source)
-            presentation = self._command_cards.help(
+            presentation = await render_bitmap(
+                self._command_cards.help,
                 str(text),
                 image=reserved and (source is None or card is not None),
                 card=card,

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 import threading
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -66,6 +69,8 @@ class SQLiteDatabase:
         timeout: float = 1.0,
         busy_timeout_ms: int | None = None,
         migration_commit_guard=None,
+        migration_source=None,
+        storage_layout: str = "unspecified",
     ) -> None:
         if not isinstance(path, (str, Path)) or not str(path).strip():
             raise ValueError("database path must be non-empty")
@@ -97,6 +102,8 @@ class SQLiteDatabase:
         self._executor: Any = None
         self._storage_epoch: int | None = None
         self._migration_commit_guard = migration_commit_guard
+        self._migration_source = migration_source
+        self._storage_layout = storage_layout
 
     def _validate_existing_file(self) -> None:
         if not self.path.exists():
@@ -184,18 +191,40 @@ class SQLiteDatabase:
             raise DatabaseCorruptionError("database integrity check failed")
 
     def _initialize_sync(self) -> int:
-        """Run startup integrity validation and migrations on the caller thread."""
+        """Validate the schema and migrate without scanning application data."""
 
         with self._init_lock:
             connection = self._connect()
+            readonly_facts = None
             try:
                 self._assert_storage_epoch(connection)
-                self._check_integrity(connection)
-                version = MigrationRunner(
-                    connection, directory=self.migrations_dir
-                ).apply(commit_guard=self._migration_commit_guard)
+                runner = self._migration_runner(connection)
+                if connection.execute("PRAGMA page_count").fetchone()[0] == 0:
+                    # SQLite needs the pointer map before the first schema
+                    # transaction. This pragma writes the new database header.
+                    guard = self._migration_commit_guard
+                    with guard() if guard is not None else nullcontext():
+                        connection.execute("PRAGMA auto_vacuum=INCREMENTAL")
+                version = runner.apply(commit_guard=self._migration_commit_guard)
                 self._assert_storage_epoch(connection)
             except sqlite3.DatabaseError as exc:
+                if getattr(exc, "sqlite_errorcode", 0) & 255 == sqlite3.SQLITE_READONLY:
+                    readonly_facts = exc.ygl_readonly_facts = {
+                        "db_file": "runtime.sqlite3"
+                        if self.path.name == "runtime.sqlite3"
+                        else "other",
+                        "storage_layout": self._storage_layout,
+                        "db_bytes": None,
+                        "win_readonly": None,
+                        "query_only": None,
+                        "win_db_write": None,
+                        "win_dir_add_file": None,
+                    }
+                    with suppress(sqlite3.Error):
+                        row = connection.execute("PRAGMA query_only").fetchone()
+                        if row is not None:
+                            readonly_facts["query_only"] = row[0]
+                    raise
                 if (
                     "malformed" in str(exc).lower()
                     or "not a database" in str(exc).lower()
@@ -206,6 +235,21 @@ class SQLiteDatabase:
                 raise
             finally:
                 connection.close()
+                if readonly_facts is not None:
+                    # Observe access after releasing SQLite's own file handle.
+                    # Diagnostics must never replace the original SQLite error.
+                    with suppress(OSError):
+                        info = self.path.lstat()
+                        readonly_facts["db_bytes"] = info.st_size
+                        if os.name == "nt":
+                            readonly_facts["win_readonly"] = bool(
+                                info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+                            )
+                    if os.name == "nt":
+                        with suppress(Exception):
+                            from ..windows.sqlite_access import inspect_write_access
+
+                            readonly_facts.update(inspect_write_access(self.path))
             self._sync_initialized = True
             return version
 
@@ -217,13 +261,16 @@ class SQLiteDatabase:
     def migrate(self) -> int:
         return self.initialize()
 
+    def _migration_runner(self, connection):
+        if self._migration_source is None:
+            return MigrationRunner(connection, directory=self.migrations_dir)
+        return MigrationRunner(connection, migrations=self._migration_source())
+
     def schema_version(self) -> int:
         self.initialize()
         connection = self._connect()
         try:
-            return MigrationRunner(
-                connection, directory=self.migrations_dir
-            ).current_version()
+            return self._migration_runner(connection).current_version()
         finally:
             connection.close()
 
@@ -333,7 +380,9 @@ class SQLiteUnitOfWork:
 
     def execute(self, sql: str, parameters: Iterable[Any] = ()) -> sqlite3.Cursor:
         self._ensure_open()
-        self._check_storage()
+        # BEGIN pins the checked SQLite snapshot until COMMIT or ROLLBACK.
+        if not self._entered or not self._connection.in_transaction:
+            self._check_storage()
         try:
             return self._connection.execute(sql, tuple(parameters))
         except sqlite3.IntegrityError as exc:
@@ -350,7 +399,8 @@ class SQLiteUnitOfWork:
         self, sql: str, parameters: Iterable[Sequence[Any]]
     ) -> sqlite3.Cursor:
         self._ensure_open()
-        self._check_storage()
+        if not self._entered or not self._connection.in_transaction:
+            self._check_storage()
         try:
             return self._connection.executemany(sql, parameters)
         except sqlite3.IntegrityError as exc:
@@ -393,7 +443,8 @@ class SQLiteUnitOfWork:
             with ExitStack() as stack:
                 for guard in self._commit_guards:
                     stack.enter_context(guard())
-                self._check_storage()
+                if not isinstance(self._connection, _GuardedConnection):
+                    self._check_storage()
                 self._connection.commit()
         except sqlite3.Error as exc:
             translated = _translate_sqlite_error(exc)

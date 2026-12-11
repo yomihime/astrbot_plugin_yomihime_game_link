@@ -83,6 +83,7 @@ class ContextIssuer:
         self._web_validator = public_web_validator
         self._web_deployment = deployment
         self._external_web_deployment = frozenset()
+        self._player_sessions = {}
         self._web_proofs: dict[str, tuple[object, PublicWebBinding]] = {}
         self._issued: dict[str, InvocationView] = {}
         self._messages: dict[str, _OwnedMessage] = {}
@@ -620,6 +621,42 @@ class ContextIssuer:
 
         return unsubscribe
 
+    def reserve_player_session(self, view, source, role, region, path):
+        self.require(view)
+        state = self._player_sessions.setdefault(view.invocation_id, {})
+        key = (source, role, region, path)
+        attempts, phase, _ = state.get(key, (0, "ready", None))
+        if phase != "ready" or attempts >= 8 or (key not in state and len(state) >= 32):
+            return False
+        state[key] = (attempts + 1, "pending", None)
+        return True
+
+    def finish_player_request(
+        self,
+        view,
+        source,
+        role,
+        region,
+        path,
+        issuing,
+        issued_fingerprint,
+        expired_fingerprint,
+    ):
+        """A confirmed resource response can reopen only the session it consumed."""
+        self.require(view)
+        state = self._player_sessions[view.invocation_id]
+        key = (source, role, region, path)
+        attempts, _, _ = state[key]
+        state[key] = (attempts, "issued" if issuing else "ready", issued_fingerprint)
+        if expired_fingerprint is not None:
+            for other, (count, phase, enrolled) in tuple(state.items()):
+                if (
+                    other[:3] == key[:3]
+                    and phase == "issued"
+                    and enrolled == expired_fingerprint
+                ):
+                    state[other] = (count, "ready", None)
+
     def release(self, view: InvocationView) -> None:
         """Release a completed request and its descendants, including expired ones."""
         try:
@@ -648,6 +685,7 @@ class ContextIssuer:
             pending.extend(self._children.pop(current_id, ()))
         observers = tuple(self._release_observers)
         for key in removed:
+            self._player_sessions.pop(key, None)
             released = self._issued.pop(key, None)
             self._leases.pop(key, None)
             self._messages.pop(key, None)

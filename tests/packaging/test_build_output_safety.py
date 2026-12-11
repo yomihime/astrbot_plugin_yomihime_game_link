@@ -101,7 +101,7 @@ class BuildOutputSafetyTests(unittest.TestCase):
             (root / "metadata.yaml").write_text("name: sample\nversion: v0.1.2\n")
             out = root / "dist"
             out.mkdir()
-            wheel = out / "yomihime_game_link_sdk-0.1.0a24-py3-none-any.whl"
+            wheel = out / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
             wheel.write_bytes(b"verified wheel fixture")
             before = wheel.stat()
 
@@ -139,7 +139,7 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "metadata.yaml").write_text("name: sample\nversion: v0.1.2\n")
-            wheel = root / "yomihime_game_link_sdk-0.1.0a24-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
             wheel.write_bytes(b"retained sentinel")
             os.link(wheel, root / "other-link")
             with self.assertRaisesRegex(ValueError, "hard link"):
@@ -154,7 +154,9 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in dashboard.ROOT_FILES:
-                (root / name).write_bytes(b"synthetic root input")
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"synthetic root input")
             with self.assertRaisesRegex(
                 FileNotFoundError, "npm run build --prefix pages/frontend"
             ):
@@ -259,7 +261,7 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "metadata.yaml").write_text("name: sample\nversion: v0.1.2\n")
-            wheel = root / "yomihime_game_link_sdk-0.1.0a24-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
             wheel.write_bytes(b"wheel")
             out = root / "out"
             out.mkdir()
@@ -308,6 +310,11 @@ class BuildOutputSafetyTests(unittest.TestCase):
                     root / directory,
                     ignore=shutil.ignore_patterns("__pycache__", "assets"),
                 )
+            (root / "modules").mkdir()
+            shutil.copyfile(
+                source / "modules/snapshot_formats.py",
+                root / "modules/snapshot_formats.py",
+            )
             shutil.copyfile(source / "__init__.py", root / "__init__.py")
             shutil.copyfile(
                 source / "scripts/build_dashboard_zip.py",

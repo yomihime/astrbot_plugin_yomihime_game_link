@@ -252,7 +252,13 @@ class ExternalSourcePolicies:
         self.timeout_manifests = MappingProxyType(timeout_manifests)
 
     @classmethod
-    def load(cls, root):
+    def load(cls, root, release=None):
+        if release is not None:
+            return (
+                cls(release.read_resource(POLICY_FILE))
+                if POLICY_FILE in release.inventory
+                else cls()
+            )
         path = root / POLICY_FILE
         if not path.exists() and not path.is_symlink():
             return cls()

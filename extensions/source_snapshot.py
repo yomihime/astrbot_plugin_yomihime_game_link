@@ -64,11 +64,27 @@ class PackageProvenance:
     package_identity: tuple[int, int] | None = None
     manifest_identity: tuple[int, int, int, int, int, int] | None = None
     windows_identity: WindowsPackageIdentity | None = None
+    installed_reader: object = field(default=None, repr=False, compare=False)
     _seal: object = field(default=None, repr=False, compare=False)
 
     @property
     def trusted(self) -> bool:
         return self._seal is _PROVENANCE_SEAL
+
+
+def installed_provenance(release, package_dir, package_id, manifest_bytes):
+    """Use the release's bounded digest-checked reader for this selected builtin."""
+    prefix = package_dir.relative_to(release.resource_root).as_posix() + "/"
+    return PackageProvenance(
+        platform="installed",
+        root_locator=os.fspath(package_dir.parent),
+        package_name=package_dir.name,
+        package_id=package_id,
+        manifest_sha256=hashlib.sha256(manifest_bytes).digest(),
+        manifest_abi=_manifest_abi(),
+        installed_reader=lambda name: release.read_resource(prefix + name),
+        _seal=_PROVENANCE_SEAL,
+    )
 
 
 def make_posix_provenance(

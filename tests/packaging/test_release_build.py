@@ -43,6 +43,13 @@ from scripts.build_release import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _write_root_inputs(root: Path) -> None:
+    for name in ROOT_FILES:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"runtime root asset")
+
+
 def _write_operator_script_fixtures(root: Path) -> None:
     for filename in FONT_ASSETS:
         path = root / filename
@@ -165,6 +172,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
             sys.meta_path.insert(0, BuildDependencyFinder())
             assert find_spec("yomihime_game_link_sdk") is None
+            assert find_spec("aiohttp") is None
             tool = runpy.run_path(str(root / "scripts" / "build_dashboard_zip.py"))
             initial_path = list(sys.path)
             with tool["_checkout_imports"]():
@@ -179,6 +187,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 assert "yomihime_game_link_sdk" not in sys.modules
                 assert not any(name.startswith("_ygl_release_build") for name in sys.modules)
             assert len(payloads) == 1
+            assert "aiohttp" not in sys.modules
             package_root, payload = payloads[0]
             assert package_root == root / "modules" / "ff14"
             assert {
@@ -345,8 +354,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_runtime_manifest_skips_cache_and_local_data_directories(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-manifest-") as work:
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -394,8 +402,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_pages_are_exact_required_assets_and_reject_hard_links(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-pages-") as work:
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -456,8 +463,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_ff14_bundle_rejects_unreviewed_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-bundle-") as work:
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -492,8 +498,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 ) as work,
             ):
                 root = Path(work).resolve()
-                for filename in ROOT_FILES:
-                    (root / filename).write_bytes(b"runtime root asset")
+                _write_root_inputs(root)
                 for directory in RUNTIME_DIRS:
                     (root / directory).mkdir()
                 _write_operator_script_fixtures(root)
@@ -595,8 +600,7 @@ class ReleaseBuildTests(unittest.TestCase):
             ) as outside_work,
         ):
             root = Path(work).resolve()
-            for filename in ROOT_FILES:
-                (root / filename).write_bytes(b"runtime root asset")
+            _write_root_inputs(root)
             for directory in RUNTIME_DIRS:
                 (root / directory).mkdir()
             _write_operator_script_fixtures(root)
@@ -652,7 +656,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_reused_sdk_wheel_still_requires_the_independent_pin(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-wheel-") as work:
             root = Path(work)
-            wheel = root / "yomihime_game_link_sdk-0.1.0a24-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
             wheel.write_bytes(b"not the reviewed wheel")
             output = root / "artifacts"
 

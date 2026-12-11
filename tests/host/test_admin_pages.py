@@ -85,7 +85,7 @@ class AdminPagesTests(unittest.IsolatedAsyncioTestCase):
             )
 
         astrbot = ModuleType("astrbot")
-        astrbot.__version__ = "4.29.1"
+        astrbot.__version__ = "4.29.0"
         self.modules = patch.dict(
             sys.modules, {"astrbot": astrbot, "astrbot.api.web": self.web}
         )
@@ -947,7 +947,7 @@ class AdminPagesTests(unittest.IsolatedAsyncioTestCase):
         facade.username = "synthetic"
         sys.modules["astrbot"].__version__ = "4.29.0"
         self.assertEqual(verified_dashboard_request(facade, path)[1], "synthetic")
-        sys.modules["astrbot"].__version__ = "4.29.1"
+        sys.modules["astrbot"].__version__ = "4.29.0"
         for content in (b'{"role":1,"role":2}', b"[]", b"{" + b" " * 9000 + b"}"):
             response = await self.client.post(
                 path,

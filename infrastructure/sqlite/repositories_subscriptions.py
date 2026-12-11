@@ -99,6 +99,7 @@ from ...yomihime_game_link_sdk.subscriptions import (
     ObservationCompleteness,
     PublicEventContribution,
 )
+from . import collection_snapshots, delivery_history
 from .database import SQLiteDatabase, SQLiteUnitOfWork
 
 _StoredDateTime = datetime
@@ -342,6 +343,14 @@ def _attach_public_event(unit, event, record, collected_at):
         else ("public-event:v1:" + hashlib.sha256(identity.encode("utf-8")).hexdigest())
     )
     route = _route_key(event.recipient)
+    if unit.execute(
+        "SELECT 1 FROM b04_retired_public_events WHERE window_id=? AND recipient_key=?",
+        (window_id, route),
+    ).fetchone():
+        _suppress_public_event(
+            unit, window_id, event, "sealed_membership", collected_at
+        )
+        return
     existing_member = unit.execute(
         "SELECT 1 FROM b04_digest_members WHERE window_id=? AND recipient_key=? AND subscription_id=? AND subscription_revision=? AND event_key=? AND event_version=?",
         (
@@ -423,6 +432,22 @@ def _attach_public_event(unit, event, record, collected_at):
     )
     _insert_digest_member(
         unit, DigestMemberAssociation(window_id, event.recipient, member, event)
+    )
+
+
+def _public_event_retired(unit, event, module_id):
+    if event.public_contribution is None:
+        return False
+    return (
+        unit.execute(
+            "SELECT 1 FROM b04_public_event_identity i JOIN b04_retired_public_events r "
+            "ON r.window_id=i.window_id AND r.recipient_key=? WHERE i.business_key=?",
+            (
+                _route_key(event.recipient),
+                _dump((module_id, event.recipient, event.event_key)),
+            ),
+        ).fetchone()
+        is not None
     )
 
 
@@ -1424,6 +1449,22 @@ class SQLiteSubscriptionLifecycleRepository(_Repository):
 
 
 class SQLiteSchedulerRepository(_Repository):
+    async def has_snapshot_backlog(self) -> bool:
+        return await self.database.executor.run_read(
+            lambda unit: bool(
+                unit.execute(
+                    "SELECT EXISTS(SELECT 1 FROM snapshot_gc LIMIT 1) "
+                    "OR EXISTS(SELECT 1 FROM snapshot_part_gc LIMIT 1)"
+                ).fetchone()[0]
+            )
+        )
+
+    async def prune_snapshots(self, limit: int = 128) -> int:
+        return await self.database.executor.run_transaction(
+            lambda unit: collection_snapshots.prune_snapshots(unit, limit),
+            begin_mode="IMMEDIATE",
+        )
+
     def __init__(
         self,
         database: SQLiteDatabase | str | Path,
@@ -1482,7 +1523,8 @@ class SQLiteSchedulerRepository(_Repository):
         rows = unit.execute(
             """
             WITH matching_jobs AS (
-                SELECT job_key, due_at, lease_token, lease_expires_at, observation_id
+                SELECT job_key, due_at, lease_token, lease_expires_at,
+                       coalesce(current_snapshot_id, observation_id) AS observation_id
                   FROM b04_collection_jobs
                  WHERE scope_kind='public'
                    AND json_extract(key_json,'$.fields.module_id')=?1
@@ -1614,19 +1656,19 @@ class SQLiteSchedulerRepository(_Repository):
                     continue
                 generation = 1 if old is None else old["generation"] + 1
                 due_at = now
-                if (
-                    old is not None
-                    and old["active"] == 1
-                    and work["observation_id"] is not None
-                ):
-                    previous = unit.execute(
-                        "SELECT observation_json FROM b04_observations WHERE observation_id=?",
-                        (work["observation_id"],),
-                    ).fetchone()
+                if old is not None and old["active"] == 1:
+                    previous = collection_snapshots.read_snapshot(
+                        unit,
+                        item.key,
+                        job,
+                        work["current_snapshot_id"],
+                        work["observation_id"],
+                        _load,
+                    )
                     if previous is not None:
                         due_at = max(
                             now,
-                            _load(previous[0]).collected_at
+                            previous.collected_at
                             + timedelta(seconds=item.cadence_seconds),
                         )
                 unit.execute(
@@ -1672,10 +1714,14 @@ class SQLiteSchedulerRepository(_Repository):
             if _read_background_fence(unit, lease.key) != lease.background_fence:
                 return None
             row = unit.execute(
-                "SELECT o.observation_json FROM b04_collection_jobs j JOIN b04_observations o ON o.observation_id=j.observation_id WHERE j.job_key=? AND j.lease_token=?",
+                "SELECT current_snapshot_id,observation_id FROM b04_collection_jobs WHERE job_key=? AND lease_token=?",
                 (_job_key(lease.key), lease.token),
             ).fetchone()
-            return None if row is None else _load(row[0])
+            if row is None:
+                return None
+            return collection_snapshots.read_snapshot(
+                unit, lease.key, _job_key(lease.key), row[0], row[1], _load
+            )
 
         return await self.database.executor.run_read(read)
 
@@ -1703,11 +1749,14 @@ class SQLiteSchedulerRepository(_Repository):
                 <= _utc_instant(self._utc_clock(), "utc_clock")
             ):
                 return None
-            saved = unit.execute(
-                "SELECT observation_json FROM b04_observations WHERE observation_id=?",
-                (row["observation_id"],),
-            ).fetchone()
-            return None if saved is None else _load(saved[0])
+            return collection_snapshots.read_snapshot(
+                unit,
+                lease.key,
+                _job_key(lease.key),
+                row["current_snapshot_id"],
+                row["observation_id"],
+                _load,
+            )
 
         return await self.database.executor.run_read(read)
 
@@ -1949,7 +1998,7 @@ class SQLiteSchedulerRepository(_Repository):
             if record is None or record.collection_key != collection_key:
                 return None
             state_row = unit.execute(
-                "SELECT state_json,cursor_json,revision,gate_revision,intent_revision FROM b04_evaluation_states WHERE subscription_id=?",
+                "SELECT state_json,cursor_json,revision,gate_revision,intent_revision,snapshot_id FROM b04_evaluation_states WHERE subscription_id=?",
                 (subscription_id,),
             ).fetchone()
             if state_row is None:
@@ -1957,14 +2006,25 @@ class SQLiteSchedulerRepository(_Repository):
                     SubscriptionEvaluationSnapshot(record, None, None, None), None, None
                 )
             state = _load(state_row[0])
-            cursor = _load(state_row[1])
-            observation_row = unit.execute(
-                "SELECT observation_json FROM b04_observations WHERE observation_id=?",
-                (cursor.observation_id,),
-            ).fetchone()
-            if observation_row is None:
-                raise ValueError("stored evaluation observation is unavailable")
-            observation = _load(observation_row[0])
+            snapshot_id = state_row["snapshot_id"]
+            cursor = _load(state_row["cursor_json"]) if snapshot_id is None else None
+            if snapshot_id is None and not isinstance(cursor, ObservationCursor):
+                raise ValueError("stored evaluation cursor is invalid")
+            observation = collection_snapshots.read_snapshot(
+                unit,
+                collection_key,
+                _job_key(collection_key),
+                snapshot_id,
+                cursor.observation_id if cursor is not None else None,
+                _load,
+            )
+            if cursor is None:
+                cursor = ObservationCursor(
+                    observation.observation_id,
+                    observation.data_version,
+                    observation.completeness,
+                    observation.covered_ids,
+                )
             return EvaluationCheckpoint(
                 SubscriptionEvaluationSnapshot(record, state, cursor, observation),
                 state_row["revision"],
@@ -2158,53 +2218,39 @@ class SQLiteSchedulerRepository(_Repository):
                         yield
 
                 unit.add_commit_guard(guarded_commit)
-                unit.execute(
-                    "INSERT INTO b04_observations VALUES (?,?,?,?,?,?)",
-                    (
-                        observation.observation_id,
-                        job,
-                        observation.data_version,
-                        observation.completeness.value,
-                        _dump(observation.payload),
-                        _dump(observation),
-                    ),
-                )
                 if observation.completeness is not ObservationCompleteness.FAILED:
+                    collection_snapshots.save_snapshot(unit, observation, job, _dump)
                     for item in commit.subscriptions:
                         projected = item.projected_observation
                         if projected is not None:
-                            unit.execute(
-                                "INSERT INTO b04_observations VALUES (?,?,?,?,?,?)",
-                                (
-                                    projected.observation_id,
-                                    _job_key(projected.key),
-                                    projected.data_version,
-                                    projected.completeness.value,
-                                    _dump(projected.payload),
-                                    _dump(projected),
-                                ),
+                            collection_snapshots.save_snapshot(
+                                unit,
+                                projected,
+                                _job_key(projected.key),
+                                _dump,
+                                source_id=observation.observation_id,
                             )
-                        state_json, cursor_json = _dump(item.state), _dump(item.cursor)
+                        state_json = _dump(item.state)
                         if item.expected_state_revision is None:
                             unit.execute(
                                 "INSERT INTO b04_evaluation_states "
-                                "(subscription_id,revision,state_json,cursor_json,gate_revision,intent_revision) VALUES (?,?,?,?,?,?)",
+                                "(subscription_id,revision,state_json,cursor_json,gate_revision,intent_revision,snapshot_id) VALUES (?,?,?,'null',?,?,?)",
                                 (
                                     item.subscription_id,
                                     item.state.revision,
                                     state_json,
-                                    cursor_json,
                                     current.gate_revision,
                                     current.intent_revision,
+                                    item.cursor.observation_id,
                                 ),
                             )
                         else:
                             cur = unit.execute(
-                                "UPDATE b04_evaluation_states SET revision=?,state_json=?,cursor_json=?,gate_revision=?,intent_revision=? WHERE subscription_id=? AND revision=?",
+                                "UPDATE b04_evaluation_states SET revision=?,state_json=?,cursor_json='null',snapshot_id=?,gate_revision=?,intent_revision=? WHERE subscription_id=? AND revision=?",
                                 (
                                     item.state.revision,
                                     state_json,
-                                    cursor_json,
+                                    item.cursor.observation_id,
                                     current.gate_revision,
                                     current.intent_revision,
                                     item.subscription_id,
@@ -2228,9 +2274,16 @@ class SQLiteSchedulerRepository(_Repository):
                         for assoc in item.digest_members:
                             _insert_digest_member(unit, assoc)
                     unit.execute(
-                        "UPDATE b04_collection_jobs SET observation_id=? WHERE job_key=?",
+                        "UPDATE b04_collection_jobs SET current_snapshot_id=?,observation_id=NULL,failure_count=0 WHERE job_key=?",
                         (observation.observation_id, job),
                     )
+                else:
+                    unit.execute(
+                        "UPDATE b04_collection_jobs SET failure_count=failure_count+1,"
+                        "last_failure_code='collection_failed',last_failure_at=? WHERE job_key=?",
+                        (_iso(observation.collected_at), job),
+                    )
+                collection_snapshots.prune_snapshots(unit, 1, foreground=True)
                 unit.execute(
                     "UPDATE b04_collection_jobs SET lease_token=NULL,lease_expires_at=NULL,due_at=? WHERE job_key=? AND lease_token=?",
                     (
@@ -2380,6 +2433,21 @@ class SQLiteDigestWindowRepository(_Repository):
         if not destination:
             return None
         event = envelope.member_associations[0].event
+        prior_routes = unit.execute(
+            "SELECT conversation_id FROM b04_retired_public_groups WHERE module_id=("
+            "SELECT json_extract(record_json,'$.fields.module_id') FROM b04_subscriptions WHERE subscription_id=?) "
+            "AND event_key=? AND adapter_id=? AND delivery_route=?",
+            (
+                event.subscription_id,
+                event.event_key,
+                envelope.recipient.adapter_id,
+                envelope.recipient.delivery_route,
+            ),
+        )
+        if envelope.recipient.kind is ConversationKind.GROUP and any(
+            resolve(row[0]) == destination for row in prior_routes
+        ):
+            return DeliveryState.SENT
         # The business event key includes the content revision. This matches
         # the public event identity table, independent of payload format version.
         rows = unit.execute(
@@ -2598,7 +2666,9 @@ class SQLiteDigestWindowRepository(_Repository):
                 "MIN(m.association_json) AS association_json "
                 "FROM b04_digest_windows w JOIN b04_digest_members m USING(window_id) "
                 "LEFT JOIN b04_digest_envelopes e ON e.window_id=w.window_id AND e.recipient_key=m.recipient_key "
-                "WHERE w.due_at<=? AND (e.envelope_id IS NULL OR e.state='ready' "
+                "WHERE w.due_at<=? AND NOT EXISTS (SELECT 1 FROM b04_retired_public_events r "
+                "WHERE r.window_id=w.window_id AND r.recipient_key=m.recipient_key) "
+                "AND (e.envelope_id IS NULL OR e.state='ready' "
                 "OR (e.state='failed' AND e.retry_at IS NOT NULL AND e.retry_at<=?))"
             )
             parameters = [_iso(now), _iso(now)]
@@ -2712,6 +2782,11 @@ class SQLiteDigestWindowRepository(_Repository):
             ):
                 return None
             route = _route_key(recipient)
+            if unit.execute(
+                "SELECT 1 FROM b04_retired_public_events WHERE window_id=? AND recipient_key=?",
+                (window_id, route),
+            ).fetchone():
+                return None
             row = unit.execute(
                 "SELECT * FROM b04_digest_envelopes WHERE window_id=? AND recipient_key=?",
                 (window_id, route),
@@ -2834,6 +2909,8 @@ class SQLiteDigestWindowRepository(_Repository):
         saved_event = _read_event(event)
         if saved_event is None or saved_event.recipient != recipient:
             return DigestMemberDisposition.UNAUTHORIZED
+        if _public_event_retired(unit, saved_event, record.module_id):
+            return DigestMemberDisposition.CANCELLED
         try:
             due = _utc_instant(
                 _StoredDateTime.fromisoformat(window["due_at"]), "digest due"
@@ -3341,6 +3418,19 @@ class SQLiteDigestWindowRepository(_Repository):
 
 
 class SQLiteDeliveryRepository(_Repository):
+    async def prune_history(self, *, now: datetime) -> bool:
+        """Prune one batch and report whether maintenance has more due work."""
+        now = _utc_instant(now, "now")
+
+        def dump_member(key):
+            event, version, subscription, revision = key
+            return _dump(DigestMember(subscription, revision, event, version))
+
+        return await self.database.executor.run_transaction(
+            lambda unit: delivery_history.prune(unit, now, dump_member),
+            begin_mode="DEFERRED",
+        )
+
     def _event_qualified(
         self, unit: SQLiteUnitOfWork, row: sqlite3.Row, event: DeliveryEvent
     ) -> bool:
@@ -3355,6 +3445,7 @@ class SQLiteDeliveryRepository(_Repository):
             or subscription.status is not SubscriptionStatus.ACTIVE
             or subscription.notification_mode != "instant"
             or subscription.recipient != event.recipient
+            or _public_event_retired(unit, event, subscription.module_id)
         ):
             return False
         current = _read_subscription_fence(
@@ -3397,6 +3488,13 @@ class SQLiteDeliveryRepository(_Repository):
                 if value == event:
                     return value
                 raise UniqueConstraintViolation("delivery-event")
+            if event.public_contribution is not None:
+                owner = unit.execute(
+                    "SELECT json_extract(record_json,'$.fields.module_id') FROM b04_subscriptions WHERE subscription_id=?",
+                    (event.subscription_id,),
+                ).fetchone()
+                if owner is not None and _public_event_retired(unit, event, owner[0]):
+                    raise UniqueConstraintViolation("delivery-event")
             _upsert_event(unit, event)
             return event
 
@@ -3871,7 +3969,41 @@ class SQLiteDeliveryRepository(_Repository):
                 if existing == envelope:
                     return existing
                 raise UniqueConstraintViolation("digest-envelope")
+            if unit.execute(
+                "SELECT 1 FROM b04_retired_public_events WHERE window_id=? AND recipient_key=?",
+                (envelope.window_id, _route_key(envelope.recipient)),
+            ).fetchone():
+                raise UniqueConstraintViolation("digest-envelope")
+            if envelope.window_id.startswith("public-event:v1:"):
+                for item in envelope.member_associations:
+                    event = item.event
+                    owner = unit.execute(
+                        "SELECT json_extract(record_json,'$.fields.module_id') FROM b04_subscriptions "
+                        "WHERE subscription_id=?",
+                        (event.subscription_id,),
+                    ).fetchone()
+                    if owner is not None and event.public_contribution is not None:
+                        business_key = _dump(
+                            (owner[0], event.recipient, event.event_key)
+                        )
+                        unit.execute(
+                            "INSERT OR IGNORE INTO b04_public_event_identity VALUES (?,?)",
+                            (business_key, envelope.window_id),
+                        )
+                        saved = unit.execute(
+                            "SELECT window_id FROM b04_public_event_identity WHERE business_key=?",
+                            (business_key,),
+                        ).fetchone()
+                        if saved[0] != envelope.window_id:
+                            raise UniqueConstraintViolation("digest-envelope")
             _save_envelope(unit, envelope)
+            members = set(envelope.members)
+            members.update(receipt.member for receipt in envelope.member_receipts)
+            for member in members:
+                unit.execute(
+                    "INSERT INTO b04_history_envelope_refs VALUES (?,?)",
+                    (envelope.envelope_id, _dump(member)),
+                )
             return envelope
 
         return await self.database.executor.run_transaction(

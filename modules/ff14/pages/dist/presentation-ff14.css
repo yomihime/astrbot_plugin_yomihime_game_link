@@ -1,0 +1,2 @@
+.ff14-logo-effect{isolation:isolate;pointer-events:none;background:var(--ff14-logo-color);width:100%;height:100%;display:block;position:relative;overflow:hidden;-webkit-mask-position:50%;mask-position:50%;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}.ff14-logo-sweep{pointer-events:none;opacity:0;background:linear-gradient(225deg,#0000 43%,#fff6da 50%,#0000 57%);position:absolute;inset:0}
+/*$vite$:1*/

@@ -17,8 +17,8 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from ygl_test_subject.bootstrap.loader import ArtifactCache, CoreGeneration
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleStore
+from ygl_test_subject.bootstrap.loader import CoreGeneration
+from ygl_test_subject.extensions.installed_release import InstalledRelease
 
 from tests.extensions.test_private_runtime_bundle import _release, _write
 from tests.host.test_external_packages import _Font, _Transport
@@ -51,6 +51,17 @@ def runtime_files():
     return result
 
 
+def runtime_module(namespace):
+    module = importlib.import_module(namespace + ".adapters.astrbot.runtime")
+    storage = importlib.import_module(namespace + ".infrastructure.private_storage")
+    # This lifecycle fixture owns its database. Real Windows storage selection has
+    # a separate integration suite and must not allocate outside the fixture.
+    module.resolve_private_storage = lambda path: storage.PrivateStorageLayout(
+        path, path, None, "legacy_review_required"
+    )
+    return module
+
+
 class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="ygl-private-integration-")
@@ -68,14 +79,15 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.installation = self.root / "core"
         files = runtime_files()
         _write(self.installation, files)
-        self.store = RuntimeBundleStore()
-        self.bundle = self.store.capture(
-            self.installation, _release(files, package_id="ygl_core"), kind="core"
-        )
+        doc = _release(files, package_id="ygl_core")
+        doc["schema"] = "ygl.release/2"
+        del doc["release_sequence"], doc["channel"]
+        (self.installation / "release.json").write_text(json.dumps(doc))
+        self.bundle = InstalledRelease(self.installation, "core")
         self.generation = CoreGeneration(object(), self.context, self.data, self.bundle)
         self.assertEqual((await self.generation.acquire())["state"], "acquired")
         namespace = self.bundle.mount_core()
-        module = importlib.import_module(namespace + ".adapters.astrbot.runtime")
+        module = runtime_module(namespace)
         self.runtime = module.AstrBotRuntime(
             self.context,
             plugin_root=self.bundle.resource_root,
@@ -86,10 +98,9 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             chain_factory=lambda chain: list(chain),
             http_transport_factory=_Transport,
         )
-        self.generation.cache = ArtifactCache(self.data, store=self.store)
         self.generation.attach(self.runtime)
-        await self.runtime.initialize()
         self.addAsyncCleanup(self.stop)
+        await self.runtime.initialize()
         self.assertTrue(self.runtime.ready)
         self.manager = self.runtime._independent_packages
         self.namespace = namespace
@@ -110,6 +121,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         sequence=1,
         *,
         source_transform=None,
+        manifest_transform=None,
         requirements=None,
         required_features=(),
         payload_mib=0,
@@ -167,6 +179,8 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 b"evaluators={}", b'evaluators={}, jobs={"work": JobHandler()}'
             )
             source += b"\nimport asyncio\nENTERED=asyncio.Event()\nRELEASE=asyncio.Event()\nCANCELLED=asyncio.Event()\nDENIED=asyncio.Event()\nLIVE=0\nclass JobHandler:\n    async def run(self, invocation, parameters, control):\n        global LIVE\n        LIVE += 1\n        try:\n            if parameters.get('hold'):\n                ENTERED.set()\n                while not RELEASE.is_set():\n                    try:\n                        await RELEASE.wait()\n                    except asyncio.CancelledError:\n                        CANCELLED.set()\n                try:\n                    await control.update({'late': True})\n                except Exception:\n                    DENIED.set()\n            return {'finished': True}\n        finally:\n            LIVE -= 1\n"
+        if manifest_transform is not None:
+            manifest_transform(manifest)
         if source_transform is not None:
             source = source_transform(source)
         files = {
@@ -399,7 +413,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             if getattr(m, "PREPARE_FAILURE", False) is True
         )
         self.assertEqual(len(module.STOPPED), 1)
-        held = self.store.reserved_bytes("dlc")
+        held = sum(child.total_bytes for child in self.generation.bundle._children)
         self.assertGreater(held, 0)
         retire = await self.manager.endpoint.request(
             installation.instance, {"protocol": "ygl.control/1", "op": "retire"}
@@ -414,13 +428,13 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(module.STOPPED), 1)
         candidate, _ = await self.make_dlc("after_failed_stop")
         captures = []
-        original_capture = self.manager.cache.capture
+        original_capture = self.manager._prepare
 
         async def forbidden_capture(*args, **kwargs):
             captures.append(True)
             return await original_capture(*args, **kwargs)
 
-        self.manager.cache.capture = forbidden_capture
+        self.manager._prepare = forbidden_capture
         errors = importlib.import_module(
             self.namespace + ".yomihime_game_link_sdk.host"
         )
@@ -428,7 +442,9 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await self.manager.replace(candidate)
         self.assertEqual(denied.exception.code, "cleanup_pending")
         self.assertEqual(captures, [])
-        self.assertEqual(self.store.reserved_bytes("dlc"), held)
+        self.assertEqual(
+            sum(child.total_bytes for child in self.generation.bundle._children), held
+        )
         self.assertIs(self.manager._retired_prepared[package.transition_id], cleanup)
         self.assertEqual(len(module.STOPPED), 1)
         result = await self.generation.terminate(timeout=0.2)
@@ -437,7 +453,9 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         result = await successor.acquire()
         self.assertNotEqual(result["state"], "acquired")
         self.assertFalse(self.generation.cleanup_complete)
-        self.assertEqual(self.store.reserved_bytes("dlc"), held)
+        self.assertEqual(
+            sum(child.total_bytes for child in self.generation.bundle._children), held
+        )
         print(
             json.dumps(
                 {
@@ -459,7 +477,6 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 cls(
                     self.runtime,
                     self.generation,
-                    self.manager.cache,
                     prepare_timeout=value,
                 )
 
@@ -469,7 +486,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.manager._prepare_timeout = 0.15
         sibling, _ = await self.make_dlc("prepare_sibling")
         await self.manager.replace(sibling)
-        baseline = self.store.reserved_bytes("dlc")
+        baseline = sum(child.total_bytes for child in self.generation.bundle._children)
         installation, operation, module = await self.preparing_fixture(
             "prepare_timeout"
         )
@@ -484,7 +501,10 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(id(installation.instance), self.manager._prepared)
         self.assertFalse(self.manager._retired_prepared)
         self.assertEqual(module.STOPPED, [])
-        self.assertGreater(self.store.reserved_bytes("dlc"), baseline)
+        self.assertGreater(
+            sum(child.total_bytes for child in self.generation.bundle._children),
+            baseline,
+        )
         self.assertNotIn("prepare_timeout", self.manager.packages)
 
     async def test_core_close_cancels_cooperative_prepare_before_deadline(self):
@@ -494,7 +514,9 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["state"], "quiet")
         self.assertTrue(module.CANCELLED.is_set())
         self.assertTrue(operation.task.done())
-        self.assertEqual(self.store.reserved_bytes("dlc"), 0)
+        self.assertEqual(
+            sum(child.total_bytes for child in self.generation.bundle._children), 0
+        )
 
     async def test_retire_preparing_ordinary_package_before_any_lease(self):
         installation, operation, module = await self.preparing_fixture(
@@ -522,9 +544,36 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation.reply["state"], "disabled")
         self.assertEqual(len(module.STOPPED), 1)
         self.assertNotIn(installation.package_id, self.manager.packages)
-        self.assertNotIn(installation.package_id, self.manager.cache.current)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
         self.assertNotIn(id(owner), self.manager._prepared)
-        self.assertEqual(self.store.reserved_bytes("dlc"), 0)
+        self.assertEqual(
+            sum(child.total_bytes for child in self.generation.bundle._children), 0
+        )
+
+    async def test_replaced_release_before_open_commit_leaves_owner_closed(self):
+        installation, _ = await self.make_dlc("changed_at_commit", ordinary=True)
+        ownership = importlib.import_module(
+            self.namespace + ".infrastructure.sqlite.runtime_ownership"
+        ).RuntimeOwnership
+        original = ownership.open_active
+        path = installation.root / "release.json"
+
+        def replace_metadata(*args, **kwargs):
+            result = original(*args, **kwargs)
+            path.write_bytes(path.read_bytes() + b"\n")
+            return result
+
+        with patch.object(ownership, "open_active", side_effect=replace_metadata):
+            with self.assertRaisesRegex(ValueError, "installation_changed"):
+                await self.manager.replace(installation)
+        self.assertNotIn(installation.package_id, self.manager.packages)
+        accepting = await self.runtime._core.database.executor.run_read(
+            lambda unit: unit.execute(
+                "SELECT accepting FROM runtime_owners WHERE scope=?",
+                ("package:" + installation.package_id,),
+            ).fetchone()[0]
+        )
+        self.assertEqual(accepting, 0)
 
     async def test_retire_before_package_open_commit_leaves_durable_owner_closed(self):
         installation, metadata = await self.make_dlc(
@@ -602,7 +651,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(operation.lease)
         self.assertEqual(operation.reply["state"], "disabled")
         self.assertNotIn(installation.package_id, self.manager.packages)
-        self.assertNotIn(installation.package_id, self.manager.cache.current)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
         self.assertNotIn(id(owner), self.manager._prepared)
         self.assertEqual(len(stop_calls), 1)
         row = await self.runtime._core.database.executor.run_read(
@@ -630,7 +679,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             while package.transition_id not in self.manager._retired_prepared:
                 await asyncio.sleep(0.005)
         cleanup = self.manager._retired_prepared[package.transition_id]
-        held = self.store.reserved_bytes("dlc")
+        held = sum(child.total_bytes for child in self.generation.bundle._children)
         self.assertFalse(factory.done())
         self.assertTrue(operation.reply["ok"])
         self.assertEqual(operation.reply["state"], "cleanup_pending")
@@ -662,7 +711,10 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 self.manager._retired_prepared[package.transition_id], cleanup
             )
             self.assertIs(package.factory_tasks[0], factory)
-            self.assertEqual(self.store.reserved_bytes("dlc"), held)
+            self.assertEqual(
+                sum(child.total_bytes for child in self.generation.bundle._children),
+                held,
+            )
         healthy, _ = await self.make_dlc("behind_resistant_prepare")
         queued = asyncio.create_task(self.manager.replace(healthy))
         await asyncio.sleep(0.02)
@@ -673,7 +725,9 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cleanup.done())
         self.assertTrue(self.manager._transition_lock.locked())
         self.assertFalse(factory.done())
-        self.assertEqual(self.store.reserved_bytes("dlc"), held)
+        self.assertEqual(
+            sum(child.total_bytes for child in self.generation.bundle._children), held
+        )
         self.assertEqual(module.CANCEL_COUNT, [])
         self.assertNotIn("behind_resistant_prepare", self.manager.packages)
         await asyncio.gather(queued, return_exceptions=True)
@@ -685,7 +739,9 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         await self.manager._discard_prepared(package)
         self.assertIs(package.prepare_cleanup_task, cleanup)
         self.assertEqual(len(module.STOPPED), 1)
-        self.assertEqual(self.store.reserved_bytes("dlc"), 0)
+        self.assertEqual(
+            sum(child.total_bytes for child in self.generation.bundle._children), 0
+        )
 
     async def test_unknown_dlc_uses_private_sdk_and_durable_owner(self):
         installation, _ = await self.make_dlc("unseen")
@@ -847,19 +903,13 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(ValueError, "package_already_owned"):
             await self.manager.replace(unowned)
-        self.assertNotIn("native", self.manager.cache.current)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
         self.registry.remove(metadata)
 
         successor, _ = await self.make_dlc("native", "1.0.3", ordinary=True)
         self.assertEqual(successor.plugin_id, signed.plugin_id)
-        with patch.object(
-            self.manager.cache,
-            "publish",
-            side_effect=RuntimeError("failed pin publication"),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "failed pin publication"):
-                await self.manager.replace(successor)
-        self.assertNotIn("native", self.manager.cache.current)
+        await self.manager.replace(successor)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
         owner = await executor.run_internal_transaction(
             lambda unit: unit.execute(
                 "SELECT plugin_id FROM extension_package_owners WHERE package_id=?",
@@ -871,14 +921,8 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
         # A fresh ordinary package can commit durable identity without any legacy grant.
         fresh, metadata = await self.make_dlc("fresh", ordinary=True)
-        with patch.object(
-            self.manager.cache,
-            "publish",
-            side_effect=RuntimeError("failed pin publication"),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "failed pin publication"):
-                await self.manager.replace(fresh)
-        self.assertNotIn("fresh", self.manager.cache.current)
+        await self.manager.replace(fresh)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
         self.assertIsNone(await self.manager.repository.grant("fresh"))
         self.registry.remove(metadata)
         replacement, _ = await self.make_dlc(
@@ -903,7 +947,10 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         result = await self.manager.replace(successor)
         self.assertEqual(result["running_version"], version)
         self.assertEqual(result["installed_version"], version)
-        self.assertNotEqual(self.manager.cache.current["prerelease"], prior.cache_key)
+        self.assertNotEqual(
+            self.manager.packages["prerelease"].receipt.artifact_digest,
+            prior.receipt.artifact_digest,
+        )
         self.assertFalse(prior.active)
 
     async def test_ordinary_prepare_error_does_not_use_a_legacy_pin(self):
@@ -920,14 +967,13 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "factory probe"):
             await self.manager.replace(successor)
-        self.assertEqual(self.manager.cache.current["no_fallback"], prior.cache_key)
-        self.assertIs(self.manager.packages["no_fallback"], prior)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
+        self.assertNotIn("no_fallback", self.manager.packages)
         self.assertFalse(prior.active)
 
     async def test_ordinary_start_error_cleans_up_without_using_previous_pin(self):
         first, metadata = await self.make_dlc("start_failure", ordinary=True)
         await self.manager.replace(first)
-        pinned = self.manager.cache.current["start_failure"]
         self.registry.remove(metadata)
         successor, _ = await self.make_dlc("start_failure", "1.0.1", ordinary=True)
         original_prepare = self.manager._prepare
@@ -945,7 +991,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "ordinary start probe"):
                 await self.manager.replace(successor)
         self.assertNotIn("start_failure", self.manager.packages)
-        self.assertEqual(self.manager.cache.current["start_failure"], pinned)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
 
     async def test_same_instance_reapproval_retries_fresh_epoch_and_retires_old_lease(
         self,
@@ -1239,7 +1285,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             release.set()
             executor.run_internal_transaction = actual
 
-    async def test_unknown_package_pages_publish_captured_assets_and_withdraw(self):
+    async def test_unknown_package_pages_validate_installed_assets_and_withdraw(self):
         installation, _ = await self.make_dlc("pages", with_pages=True)
         await self.manager.replace(installation)
         bindings = self.runtime._external_page_bindings()
@@ -1250,7 +1296,8 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         (installation.root / "packages/business/pages/entry.js").write_bytes(
             b"mutable replacement"
         )
-        self.assertEqual(self.manager.page_assets("pages/demo", "home"), assets)
+        with self.assertRaisesRegex(ValueError, "artifact_tampered"):
+            self.manager.page_assets("pages/demo", "home")
         self.assertIn(
             ("pages/demo", "home", "status"), self.manager.public_web_page_bindings()
         )
@@ -1471,12 +1518,11 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cleanup.done())
         self.manager.packages["sibling"].gate.check()
 
-    async def test_start_failure_waits_for_actual_cleanup_then_falls_back(self):
+    async def test_start_failure_waits_for_actual_cleanup_then_requires_reinstall(self):
         first, first_metadata = await self.make_dlc("fragile")
         sibling, _ = await self.make_dlc("sibling")
         await self.manager.replace(first)
         await self.manager.replace(sibling)
-        old_epoch = self.manager.packages["fragile"].epoch
         self.registry.remove(first_metadata)
         successor, _ = await self.make_dlc("fragile", "1.0.1", 2)
         entered, release = asyncio.Event(), asyncio.Event()
@@ -1504,28 +1550,21 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.03)
         self.assertFalse(task.done())
         self.manager.packages["sibling"].gate.check()
-        self.assertFalse(self.manager.packages["fragile"].fallback)
         release.set()
-        result = await asyncio.wait_for(task, 4)
-        self.assertEqual(result["runtime_state"], "fallback")
-        self.assertEqual(result["running_version"], "1.0.0")
-        self.assertGreater(self.manager.packages["fragile"].epoch, old_epoch)
+        with self.assertRaisesRegex(RuntimeError, "injected start failure"):
+            await asyncio.wait_for(task, 4)
+        self.assertNotIn("fragile", self.manager.packages)
         self.manager.packages["sibling"].gate.check()
         head = await self.manager.repository.head("fragile", self.key_id, "stable")
         self.assertEqual(head["release_sequence"], 2)
 
     async def test_core_start_failure_fences_owner_and_retains_actual_cleanup(self):
-        cache = ArtifactCache(self.data)
-        files = runtime_files()
-        bundle = cache.store.capture(
-            self.installation, _release(files, package_id="ygl_core"), kind="core"
-        )
+        bundle = InstalledRelease(self.installation, "core")
         generation = CoreGeneration(object(), self.context, self.data, bundle)
-        generation.cache = cache
         self.assertEqual((await self.generation.terminate(timeout=3))["state"], "quiet")
         self.assertEqual((await generation.acquire())["state"], "acquired")
         namespace = bundle.mount_core()
-        module = importlib.import_module(namespace + ".adapters.astrbot.runtime")
+        module = runtime_module(namespace)
         core_module = importlib.import_module(namespace + ".services.core_runtime")
         effect = importlib.import_module(namespace + ".services.runtime_effect_gate")
         release = asyncio.Event()
@@ -1585,15 +1624,10 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             old_namespace = self.namespace
             old_token = self.generation.receipt["owner_token"]
             old_epoch = self.generation.receipt["core_epoch"]
-            successor_cache = ArtifactCache(self.data)
-            files = runtime_files()
-            successor_bundle = successor_cache.store.capture(
-                self.installation, _release(files, package_id="ygl_core"), kind="core"
-            )
+            successor_bundle = InstalledRelease(self.installation, "core")
             successor = CoreGeneration(
                 object(), self.context, self.data, successor_bundle
             )
-            successor.cache = successor_cache
             self.assertEqual((await successor.acquire())["state"], "parked")
             self.assertEqual(
                 (await self.generation.terminate(timeout=3))["state"], "quiet"
@@ -1603,7 +1637,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(receipt["owner_token"], old_token)
             self.assertGreater(receipt["core_epoch"], old_epoch)
             namespace = successor_bundle.mount_core()
-            module = importlib.import_module(namespace + ".adapters.astrbot.runtime")
+            module = runtime_module(namespace)
             runtime = module.AstrBotRuntime(
                 self.context,
                 plugin_root=successor_bundle.resource_root,
@@ -1643,7 +1677,6 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         raw = (first.root / "release.json").read_bytes()
         signature = json.loads((first.root / "release.sig.json").read_bytes())
         projection = json.loads(first_package.receipt.permission_projection_json)
-        digest = first_package.receipt.artifact_digest
         self.registry.remove(first_metadata)
         second, second_metadata = await self.make_dlc("recover", "1.0.1", 2)
         await self.manager.replace(second)
@@ -1654,23 +1687,16 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 host_plugin_id={"author": "Synthetic Author", "name": "recover"},
                 permission_projection=projection,
             )
-        receipt = await self.manager.trust.evaluate_cached(
-            raw,
-            signature,
-            host_plugin_id={"author": "Synthetic Author", "name": "recover"},
-            permission_projection=projection,
-            pinned_digest=digest,
-        )
-        self.assertEqual(receipt.artifact_digest, digest)
         self.registry.remove(second_metadata)
         broken, _ = await self.make_dlc("recover", "1.0.2", 3)
         (broken.root / "packages/business/module.py").write_bytes(b"tampered")
-        pinned = self.manager.cache.current["recover"]
         previous = self.manager.packages["recover"]
-        with self.assertRaisesRegex(ValueError, "bundle_file_invalid"):
+        with self.assertRaisesRegex(
+            ValueError, "bundle_file_invalid|artifact_tampered"
+        ):
             await self.manager.replace(broken)
-        self.assertEqual(self.manager.cache.current["recover"], pinned)
-        self.assertIs(self.manager.packages["recover"], previous)
+        self.assertFalse((self.data / "runtime-artifacts-v1").exists())
+        self.assertNotIn("recover", self.manager.packages)
         self.assertFalse(previous.active)
         head = await self.manager.repository.head("recover", self.key_id, "stable")
         self.assertEqual(head["release_sequence"], 2)
@@ -1681,12 +1707,11 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             actor_ref="offline authenticated test",
         )
         with self.assertRaisesRegex(Exception, "publisher_untrusted"):
-            await self.manager.trust.evaluate_cached(
+            await self.manager.trust.evaluate(
                 raw,
                 signature,
                 host_plugin_id={"author": "Synthetic Author", "name": "recover"},
                 permission_projection=projection,
-                pinned_digest=digest,
             )
 
     async def test_core_fence_stops_unbound_http_and_files_before_sink(self):
@@ -1714,7 +1739,8 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 "fenced", b"never written", storage.OwnerScope.public()
             )
         self.assertEqual(transport.request.await_count, 0)
-        self.assertEqual(tuple(self.runtime._core.file_store._staging.iterdir()), ())
+        staging = self.runtime._core.file_store._staging
+        self.assertFalse(staging.exists() and any(staging.iterdir()))
 
     async def test_pending_core_cleanup_keeps_same_future_and_blocks_takeover(self):
         release = asyncio.Event()
@@ -1728,12 +1754,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         result = await self.generation.terminate(timeout=0.01)
         self.assertEqual(result["state"], "parked")
         original_future = self.generation.cleanup_task
-        other_cache = ArtifactCache(self.data)
-        other_bundle = other_cache.store.capture(
-            self.installation,
-            _release(runtime_files(), package_id="ygl_core"),
-            kind="core",
-        )
+        other_bundle = InstalledRelease(self.installation, "core")
         other = CoreGeneration(object(), self.context, self.data, other_bundle)
         self.assertEqual((await other.acquire())["state"], "parked")
         self.assertIs(self.generation.cleanup_task, original_future)
@@ -1744,7 +1765,6 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertNotIn(str(self.data.resolve()), self.generation.kernel.scopes)
         other_bundle.release()
-        other_cache.close()
 
     async def test_ten_package_generations_leave_no_retired_finder_or_gate_growth(self):
         import sys
@@ -1761,7 +1781,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             )
             await self.manager.replace(installation)
             last = self.manager.packages["cycles"]
-            self.assertEqual(len(sys.meta_path), initial_finders)
+            self.assertEqual(len(sys.meta_path), initial_finders + 1)
             self.assertLessEqual(
                 len(self.generation.kernel._record(self.generation.scope).gates),
                 initial_gates + 1,
@@ -1773,3 +1793,5 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             .manifest.module_version,
             "1.0.0",
         )
+        await self.manager.withdraw_instance(last.installation.instance)
+        self.assertEqual(len(sys.meta_path), initial_finders)

@@ -518,6 +518,7 @@ class SyncDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 fixture.gateway._sync_diagnostics = diagnostics
                 tick = [1000.0]
                 fixture.gateway._clock = fixture.fixture.issuer._clock = lambda: tick[0]
+                fixture.proofs.clock = fixture.gateway._clock
                 proof = fixture.proofs.new("testpkg/records", "record.query")
                 revoke = fixture.proofs.revoke
                 create = asyncio.create_task

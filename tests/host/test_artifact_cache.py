@@ -13,9 +13,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ygl_test_subject.bootstrap.artifact_cache import ArtifactCache
 from ygl_test_subject.extensions.hot_update_protocol import payload_digest
-from ygl_test_subject.extensions.runtime_bundle import (
+
+from tests.fixtures.legacy_artifact_cache import ArtifactCache
+from tests.fixtures.legacy_runtime_bundle import (
     RuntimeBundleError,
 )
 
@@ -216,7 +217,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_stage_cleanup_releases_candidate(self):
         with patch(
-            "ygl_test_subject.bootstrap.artifact_cache._write",
+            "tests.fixtures.legacy_artifact_cache._write",
             side_effect=OSError("disk full"),
         ):
             with self.assertRaises(OSError):
@@ -248,7 +249,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             cache.publish("another", second)
         self.assertEqual(cache.current, {"example": first})
         with patch(
-            "ygl_test_subject.bootstrap.artifact_cache.os.replace",
+            "tests.fixtures.legacy_artifact_cache.os.replace",
             side_effect=OSError("disk"),
         ):
             with self.assertRaises(OSError):
@@ -286,7 +287,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.cache.publish("example", first)
         second = await self.capture(self.install(2))
         with patch(
-            "ygl_test_subject.bootstrap.artifact_cache._sync_dir",
+            "tests.fixtures.legacy_artifact_cache._sync_dir",
             side_effect=OSError("fsync"),
         ):
             with self.assertRaises(OSError):
@@ -443,7 +444,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_lock_rejects_overlap_and_final_close_releases(self):
         script = (
             "import sys, tests; "
-            "from ygl_test_subject.bootstrap.artifact_cache import ArtifactCache; "
+            "from tests.fixtures.legacy_artifact_cache import ArtifactCache; "
             "c=ArtifactCache(sys.argv[1]); c.close()"
         )
 

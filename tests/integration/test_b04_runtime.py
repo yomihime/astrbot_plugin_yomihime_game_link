@@ -644,7 +644,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.runtime.collector.release.set()
         await asyncio.wait_for(run, timeout=2)
-        self.assertEqual(self._count("b04_observations"), 0)
+        self.assertEqual(self._count("collection_snapshots"), 0)
         self.assertEqual(self._count("b04_delivery_events"), 0)
         self.assertEqual(self.runtime.message_port.calls, [])
 
@@ -1185,7 +1185,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         previous_observation = checkpoint.snapshot.observation
         self.assertIsNotNone(previous_observation)
-        before = self._count("b04_observations")
+        before = self._count("collection_snapshots")
         self.assertEqual(before, 1)
         self.clock.advance(timedelta(seconds=61))
         candidate = (
@@ -1208,7 +1208,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.runtime.collector.release.set()
         self.assertIsNone(await asyncio.wait_for(run, timeout=2))
-        self.assertEqual(self._count("b04_observations"), before)
+        self.assertEqual(self._count("collection_snapshots"), before)
         self.assertEqual(
             await self.runtime.repositories.scheduler.current_checkpoint(
                 view.subscription_id, record.collection_key
@@ -1235,7 +1235,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             saved.expected_state_revision, checkpoint.expected_state_revision + 1
         )
-        self.assertEqual(self._count("b04_observations"), before + 1)
+        self.assertEqual(self._count("collection_snapshots"), before)
         self.assertEqual(self.runtime.message_port.calls, [])
 
     async def test_i06_disable_cancels_collection_without_commit(self):
@@ -1254,7 +1254,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(page.exhausted)
         with self.assertRaises(ModuleDisabled):
             self.runtime.lifecycle.scope("sample/feed")
-        self.assertEqual(self._count("b04_observations"), 0)
+        self.assertEqual(self._count("collection_snapshots"), 0)
         self.assertEqual(self._count("b04_delivery_events"), 0)
         self.assertEqual(self._count("b04_evaluation_states"), 0)
         await self._assert_collection_lease_released()
@@ -1276,7 +1276,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(run, timeout=2)
         finally:
             await self.runtime.lifecycle.stop("sample/feed")
-        self.assertEqual(self._count("b04_observations"), 0)
+        self.assertEqual(self._count("collection_snapshots"), 0)
         self.assertEqual(self._count("b04_delivery_events"), 0)
         self.assertEqual(self._count("b04_evaluation_states"), 0)
         await self._assert_collection_lease_released()
@@ -1301,7 +1301,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(asyncio.CancelledError):
             await running
-        self.assertEqual(self._count("b04_observations"), 0)
+        self.assertEqual(self._count("collection_snapshots"), 0)
         self.assertEqual(self._count("b04_delivery_events"), 0)
         self.assertEqual(
             len(
@@ -1545,7 +1545,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failing_runtime.message_port.calls, [])
         self.assertEqual(len(self.runtime.message_port.calls), 1)
         reopened = type(self.runtime.database)(self.root / "runtime.sqlite3")
-        self.assertEqual(reopened.schema_version(), 250)
+        self.assertEqual(reopened.schema_version(), 330)
         recovered = build_runtime(self.root, clock=self.clock)
         self.assertTrue(
             await recovered.resource_visibility.contains_non_public_resource_reference(
@@ -2125,12 +2125,12 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "alice", minimum=2, mode="digest", digest_schedule=profile
         )
         await self.runtime.scheduler.create_digest_windows_page(
-            local_dates=(now.date(),)
+            local_dates=(due_at.date(),)
         )
         first_record = await self.runtime.repositories.subscriptions.current(
             first.subscription_id
         )
-        window = digest_window_for_date(first_record, now.date())
+        window = digest_window_for_date(first_record, due_at.date())
         self.assertIsNotNone(
             await self.runtime.repositories.windows.get(window.window_id)
         )
@@ -2474,12 +2474,12 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "alice", minimum=2, mode="digest", digest_schedule=profile
         )
         await self.runtime.scheduler.create_digest_windows_page(
-            local_dates=(now.date(),)
+            local_dates=(due_at.date(),)
         )
         first_record = await self.runtime.repositories.subscriptions.current(
             first.subscription_id
         )
-        window = digest_window_for_date(first_record, now.date())
+        window = digest_window_for_date(first_record, due_at.date())
         await self.runtime.scheduler.run_due_page()
 
         barrier = RenderBatchBarrier()
@@ -2490,7 +2490,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 window.window_id, first_record.recipient, now=self.clock()
             )
         )
-        await barrier.started.wait()
+        await asyncio.wait_for(barrier.started.wait(), timeout=10)
         await self.subscriptions.cancel(
             self.runtime.invocation("alice", "alice"),
             first.subscription_id,
@@ -2523,12 +2523,12 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "alice", minimum=2, mode="digest", digest_schedule=profile
         )
         await self.runtime.scheduler.create_digest_windows_page(
-            local_dates=(now.date(),)
+            local_dates=(due_at.date(),)
         )
         record = await self.runtime.repositories.subscriptions.current(
             first.subscription_id
         )
-        window = digest_window_for_date(record, now.date())
+        window = digest_window_for_date(record, due_at.date())
         await self.runtime.scheduler.run_due_page()
         await self.subscriptions.cancel(
             self.runtime.invocation("alice", "alice"),

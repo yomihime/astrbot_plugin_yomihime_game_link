@@ -52,7 +52,9 @@ def _identity(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_nlink)
 
 
-def read_page_resources(root: Path, manifest: PackageManifest) -> dict[str, bytes]:
+def read_page_resources(
+    root: Path, manifest: PackageManifest, *, reader=None
+) -> dict[str, bytes]:
     """Read only closed declarations; declarations alone do not grant trust."""
     validate_contract(manifest)
     declarations = {}
@@ -70,7 +72,13 @@ def read_page_resources(root: Path, manifest: PackageManifest) -> dict[str, byte
     payload = {}
     total = 0
     for relative, digest in sorted(declarations.items()):
-        content = _read_file(root / relative, root, MAX_PAGE_RESOURCE_BYTES)
+        content = (
+            reader(relative)
+            if reader
+            else _read_file(root / relative, root, MAX_PAGE_RESOURCE_BYTES)
+        )
+        if len(content) > MAX_PAGE_RESOURCE_BYTES:
+            raise ValueError("page resource file budget exceeded")
         total += len(content)
         if total > MAX_PAGE_PACKAGE_BYTES:
             raise ValueError("page resource package budget exceeded")
@@ -111,6 +119,25 @@ def _read_file(path: Path, root: Path, max_bytes: int) -> bytes:
 def capture_page_resources(provenance: PackageProvenance, manifest: PackageManifest):
     """Bind declarations to the same sealed manifest before reading assets."""
     validate_contract(manifest)
+    if (
+        type(provenance) is PackageProvenance
+        and provenance.trusted
+        and provenance.platform == "installed"
+    ):
+        reader = provenance.installed_reader
+        raw = reader(EXTENSION_MANIFEST_FILENAME)
+        if (
+            hashlib.sha256(raw).digest() != provenance.manifest_sha256
+            or parse_manifest(raw) != manifest
+        ):
+            raise ValueError("installed manifest changed")
+        return MappingProxyType(
+            read_page_resources(
+                Path(provenance.root_locator) / provenance.package_name,
+                manifest,
+                reader=reader,
+            )
+        )
     limits = SourceSnapshotLimits(max_runtime_bytes=MAX_PACKAGE_SOURCE_BYTES)
     capture_source_bundle(provenance, limits)
     root = Path(provenance.root_locator) / provenance.package_name

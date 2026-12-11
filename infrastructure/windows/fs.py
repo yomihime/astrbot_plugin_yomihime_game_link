@@ -1,7 +1,7 @@
 """Fail-closed, handle-based Windows extension manifest reads.
 
-This module intentionally supports only the reviewed x64 CPython/Windows/NTFS
-matrix. It uses documented Win32 APIs and never opens a child by path.
+The scanner checks its Win32 structure layouts and verifies local NTFS file identities
+before reading. It never opens a child by path.
 """
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
-import platform
 import re
 import struct
 import sys
@@ -44,15 +43,6 @@ FILE_ID_FIXED_SIZE = 104
 ENUM_BUFFER_SIZE = 64 * 1024
 COMPONENT_LOOKUP_LIMIT = 4096
 MAX_WINDOWS_PATH_UNITS = 32767
-
-# The exact local qualification matrix, not a claim that other targets are
-# unsafe in general. Any expansion needs its own matrix and review.
-SUPPORTED_WINDOWS_BUILD = "10.0.26200"
-SUPPORTED_WINDOWS_BUILDS = (SUPPORTED_WINDOWS_BUILD, "10.0.26300")
-SUPPORTED_PYTHON = (3, 13, 9)
-SUPPORTED_CLASSIC_GIL_PYTHON = (3, 12, 10)
-SUPPORTED_CLASSIC_GIL_PYTHONS = (SUPPORTED_CLASSIC_GIL_PYTHON, (3, 12, 14))
-SUPPORTED_PYTHON_VERSIONS = (SUPPORTED_PYTHON, *SUPPORTED_CLASSIC_GIL_PYTHONS)
 
 
 class WindowsScanError(ValueError):
@@ -161,9 +151,14 @@ class _FileIdBothDirectoryInfo(ctypes.Structure):
     ]
 
 
-def _assert_x64_layout() -> None:
-    """Reject an ABI/layout different from the reviewed x64 SDK layout."""
-    if ctypes.sizeof(ctypes.c_void_p) != 8:
+def _check_runtime() -> None:
+    """Verify the platform and the Win32 layouts used by the native calls."""
+    if (
+        os.name != "nt"
+        or ctypes.sizeof(wintypes.DWORD) != 4
+        or ctypes.sizeof(wintypes.LONG) != 4
+        or ctypes.sizeof(wintypes.WCHAR) != 2
+    ):
         raise WindowsScanError("unsupported_environment")
     if ctypes.sizeof(_FileIdDescriptor) != 24:
         raise WindowsScanError("unsupported_environment")
@@ -185,9 +180,7 @@ class _Native:
     """Explicit WinAPI prototypes; use_last_error preserves GetLastError."""
 
     def __init__(self) -> None:
-        if os.name != "nt":
-            raise WindowsScanError("unsupported_environment")
-        _assert_x64_layout()
+        _check_runtime()
         try:
             self.dll = ctypes.WinDLL("kernel32", use_last_error=True)
             self.GetVolumeNameForVolumeMountPointW = (
@@ -351,72 +344,6 @@ def _parse_root(root: str | os.PathLike[str]) -> _PathSpec:
     except (TypeError, ValueError, OSError):
         raise WindowsScanError("unsupported_environment") from None
     return _PathSpec(drive, components, display_root)
-
-
-class _OsVersionInfoW(ctypes.Structure):
-    _fields_ = [
-        ("dwOSVersionInfoSize", wintypes.DWORD),
-        ("dwMajorVersion", wintypes.DWORD),
-        ("dwMinorVersion", wintypes.DWORD),
-        ("dwBuildNumber", wintypes.DWORD),
-        ("dwPlatformId", wintypes.DWORD),
-        ("szCSDVersion", wintypes.WCHAR * 128),
-    ]
-
-
-def _native_windows_version() -> tuple[int, int, int]:
-    """Read the running NT version without shell or DLL-version fallbacks."""
-    if (
-        os.name != "nt"
-        or ctypes.sizeof(wintypes.DWORD) != 4
-        or ctypes.sizeof(wintypes.LONG) != 4
-        or ctypes.sizeof(wintypes.WCHAR) != 2
-        or ctypes.sizeof(_OsVersionInfoW) != 276
-        or _OsVersionInfoW.szCSDVersion.offset != 20
-    ):
-        raise WindowsScanError("unsupported_environment")
-    try:
-        get_version = ctypes.WinDLL("ntdll").RtlGetVersion
-        get_version.argtypes = [ctypes.POINTER(_OsVersionInfoW)]
-        get_version.restype = wintypes.LONG
-        info = _OsVersionInfoW()
-        info.dwOSVersionInfoSize = ctypes.sizeof(info)
-        status = get_version(ctypes.byref(info))
-    except Exception:
-        raise WindowsScanError("unsupported_environment") from None
-    if (
-        type(status) is not int
-        or status != 0
-        or info.dwOSVersionInfoSize != ctypes.sizeof(info)
-        or info.dwPlatformId != 2
-    ):
-        raise WindowsScanError("unsupported_environment")
-    return int(info.dwMajorVersion), int(info.dwMinorVersion), int(info.dwBuildNumber)
-
-
-def _check_runtime() -> None:
-    if os.name != "nt":
-        raise WindowsScanError("unsupported_environment")
-    native_version = ".".join(str(part) for part in _native_windows_version())
-    if native_version not in SUPPORTED_WINDOWS_BUILDS:
-        raise WindowsScanError("unsupported_environment")
-    python_version = sys.version_info[:3]
-    if (
-        platform.python_implementation() != "CPython"
-        or python_version not in SUPPORTED_PYTHON_VERSIONS
-    ):
-        raise WindowsScanError("unsupported_environment")
-    if platform.machine().upper() not in {"AMD64", "X86_64"}:
-        raise WindowsScanError("unsupported_environment")
-    # CPython 3.12 has no free-threaded build. For 3.13, require the runtime
-    # probe because free-threaded builds are available in that release line.
-    if python_version == SUPPORTED_PYTHON:
-        gil_probe = getattr(sys, "_is_gil_enabled", None)
-        if gil_probe is None or gil_probe() is not True:
-            raise WindowsScanError("unsupported_environment")
-    elif python_version not in SUPPORTED_CLASSIC_GIL_PYTHONS:
-        raise WindowsScanError("unsupported_environment")
-    _assert_x64_layout()
 
 
 def _get_info(native: _Native, handle: _Handle) -> _ByHandleFileInformation:
@@ -626,7 +553,9 @@ def _volume_serial(native: _Native, handle: _Handle) -> tuple[int, int]:
         fs_name,
         len(fs_name),
     )
-    if not ok or fs_name.value.upper() != "NTFS" or not serial.value:
+    if not ok:
+        raise WindowsScanError("volume_query_failed")
+    if fs_name.value.upper() != "NTFS" or not serial.value:
         raise WindowsScanError("unsupported_environment")
     info = _get_info(native, handle)
     if info.dwVolumeSerialNumber != serial.value:
@@ -843,9 +772,8 @@ def scan_windows_root(
 
     `event_hook` is a private test seam. Production callers always omit it.
     """
-    _check_runtime()
-    path_spec = _parse_root(root)
     native = _Native()
+    path_spec = _parse_root(root)
     first_guid = _volume_name(native, path_spec.drive_root)
     root_handles: list[_Handle] = []
     try:

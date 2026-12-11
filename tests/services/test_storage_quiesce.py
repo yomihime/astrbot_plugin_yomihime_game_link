@@ -105,10 +105,11 @@ class StorageQuiesceTests(unittest.IsolatedAsyncioTestCase):
                 and core.database.executor._outstanding == 0
             )
             locker = core.database.connect()
-            locker.execute("BEGIN IMMEDIATE")
+            # Waking an idle Jobs driver reads the queue. Block that real read.
+            locker.execute("BEGIN EXCLUSIVE")
             core.jobs.notify_changed()
             await until(
-                lambda: "expire" in awaiting(core.jobs._driver)
+                lambda: "queued" in awaiting(core.jobs._driver)
                 and core.database.executor._outstanding > 0
             )
             # The existing outer quiesce deadline and the Jobs observer share

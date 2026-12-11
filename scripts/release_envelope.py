@@ -88,6 +88,31 @@ def validate_files(files, role):
             raise ValueError("file/directory collision")
 
 
+def release_manifest(files, info, descriptor):
+    rows = [
+        {"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        for name, data in sorted(files.items())
+    ]
+    digest = hashlib.sha256()
+    for row in rows:
+        digest.update(
+            row["path"].encode()
+            + b"\0"
+            + str(row["size"]).encode()
+            + b"\0"
+            + row["sha256"].encode()
+            + b"\n"
+        )
+    return {
+        "schema": "ygl.release/2",
+        "plugin_id": {"author": info["author"], "name": info["name"]},
+        "package_id": descriptor["package_id"],
+        "release": info["version"],
+        "payload_digest": digest.hexdigest(),
+        "files": rows,
+    }
+
+
 def complete(files, root, role, *, signing_key=None, channel="preview", sequence=1):
     files = dict(files)
     descriptor = json.loads(files["ygl-plugin.json"])
@@ -183,28 +208,7 @@ def complete(files, root, role, *, signing_key=None, channel="preview", sequence
         }
     )
     validate_files(files, role)
-    rows = [
-        {"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-        for name, data in sorted(files.items())
-    ]
-    digest = hashlib.sha256()
-    for row in rows:
-        digest.update(
-            row["path"].encode()
-            + b"\0"
-            + str(row["size"]).encode()
-            + b"\0"
-            + row["sha256"].encode()
-            + b"\n"
-        )
-    release = {
-        "schema": "ygl.release/2",
-        "plugin_id": {"author": info["author"], "name": info["name"]},
-        "package_id": descriptor["package_id"],
-        "release": info["version"],
-        "payload_digest": digest.hexdigest(),
-        "files": rows,
-    }
+    release = release_manifest(files, info, descriptor)
     if signing_key is not None:
         release.update(
             schema="ygl.release/1", channel=channel, release_sequence=sequence

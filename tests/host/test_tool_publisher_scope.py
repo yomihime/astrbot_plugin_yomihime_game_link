@@ -1,4 +1,4 @@
-"""Host 4.29.1 persona/subagent replay for aggregate model tools."""
+"""Pinned AstrBot persona and subagent replay for aggregate model tools."""
 
 from __future__ import annotations
 

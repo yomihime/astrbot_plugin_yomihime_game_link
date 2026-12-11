@@ -62,7 +62,20 @@ class NewsTransport(fixture._ItemReplyTransport):
 
 
 class FF14NewsRuntimeTests(unittest.IsolatedAsyncioTestCase):
-    setUp = fixture.AstrBotRuntimeTests.setUp
+    def setUp(self):
+        fixture.AstrBotRuntimeTests.setUp(self)
+        from ygl_test_subject.infrastructure.private_storage import PrivateStorageLayout
+
+        layout = PrivateStorageLayout(
+            self.data_dir, self.data_dir, None, "legacy_review_required"
+        )
+        resolver = patch(
+            "ygl_test_subject.adapters.astrbot.runtime.resolve_private_storage",
+            return_value=layout,
+        )
+        resolver.start()
+        self.addCleanup(resolver.stop)
+
     tearDown = fixture.AstrBotRuntimeTests.tearDown
     _runtime = fixture.AstrBotRuntimeTests._runtime
     _event = fixture.AstrBotRuntimeTests._event
@@ -124,7 +137,7 @@ class FF14NewsRuntimeTests(unittest.IsolatedAsyncioTestCase):
             .module("ff14/ff14")
             .handlers.collectors["ff14.news.collect"]
         )
-        observation_count = await self.sql("SELECT COUNT(*) FROM b04_observations")
+        observation_count = await self.sql("SELECT COUNT(*) FROM collection_snapshots")
         first = page([row(900)], pages=3, total=3)
         warnings = []
 
@@ -166,7 +179,7 @@ class FF14NewsRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertEqual(warnings, [])
                     self.assertEqual(
-                        await self.sql("SELECT COUNT(*) FROM b04_observations"),
+                        await self.sql("SELECT COUNT(*) FROM collection_snapshots"),
                         observation_count,
                     )
                 self.assertEqual(
