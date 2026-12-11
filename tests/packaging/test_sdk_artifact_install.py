@@ -86,7 +86,8 @@ class InstalledArtifactTests(unittest.TestCase):
                 shutil.copy2(ROOT / relative, source_root / relative)
             (source_root / "docs").mkdir()
             shutil.copy2(
-                ROOT / "docs/sdk-wheel-dev55.md", source_root / "docs/sdk-wheel-dev55.md"
+                ROOT / "docs/sdk-wheel-dev55.md",
+                source_root / "docs/sdk-wheel-dev55.md",
             )
             shutil.copytree(
                 ROOT / "yomihime_game_link_sdk",
