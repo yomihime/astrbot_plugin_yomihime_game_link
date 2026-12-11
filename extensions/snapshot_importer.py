@@ -22,11 +22,13 @@ class SnapshotFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         files: Mapping[str, bytes],
         token: str,
         origins: Mapping[str, str] | None = None,
+        read_source=None,
     ) -> None:
         self.namespace = namespace
         self._files = dict(files)
         self._token = token
         self._origins = dict(origins or {})
+        self._read_source = read_source
         self._module_paths = _module_paths(self._files)
         self._released = False
 
@@ -103,9 +105,10 @@ class SnapshotFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         )
         if is_package:
             module.__path__ = []
-        code = compile(
-            self._files[source_path], module.__file__, "exec", dont_inherit=True
-        )
+        source = self._files[source_path]
+        if source is None:
+            source = self._read_source(source_path)
+        code = compile(source, module.__file__, "exec", dont_inherit=True)
         exec(code, module.__dict__)
 
 

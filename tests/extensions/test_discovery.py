@@ -61,14 +61,7 @@ class DiscoveryTests(unittest.TestCase):
             dir=Path.cwd() if os.name == "nt" else None
         ) as temporary:
             if HANDLE_RELATIVE_SCAN or os.name == "nt":
-                try:
-                    self.assertEqual(discover_packages(temporary), ())
-                except DiscoveryRootError:
-                    if os.name != "nt":
-                        raise
-                    self.skipTest(
-                        "Windows native scanner is unavailable on this matrix"
-                    )
+                self.assertEqual(discover_packages(temporary), ())
             else:
                 with self.assertRaisesRegex(DiscoveryRootError, "handle-relative"):
                     discover_packages(temporary)

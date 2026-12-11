@@ -2,7 +2,7 @@
 
 面向 AstrBot 的游戏信息插件，当前仍处于开发阶段。插件介绍、安装包和开发说明也可查看[仓库](https://github.com/yomihime/astrbot_plugin_yomihime_game_link)。
 
-> Windows 存储：全新且没有旧库存的实例会在运行身份的 KnownFolder LocalAppData 下选择专属私密存储，不要求先修改整个 AstrBot 数据目录的 ACL。现有布局保留原位；只有权威根和数据库安全性确认后才可隔离不安全凭据子树。若凭据存储进入 `blocked/unknown`，不读取环境密钥、不降级到其他目录或新库，秘密读写均关闭；部署者修复运行身份/访问条件后，正常冷重启同一 Host。不要清 selector、改真实 ACL 或重填旧密钥。CLI 仅提供迁移计划，当前不支持生产旧库迁移；Windows 本地证据与 Ubuntu CI 分开，详见下方[Windows 资格](#windows-原生文件系统资格)。
+> Windows 存储：全新且没有旧库存的实例会在运行身份的 KnownFolder LocalAppData 下选择专属私密存储，不要求先修改整个 AstrBot 数据目录的 ACL。现有布局保留原位；只有权威根和数据库安全性确认后才可隔离不安全凭据子树。若凭据存储进入 `blocked/unknown`，不读取环境密钥、不降级到其他目录或新库，秘密读写均关闭；部署者修复运行身份/访问条件后，正常冷重启同一 Host。不要清 selector、改真实 ACL 或重填旧密钥。CLI 仅提供迁移计划，当前不支持生产旧库迁移；Windows 本地证据与 Ubuntu CI 分开，详见下方[Windows 文件系统要求](#windows-文件系统要求)。
 
 游戏连结可通过 AstrBot 的插件管理安装和更新。Steam DLC 单独安装，Core 就绪且通过兼容性检查后，DLC 会自动接入。
 
@@ -78,7 +78,7 @@ FF14 的服务器目录供 Logs 区域识别和市场范围解析共用，成功
 - 相同完整目的地的重叠订阅合并；官方 QQ 同一机器人实例内，独立会话产生的不同 UMO 若实际指向同一群，也按业务新闻版本去重，原始 UMO 和授权保持不变；同一官网新闻 ID 的实质内容新版本会再次推送，未变化内容不重复，回退旧内容也视为新修改。发送结果为 `UNKNOWN` 时不自动重发，也不声称已送达或端到端 exactly once。
 - 从配置中删除目标只取消该配置创建的订阅；同一会话由 `addhere` 创建的订阅仍保留。总订阅开关同时控制日历和新闻。
 
-新闻来源是国服官网当前公开 JSON 端点，不是具有已确认稳定性或服务承诺的开发者 API。完整扫描失败、详情失败或分页不一致时，不推进订阅去重状态。官网未提供标题或可用正文时会明确标注，不猜测新闻内容。完整扫描最多 32 页 / 1600 条，待处理最多 1600 条，记忆最多 5000 个 ID；超限保持状态并报失败，不静默截断。现有 Core 路由存储对同一平台实例、同一会话 ID 的群组/私聊类型冲突会拒绝，不覆盖原路由。
+新闻来源是国服官网的公开 JSON 接口。多个订阅共享采集结果，保留官网最近 50 篇的详细摘要和正文对比片段。更早的公告在目录内保留精简版本信息，观察到内容变化时仍可通知。旧正文已清理时，消息会提示修改并附原文链接。目录较大时，采集器分轮检查历史分页，每轮最多获取 12 篇详情。已从完整目录消失又重新上架的公告可能被重新识别为新公告。详情失败时保留已确认的基线。官网未提供标题或可用正文时会明确标注。同一平台实例、同一会话 ID 的群组与私聊类型冲突时，Core 保留原路由并拒绝覆盖。
 
 此变更处于云端开发验证阶段；真实 Host、用户平台路由、字体与实际 IM 投递待本地验证，步骤见[新闻功能交接](docs/ff14-news-cloud-handoff.md)。
 
@@ -103,13 +103,18 @@ python -m astrbot_plugin_yomihime_game_link.scripts.configure_source_credentials
 
 首次使用先对 Host 已选中的现有数据库 bootstrap 独立管理员凭据；不要把保留的旧 source 数据库当成迁移后的当前库。凭据仅通过隐藏提示输入。FFLogs 客户端 ID 和密钥也使用隐藏提示，可按区域分别设置；清除区域凭据使用对应命令并将 `set` 改为 `clear`。凭据维护命令持有选中存储的本地维护锁和私密目录 guard，使用其持久主密钥；托管来源无需另设环境变量，高级环境来源必须在 AstrBot 与维护命令中显式提供同一份 `YGL_SECRET_KEY`（base64 编码的 32 字节密钥）。缺失、错误或冲突的来源、选择器冲突、未知／旧 schema、fenced epoch 或权限不足均拒绝，不创建空数据库、不自动迁移、重置或回退到旧 source。Windows 存储解析可能建立空私密目录脚手架，不会因此创建数据库或密钥。迁移 CLI 只允许读取 plan；管理页只有计划查看，没有执行按钮，后端 execute 请求也会安全拒绝。当前没有生产旧部署 supervisor；停止 Host 不能使迁移 execute 可用，详见[存储迁移监督边界](docs/storage-migration-supervision.md)。不要把密钥或凭据放在命令行参数中。工具要求数据库、脚本和父目录权限受限。维护进程本身不启动业务 Core，也不执行网络查询；完成配置后由管理员重新启动 AstrBot。
 
-POSIX 入口保留交互终端和文件所有者检查；Windows 仅接受已资格的运行环境与受限 NTFS 目录。身份、权限或文件状态无法确认时拒绝执行。操作者须先停止 AstrBot，工具不负责停止宿主。环境范围见下方资格说明及[贡献指南](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/blob/master/CONTRIBUTING.md)。
+POSIX 入口保留交互终端和文件所有者检查；Windows 入口检查运行身份与 NTFS 目录访问权限。身份、权限或文件状态无法确认时拒绝执行。操作者须先停止 AstrBot，工具不负责停止宿主。文件系统要求见下文及[贡献指南](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/blob/master/CONTRIBUTING.md)。
 
 ## 安装
 
-在 AstrBot 的插件管理页上传并启用游戏连结的完整 ZIP。更新时在同一入口上传新版本。安装 Steam DLC 时，请另外上传并启用它的完整 ZIP。两个插件可以按任意顺序安装，兼容的 Steam DLC 会在 Core 就绪后自动接入。普通 ZIP 无需额外审批。
+在 AstrBot 的插件管理页任选一种方式安装 Core：
 
-下载后可用 `SHA256SUMS` 核对完整安装包。如果从 GitHub Actions 下载工件，请先解开外层归档，再上传其中的插件 ZIP。GitHub 自动生成的 `Source code.zip` 缺少安装所需的生成文件，无法直接安装。
+- **从链接安装**。粘贴仓库地址 `https://github.com/yomihime/astrbot_plugin_yomihime_game_link`。AstrBot 会下载默认分支中的插件和已构建页面。
+- **上传 ZIP**。从 [GitHub Releases](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/releases) 下载对应版本的 `astrbot_plugin_yomihime_game_link-v版本号.zip`，在插件管理页直接上传。
+
+安装后启用 Core。Steam DLC 单独安装，兼容的扩展会在 Core 就绪后接入。
+
+Release 附带的 `SHA256SUMS` 可用于核对下载的安装包。
 
 如果 AstrBot 插件市场提供完整安装包，也可从市场更新。上传后可在模块管理中查看已安装版本和运行状态。
 
@@ -117,7 +122,67 @@ POSIX 入口保留交互终端和文件所有者检查；Windows 仅接受已资
 
 更新前请备份配置、数据库和现有密钥。回退前请核对旧版本能否读取升级后的数据库。安装包的兼容、校验和恢复边界见[完整发布包](docs/release-packaging.md)。
 
+### 安装和数据目录
 
+在 AstrBot 实例的 `data/` 下，插件代码放在 `plugins/`，插件配置由宿主放在 `config/`。Core 和单独安装的 Steam DLC 各有自己的安装目录。下图列出两者与生成资源的主要位置。
+
+```text
+data/
+├─ plugins/
+│  ├─ astrbot_plugin_yomihime_game_link/
+│  │  ├─ main.py
+│  │  ├─ modules/ff14/             内置 FF14
+│  │  └─ pages/00-game-link/       管理页面
+│  └─ astrbot_plugin_yomihime_game_link_steam_dlc/  安装 DLC 时出现
+│     └─ packages/steam_dlc/
+├─ config/
+│  └─ astrbot_plugin_yomihime_game_link_config.json
+└─ plugin_data/astrbot_plugin_yomihime_game_link/
+   ├─ .ygl-runtime-owner.lock      运行锁
+   ├─ resources/
+   │  ├─ fonts/                    下载或上传的运行字体
+   │  └─ <来源>/registered/        模块登记并需要保留的资源
+   ├─ cache/
+   │  ├─ steam_dlc-steam/covers/   游戏封面，如 730.jpg
+   │  ├─ steam_dlc-cs2/avatars/    头像，文件名不含账号
+   │  └─ <来源>/thumbnails/        生成拼图时复用的缩略图
+   ├─ outputs/<来源>/
+   │  ├─ jobs/                     后台作业生成的图片
+   │  └─ collages/                 拼图结果页
+   └─ tmp/                         写入中的文件及未完成登记的标记
+```
+
+资源目录按需创建，封面采用实际图片格式的扩展名。旧 DLC 未提供用途时，Core 将下载的素材归入该模块的原图目录。同一访问范围内，内容相同的文件沿用首次存放的位置；同一素材有多个有效版本时，已有引用仍能读到对应版本。过期和正在使用的资源由 Core 根据 SQLite 登记处理。FF14 查询缓存和公告快照保存在 SQLite，普通物品查询不会单独生成物品图标目录。
+
+普通旧库及非 Windows 布局使用插件数据目录下的 `runtime.sqlite3`。全新 Windows 实例通常使用当前运行用户的 `LocalAppData/yomihime-game-link/instances/<实例标识>/storage/` 存放数据库与密钥。备份时保留所选布局下的数据库、`keys/` 和 `secrets/`。
+
+### 旧缓存与大数据库
+
+Core 从当前安装目录加载。若当前包启动失败，在 Launcher 或 AstrBot 的插件管理中重装完整包，即可再次加载。重装时保留插件数据目录、配置和密钥。
+
+升级后，“下次加载时清理旧缓存”默认开启。Core 就绪后分批处理无引用的旧观测和可识别的退役代码副本，完成后自动关闭该选项。需要重新扫描旧缓存时，可以打开该项、保存并重载。
+
+订阅投递的完成记录保留 30 天，之后由后台 GC 分批清理。旧记录缺少完成时间时，从升级日起保留 30 天。等待发送、待重试和送达状态未知的记录继续保留。普通事件在明细清理后被来源再次上报时，可能再次投递。公开合并事件保留业务键与路由封存记录，用来拦截晚到的重复公告。实际用量还取决于未完成任务、订阅状态、摘要窗口与可选短评。
+
+Core 按部署机器的本地时间，每天在 **02:00–06:00** 选一个随机起点，分批清理到期查询缓存、输出记录、公开缓存素材、投递历史、已无引用的快照，以及到期的后台任务和结果。后台任务默认保留 7 天，正在运行的任务保留到结束。重载会沿用当天的起点和完成记录。实例错过整个窗口时，留到次日窗口；到 06:00 停止启动新批次。FFLogs 历史成绩缓存的有效期为 15 分钟，到期立即视为未命中，旧数据等到清理窗口再删除。访问仍有效的旧格式成绩时沿用原数据和过期时间。
+
+白天如果查询缓存接近容量预算，Core 仍可优先释放过期项，再淘汰可移除的公开缓存。无引用的小快照也可随采集提交顺手回收。夜间清完积压后，SQLite 空闲页至少占 64 MiB 且达到全库的 25% 时才开始向操作系统归还空间。低于门槛的空闲页供新写入复用。新库默认启用增量回收，每个维护轮次最多处理约 4 MiB 空闲页。旧缓存清理开关单独控制升级后的旧数据整理。
+
+旧库首次启用增量模式需要重写数据库。达到上述回收门槛且使用中的页不超过 128 MiB 时，GC 可以自动完成一次转换。使用中的页更多时，Core 会记录 `offline_required` 对应的维护提示，继续正常运行。管理员可在升级后停止实例和其他写入进程，备份实际使用的数据库及密钥，预留重写所需的临时空间，然后用运行实例的系统账号执行一次以下命令。普通目录和 Windows 私有存储均应填写实际使用的数据库绝对路径。
+
+```text
+python scripts/compact_legacy_database.py --host-stopped --enable-incremental "<数据库目录>/runtime.sqlite3"
+```
+
+这条命令原地转换旧库。完成后启动实例，后续由 GC 增量回收。已经启用增量或全量自动回收的库会直接返回当前模式。
+
+如果 Launcher 已经因为 v0.2.12 的旧库过大而无法备份升级，可在停止相关实例后从解开的新包运行以下只读检查。将占位符替换为插件数据目录的绝对路径。
+
+```text
+python scripts/compact_legacy_database.py --host-stopped --data-root "<插件数据目录>"
+```
+
+对可识别的普通数据库，添加 `--output "<备份树以外的私有目录>/reduced.db"` 可生成同一数据库版本的紧凑副本，原库仍在原处。支持升级前的 0250 和升级后的 0270、0280、0290、0300、0310。请保持停机，用匹配版本核验候选及启动器备份恢复后再切换。私有迁移布局或存在未结算日志的库会报告原因。新版数据库不支持用旧插件降级打开。
 
 ## 开发
 
@@ -131,14 +196,16 @@ Core、Host、SDK、FF14 的职责与模块入口见[模块维护速查](https:/
 
 ## 当前安装边界
 
-最低宿主版本通过官方 `astrbot_version: ">=4.29.1"` 元数据声明，当前以 AstrBot 4.29.1 的正式插件页面接口验证。只安装构建生成的完整 ZIP；源码 checkout 缺少生成的发布清单和静态资产，不能直接加载。外部运行依赖声明最低版本，私有 SDK 纳入发布全文件清单。
+最低宿主版本为 AstrBot 4.29.0（Python 3.12 及以上），安装时由 AstrBot 检查插件元数据。仓库链接和 Release ZIP 均附带管理页面及文件清单。当前页面使用 4.29.0 引入的 Dashboard 桥接和资源令牌接口。
+
+已验证环境为 Windows 10.0.26300 x64、Python 3.13.9、AstrBot 4.29.0，覆盖安装、启动、管理页和热更新。其他环境可以直接尝试。遇到问题可在仓库提交 issue，附宿主、Python 和系统版本，以及出错的操作。
 
 管理入口要求当前请求应用自有 adapter 上绑定的同步 Dashboard token 验证方法，并逐次检查同源、身份、有效期、POST 与精确路径；接口缺失或返回合同不匹配时拒绝授权。宿主版本标签不代替接口验证，离线源码合同回归不代表已在目标实例安装验收。
 
 全新空库存会在受限插件数据目录建立持久托管主密钥，普通用户可从设置页配置 FFLogs；设置页“凭据存储”只显示安全状态，不显示密钥。备份须对一致的数据库、`secrets` 与私有 `keys` 文件做受保护的完整保存，不能只复制数据库。已明确为 `needs_restore` 且库存可核对时，才按面板状态执行原密钥恢复；若状态为 `unknown/blocked`、库存数量/摘要未知或安全边界未确认，不读取环境密钥、不重填旧密钥、不清 selector、不新建存储或重置。由部署者修正运行身份或访问条件后，正常冷重启同一 Host。高级环境来源 `YGL_SECRET_KEY` 需要标准 Base64 编码的 32 字节 AES 密钥；显式提供空值、坏值或与已选托管密钥冲突时保持阻断。普通设置、帮助和无需凭据的功能可继续使用。不要把密钥写入聊天或日志。
 
-### Windows 原生文件系统资格
+### Windows 文件系统要求
 
-宿主 4.29.1 兼容与 Windows 原生底层资格分别验证。当前限定 Windows 10.0.26200/10.0.26300、x64 CPython（GIL）3.13.9、3.12.10 或 3.12.14；数据/插件目录须为本地 NTFS 的盘符绝对路径。UNC、junction/reparse 和硬链接拒绝。未资格环境会显示 `unsupported_environment`，不会降低句柄身份与竞态保护。其它 Windows/Python 组合需要对应原生安全测试，Linux 云回归不能代替实机资格。
+Windows 下，数据和插件目录使用本地 NTFS 盘符路径。Core 使用 Win32 文件句柄校验文件身份、链接与访问权限，并在调用前检查所需的原生结构布局。32 位和 64 位 Python 3.13.9 均已实测原生文件操作。完整宿主的验证环境见上文。UNC 路径、重解析点和硬链接仍受现有文件操作限制。
 
-全新且无旧数据库、密钥或秘密库存的 Windows 实例由存储选择器在运行身份的 KnownFolder LocalAppData 下建立实例专属私密目录，敏感数据库、密钥及相关临时和恢复文件使用选中的布局；不信任 `LOCALAPPDATA` 环境变量，也不先改整个 AstrBot 数据目录的 ACL。对现有布局，Host 先核验权威存储根和数据库；通过后才尝试隔离凭据子树。若子树权限不合格，安全状态会显示 blocked/unknown，环境密钥和库存摘要保持未知，所有秘密读写被锁存拒绝。身份或访问条件修正后需正常冷重启同一 Host；selector、数据库及原密钥保留。不要用手动改 ACL、清 selector、删除数据或重填原密钥排障。CLI 只提供只读计划，生产旧库迁移 adapter 尚不支持。原有目录 ACL 不会被自动修复；Windows 原生测试与 CI/真实 Host 资格分别看待，详见[凭据存储合同](docs/credential-storage.md)和[Windows 资格](#windows-原生文件系统资格)。
+全新且无旧数据库、密钥或秘密库存的 Windows 实例由存储选择器在运行身份的 KnownFolder LocalAppData 下建立实例专属私密目录，敏感数据库、密钥及相关临时和恢复文件使用选中的布局；不信任 `LOCALAPPDATA` 环境变量，也不先改整个 AstrBot 数据目录的 ACL。对现有布局，Host 先核验权威存储根和数据库；通过后才尝试隔离凭据子树。若子树权限不合格，安全状态会显示 blocked/unknown，环境密钥和库存摘要保持未知，所有秘密读写被锁存拒绝。身份或访问条件修正后需正常冷重启同一 Host；selector、数据库及原密钥保留。不要用手动改 ACL、清 selector、删除数据或重填原密钥排障。CLI 只提供只读计划，生产旧库迁移 adapter 尚不支持。原有目录 ACL 不会被自动修复；详见[凭据存储合同](docs/credential-storage.md)和[Windows 文件系统要求](#windows-文件系统要求)。

@@ -15,19 +15,19 @@ Status also returns publishers[{key_id,public_key_base64,channels,revision,revok
 independently of installed DLCs, and core{installed_version,running_version,
 installed_digest,running_digest,phase,ready}. Missing Core fixture facts are null;
 all digests use exact raw release bytes, never payload digests. Runtime resource
-inspection failure preserves the actual active/fallback state plus its reason code. Inspection
+inspection failure preserves the actual active state plus its reason code. Inspection
 returns installed/running version and digest independently, state, reason_code,
 operation_id, grant/publisher/artifact revisions, permission_digest, permissions_delta
-and opaque plan_id. Integrity-verified but not yet authorized captures may enter
-cache as inert candidates; inspection discards its hold for controlled GC, and
-subsequent admission always rechecks current trust. Delta entries contain declaration paths and requested/approved
+and opaque plan_id. Inspection only reads installed metadata. Admission independently
+rechecks the current installation, declared hashes and trust. Delta entries contain declaration paths and requested/approved
 values, never saved credential values. Filesystem roots, owner tokens, signatures,
 sessions and private keys are never returned. Publisher scope enrollment defaults
-to no capability ceiling; package permissions always come from verified captures.
+to no capability ceiling; package permissions come from verified declarations.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -52,7 +52,8 @@ from ..extensions.hot_update_protocol import (
     parse_package_manifest,
     parse_plugin_descriptor,
 )
-from ..extensions.runtime_bundle import RuntimeBundleError
+from ..extensions.installed_release import InstalledRelease, release_metadata
+from ..extensions.release_limits import RuntimeBundleError
 from ..infrastructure.sqlite.repositories_extension_policy import (
     PolicyError,
     _digest,
@@ -179,7 +180,7 @@ class HotUpdateAdmin:
             != plan.plugin_json
         ):
             raise HotUpdateAdminError("plan_changed")
-        raw, signature = self.manager.cache._metadata(plan.installation.root)
+        raw, signature = release_metadata(plan.installation.root)
         signature_digest = (
             hashlib.sha256(signature).hexdigest() if signature is not None else None
         )
@@ -210,8 +211,8 @@ class HotUpdateAdmin:
     def _core_status(self):
         """Read only real thin-owner facts; absent lower-level fixture facts stay null.
 
-        Digests are exact raw-release SHA256/cache keys, never payload digests.
-        Phase is the real thin-owner state (e.g. active/fallback/cleanup_pending),
+        Digests are exact raw-release SHA256 digests, never payload digests.
+        Phase is the real thin-owner state (e.g. active/cleanup_pending),
         not a success inferred from installed/running version equality.
         """
         owner = getattr(self.manager.generation, "owner", None)
@@ -241,7 +242,6 @@ class HotUpdateAdmin:
             "initializing",
             "active",
             "ready",
-            "fallback",
             "cleanup_pending",
             "quiet",
             "failed",
@@ -313,9 +313,7 @@ class HotUpdateAdmin:
     def _unavailable_status(self, package_id, error):
         running = self.manager.packages.get(package_id)
         if running and self.manager._current(running):
-            state = (
-                "fallback" if getattr(running, "fallback", False) is True else "active"
-            )
+            state = "active"
         elif running and getattr(running, "cleanup_task", None) is not None:
             state = "cleanup_pending"
         else:
@@ -450,7 +448,6 @@ class HotUpdateAdmin:
                     != manifest.package_version
                 ):
                     raise HotUpdateAdminError("artifact_tampered")
-                self.manager.cache.check_package_identity(package_id, plugin_id)
                 await self.repository.check_package_owner(
                     package_id, plugin_id, host_install=True
                 )
@@ -486,10 +483,9 @@ class HotUpdateAdmin:
             )
             return True  # Inert inspection is never admission or factory execution.
 
-        bundle, _, cache_key = await self.manager.cache.capture(
-            installation.root, kind="dlc", validate=validate
-        )
+        bundle = await asyncio.to_thread(InstalledRelease, installation.root, "dlc")
         try:
+            await validate(bundle.raw, bundle.signature, bundle)
             if not self.manager.discovery.current(installation):
                 raise HotUpdateAdminError("plan_changed")
             digest = hashlib.sha256(checked["raw"]).hexdigest()
@@ -518,11 +514,7 @@ class HotUpdateAdmin:
                 operation.reply.get("error", {}).get("code") if operation else None
             )
             if running is not None and self.manager._current(running):
-                state = (
-                    "fallback"
-                    if getattr(running, "fallback", False) is True
-                    else "active"
-                )
+                state = "active"
             elif reason and state != "cleanup_pending":
                 state = (
                     "approval_required" if reason == "approval_required" else "rejected"
@@ -569,11 +561,6 @@ class HotUpdateAdmin:
             )
         finally:
             bundle.release()
-            discard = getattr(self.manager.cache, "discard", None)
-            if discard is not None:
-                discard(cache_key)
-            else:
-                self.manager.cache.candidates.discard(cache_key)
 
     def _remember(self, plan):
         for key, old in tuple(self._plans.items()):

@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from ygl_test_subject.core.contracts.subscriptions import validate_evaluation_decision
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
@@ -15,9 +15,9 @@ from ygl_test_subject.modules.ff14.features.news import (
     ADMINS,
     COLLECTOR,
     DETAIL_BUDGET,
-    MAX_ARTICLES,
+    DETAIL_CACHE_LIMIT,
     MAX_BODY_CHARS,
-    MAX_PAGES,
+    PAGE_BUDGET,
     SOURCE,
     NewsAddHere,
     NewsCollector,
@@ -108,9 +108,9 @@ class NewsEvaluatorTests(unittest.TestCase):
         items = []
         for item in obs.payload["articles"]:
             old = (state or {}).get("latest", {}).get(item["id"], {})
-            revision = old.get("revision", 1) + bool(
-                old and old.get("version") != item["version"]
-            )
+            revision = (state or {}).get("last_revisions", {}).get(
+                item["id"], 1
+            ) + bool(old and old.get("version") != item["version"])
             items.append({**item, "revision": revision})
         obs = replace(obs, payload={"articles": items})
         decision = NewsEvaluator().evaluate(
@@ -178,7 +178,8 @@ class NewsEvaluatorTests(unittest.TestCase):
         self.assertEqual(len(events), 7)
         self.assertEqual(len({e.event_key for e in events}), 7)
         self.assertFalse(third.state["pending"])
-        self.assertEqual(self.evaluate(rows, third.state).events, ())
+        self.assertEqual(self.evaluate([row(900), row(800)], third.state).events, ())
+        self.assertEqual(len(self.evaluate(rows, third.state).events), 3)
 
     def test_incomplete_and_failed_never_establish_or_advance_baseline(self):
         previous = EvaluationState(1, {"seen": ["1"], "pending": [article(row(2))]})
@@ -384,7 +385,7 @@ class NewsEvaluatorTests(unittest.TestCase):
         self.assertEqual(len(result.events), 1)
         self.assertEqual(result.events[0].event_key, "ff14:cn:news:7")
         self.assertEqual(len(result.events[0].display_data.ordered_blocks), 2)
-        self.assertEqual(result.state["schema"], 3)
+        self.assertEqual(result.state["schema"], 4)
         self.assertEqual(self.evaluate([row(7)], result.state).events, ())
         changed = self.evaluate([row(7, Content="New body.")], result.state)
         self.assertEqual(len(changed.events), 1)
@@ -412,13 +413,35 @@ class NewsEvaluatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             NewsComposer().compose((a.public_contribution, b.public_contribution))
 
-    def test_version_memory_limit_fails_closed_without_evicting_dedup_history(self):
-        baseline = self.evaluate([row(7)])
-        with patch("ygl_test_subject.modules.ff14.features.news.MAX_REMEMBERED", 1):
-            with self.assertRaisesRegex(ValueError, "news_backlog_limit"):
-                self.evaluate([row(7), row(8)], baseline.state)
-        self.assertEqual(baseline.state["last_revisions"]["7"], 1)
-        self.assertEqual(self.evaluate([row(7)], baseline.state).events, ())
+    def test_large_seen_and_pending_reopen_and_drain_every_identity_in_order(self):
+        template = article(row(7))
+        pending = [
+            {**template, "id": str(key), "revision": 1} for key in range(1, 1605)
+        ]
+        known = {str(key): 1 for key in range(1, 5002)}
+        state = {
+            "schema": 4,
+            "pending": pending,
+            "seen": list(known),
+            "last_revisions": known,
+        }
+        empty = observation([])
+        events = []
+        while state["pending"]:
+            decision = NewsEvaluator().evaluate(VIEW, empty, EvaluationState(1, state))
+            events.extend(event.event_key for event in decision.events)
+            state = decision.state
+            if len(events) == 3:
+                state = json.loads(json.dumps(state))
+        self.assertEqual(
+            events,
+            [f"ff14:cn:news:{i}:r1:{template['version']}" for i in range(1, 1605)],
+        )
+        self.assertEqual(state["last_revisions"], {})
+        existing = observation([row(7)])
+        returned = NewsEvaluator().evaluate(VIEW, existing, EvaluationState(1, state))
+        self.assertEqual(len(returned.events), 1)
+        self.assertEqual(returned.events[0].event_key, events[6])
 
     def test_schema_two_migration_preserves_pending_and_detects_actual_edit(self):
         before = article(row(7, Content="A"))
@@ -439,6 +462,88 @@ class NewsEvaluatorTests(unittest.TestCase):
         changed = self.evaluate([row(7, Content="B")], state)
         self.assertEqual(len(changed.events), 1)
         self.assertIn(":r2:", changed.events[0].event_key)
+
+    def test_checkpoint_diff_uses_each_paused_subscriptions_own_revision(self):
+        evaluator = NewsEvaluator()
+
+        def version(number, body):
+            obs = observation([row(7, Content=body)])
+            item = {**obs.payload["articles"][0], "revision": number}
+            return replace(
+                obs, observation_id=f"round-{number}", payload={"articles": [item]}
+            )
+
+        def step(current, state=None, previous=None):
+            return evaluator.evaluate_checkpoint(
+                VIEW, current, EvaluationState(1, state) if state else None, previous
+            )
+
+        a = version(1, "旧奖励100金币。")
+        b = version(2, "临时奖励200金币。")
+        c = version(3, "新奖励300金币。")
+        baseline = step(a)
+        self.assertEqual(baseline.events, ())
+        state_a = json.loads(json.dumps(baseline.state))
+        self.assertNotIn("旧奖励", repr(state_a))
+        steady = step(b, state_a, a)
+        self.assertNotIn("临时奖励", repr(steady.state))
+        recent = step(c, steady.state, b)
+        late = step(c, state_a, a)
+        self.assertEqual(late.events[0].event_key, recent.events[0].event_key)
+        self.assertIn(
+            "删除：临时奖励200金币",
+            recent.events[0].display_data.ordered_blocks[0].text,
+        )
+        self.assertIn(
+            "删除：旧奖励100金币", late.events[0].display_data.ordered_blocks[0].text
+        )
+        self.assertEqual(step(c, late.state, c).events, ())
+
+        partial = replace(b, completeness=ObservationCompleteness.PARTIAL)
+        paused = step(partial, state_a, a)
+        self.assertEqual(paused.events, ())
+        resumed = step(c, paused.state, partial)
+        self.assertEqual(resumed.events, late.events)
+        self.assertEqual(resumed.state, {"schema": 5, "pending": []})
+
+    def test_old_checkpoint_and_pending_preserve_revision_and_contribution_on_reopen(
+        self,
+    ):
+        initial = self.evaluate([row(7)])
+        waiting = self.evaluate([row(i) for i in range(1, 8)], initial.state)
+        old_rows = waiting.state["pending"]
+        current = observation([row(7, Content="Changed after upgrade.")])
+        current = replace(
+            current,
+            payload={"articles": [{**current.payload["articles"][0], "revision": 2}]},
+        )
+        previous = observation([row(i) for i in range(1, 8)])
+        legacy = EvaluationState(
+            2,
+            {
+                "schema": 3,
+                "seen": waiting.state["seen"],
+                "latest": {item["id"]: item for item in previous.payload["articles"]},
+                "last_revisions": waiting.state["last_revisions"],
+                "pending": old_rows,
+            },
+        )
+        direct = NewsEvaluator().evaluate(VIEW, current, legacy)
+        migrated = NewsEvaluator().evaluate_checkpoint(VIEW, current, legacy, previous)
+        self.assertEqual(migrated.events, direct.events)
+        self.assertEqual(len(migrated.events), 3)
+        self.assertEqual(set(migrated.state), {"schema", "pending"})
+        self.assertEqual(migrated.state["pending"], direct.state["pending"])
+        final = NewsEvaluator().evaluate_checkpoint(
+            VIEW, current, EvaluationState(3, migrated.state), current
+        )
+        self.assertEqual(
+            [event.event_key for event in final.events],
+            ["ff14:cn:news:7:r2:" + current.payload["articles"][0]["version"]],
+        )
+        self.assertIn(
+            "Synthetic body facts", final.events[0].display_data.ordered_blocks[0].text
+        )
 
     def test_official_qq_configuration_preserves_opaque_ids(self):
         uid = "A1B2C3D4E5F60718293A4B5C6D7E8F90"
@@ -518,6 +623,49 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         learned = NewsEvaluator().evaluate(VIEW, confirmed, EvaluationState(1, state))
         self.assertEqual(learned.events, ())
 
+    async def test_legacy_collector_keeps_current_revision_and_forgets_absent_ids(
+        self,
+    ):
+        original = observation([row(7, Content="Before upgrade")])
+        old = {**original.payload["articles"][0], "revision": 9}
+        legacy = {
+            "known_ids": ["7"],
+            "refresh_cursor": "7",
+            "poll_round": 50,
+            "pending_new_ids": [],
+            "details": {"7": old},
+            "revisions": {
+                "7": {"revision": 9, "version": old["version"]},
+                "8": {"revision": 17, "version": article(row(8))["version"]},
+            },
+        }
+        for prior in (
+            replace(original, payload={**legacy, "articles": [old]}),
+            replace(
+                original,
+                completeness=ObservationCompleteness.FAILED,
+                covered_ids=(),
+                payload=legacy,
+            ),
+        ):
+            listing = page([row(7)])
+            upgraded = await self.collect(
+                [
+                    listing,
+                    listing,
+                    {"Code": "0", "Data": row(7, Content="After upgrade")},
+                ],
+                previous=prior,
+            )
+            self.assertEqual(upgraded.payload["articles"][0]["revision"], 10)
+            self.assertNotIn("archived_revisions", upgraded.payload)
+            self.assertEqual(
+                [item["id"] for item in upgraded.payload["articles"]], ["7"]
+            )
+            self.assertEqual(upgraded.payload["poll_round"], 51)
+            self.assertNotIn("details", upgraded.payload)
+            self.assertNotIn("known_ids", upgraded.payload)
+
     async def test_all_pages_non_time_order_and_head_recheck(self):
         first = page([row(900), row(2)], pages=2, total=4)
         result = await self.collect(
@@ -585,7 +733,9 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
             [first, copy.deepcopy(first), {"Code": "1"}], previous=previous
         )
         self.assertIs(failed.completeness, ObservationCompleteness.FAILED)
-        self.assertEqual(tuple(failed.payload["known_ids"]), ("6",))
+        self.assertEqual(
+            failed.payload, {"category": "payload_parse", "stage": "detail"}
+        )
 
     async def test_baseline_avoids_historical_details_and_failure_preserves_detail_retry(
         self,
@@ -597,9 +747,11 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         failed = await self.collect(
             [first, copy.deepcopy(first), {"Code": "1"}], previous=observation([])
         )
-        self.assertEqual(list(failed.payload["known_ids"]), [])
+        self.assertEqual(
+            failed.payload, {"category": "payload_parse", "stage": "detail"}
+        )
         repeated = await self.collect(
-            [first, copy.deepcopy(first), {"Code": "1"}], previous=failed
+            [first, copy.deepcopy(first), {"Code": "1"}], previous=observation([])
         )
         self.assertIs(repeated.completeness, ObservationCompleteness.FAILED)
 
@@ -617,7 +769,9 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         )
         collector = self.collector
         self.assertIs(failed.completeness, ObservationCompleteness.FAILED)
-        self.assertEqual(tuple(failed.payload["known_ids"]), ("6",))
+        self.assertEqual(
+            failed.payload, {"category": "transport_error", "stage": "detail"}
+        )
         self.assertEqual(failed.covered_ids, ())
         state = EvaluationState(1, {"seen": ["6"], "pending": []})
         decision = NewsEvaluator().evaluate(VIEW, failed, state)
@@ -632,7 +786,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
                 {"Code": "0", "Data": row(8)},
                 {"Code": "0", "Data": row(6)},
             ],
-            previous=failed,
+            previous=previous,
             collector=collector,
         )
         self.assertIs(complete.completeness, ObservationCompleteness.COMPLETE)
@@ -658,6 +812,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
             previous=observation([]),
         )
         collector = self.collector
+        self.assertIs(failed.completeness, ObservationCompleteness.FAILED)
         changed = page([row(7, Title="Updated title"), row(8)])
         complete = await self.collect(
             [
@@ -669,7 +824,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
                 },
                 {"Code": "0", "Data": row(8)},
             ],
-            previous=failed,
+            previous=observation([]),
             collector=collector,
         )
         self.assertIs(complete.completeness, ObservationCompleteness.COMPLETE)
@@ -692,7 +847,8 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         await self.collect([first, copy.deepcopy(first)])
         collector = self.collector
         collector._detail_cache = {
-            (str(i + 100), "old"): article(row(i + 100)) for i in range(MAX_ARTICLES)
+            (str(i + 100), "old"): article(row(i + 100))
+            for i in range(DETAIL_CACHE_LIMIT)
         }
         failed = await self.collect(
             [
@@ -704,18 +860,19 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
             previous=observation([]),
             collector=collector,
         )
-        self.assertEqual(len(collector._detail_cache), MAX_ARTICLES)
+        self.assertEqual(len(collector._detail_cache), DETAIL_CACHE_LIMIT)
+        self.assertIs(failed.completeness, ObservationCompleteness.FAILED)
         self.assertNotIn(("100", "old"), collector._detail_cache)
         complete = await self.collect(
             [first, copy.deepcopy(first), {"Code": "0", "Data": row(8)}],
-            previous=failed,
+            previous=observation([]),
             collector=collector,
         )
         self.assertIs(complete.completeness, ObservationCompleteness.COMPLETE)
         self.assertEqual(collector._detail_cache, {})
 
     async def test_twenty_new_details_make_progress_across_bounded_rounds(self):
-        # 14 list pages + head recheck + 12 details stay under 30 requests.
+        # Each round covers a bounded slice of the 14-page source.
         known = [row(i) for i in range(100, 751)]
         fresh = [row(i) for i in range(1, 21)]
         rows = [
@@ -757,8 +914,8 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
                 NormalizedInput({}),
                 previous,
             )
-            self.assertIs(current.completeness, ObservationCompleteness.COMPLETE)
-            self.assertEqual(calls, 15 + DETAIL_BUDGET)
+            self.assertIs(current.completeness, ObservationCompleteness.PARTIAL)
+            self.assertEqual(calls, PAGE_BUDGET + 1 + DETAIL_BUDGET)
             decision = NewsEvaluator().evaluate(
                 VIEW, current, EvaluationState(1, state)
             )
@@ -778,7 +935,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(set(str(i) for i in range(1, 21)).issubset(state["seen"]))
         self.assertTrue(set(str(i) for i in range(1, 21)).issubset(fetched))
 
-    async def test_shared_revision_survives_failure_restart_removal_and_revert(self):
+    async def test_shared_revision_survives_failure_and_restart_until_removal(self):
         listing = [row(7)]
         body = row(7, Content="A")
         fail = False
@@ -812,15 +969,17 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         state = NewsEvaluator().evaluate(VIEW, baseline, None).state
         a = await poll(baseline)
         state = NewsEvaluator().evaluate(VIEW, a, EvaluationState(1, state)).state
-        self.assertEqual(a.payload["revisions"]["7"]["revision"], 1)
+        self.assertEqual(a.payload["articles"][0]["revision"], 1)
         body = row(7, Content="B")
         fail = True
         failed = await poll(a)
-        self.assertEqual(failed.payload["revisions"], a.payload["revisions"])
+        self.assertEqual(
+            failed.payload, {"category": "payload_parse", "stage": "detail"}
+        )
         fail = False
-        b = await poll(failed)
+        b = await poll(a)
         decision = NewsEvaluator().evaluate(VIEW, b, EvaluationState(1, state))
-        self.assertEqual(b.payload["revisions"]["7"]["revision"], 2)
+        self.assertEqual(b.payload["articles"][0]["revision"], 2)
         self.assertEqual(len(decision.events), 1)
         other = NewsEvaluator().evaluate(
             replace(VIEW, subscription_id="other"), b, EvaluationState(1, state)
@@ -838,19 +997,20 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         empty = NewsEvaluator().evaluate(
             VIEW, absent, EvaluationState(1, decision.state)
         )
-        self.assertEqual(absent.payload["revisions"]["7"]["revision"], 2)
+        self.assertNotIn("archived_revisions", absent.payload)
+        self.assertEqual(absent.payload["articles"], [])
         listing = [row(7)]
         body = row(7, Content="A")
         returned = await poll(absent)
         reverted = NewsEvaluator().evaluate(
             VIEW, returned, EvaluationState(1, empty.state)
         )
-        self.assertEqual(returned.payload["revisions"]["7"]["revision"], 3)
+        self.assertEqual(returned.payload["articles"][0]["revision"], 1)
         self.assertEqual(len(reverted.events), 1)
-        self.assertIn(":r3:", reverted.events[0].event_key)
+        self.assertIn(":r1:", reverted.events[0].event_key)
         self.assertEqual(
-            returned.payload["revisions"]["7"]["version"],
-            a.payload["revisions"]["7"]["version"],
+            returned.payload["articles"][0]["version"],
+            a.payload["articles"][0]["version"],
         )
 
     async def test_rotation_detects_unchanged_list_body_edit_after_restart_and_failed_detail(
@@ -897,7 +1057,11 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         two = await poll(one)
         learned = NewsEvaluator().evaluate(VIEW, two, EvaluationState(1, learned.state))
         self.assertEqual(learned.events, ())
-        self.assertEqual(set(two.payload["details"]), set(bodies))
+        self.assertEqual(
+            {item["id"] for item in two.payload["articles"] if item["detail_complete"]},
+            set(bodies),
+        )
+        self.assertNotIn("details", two.payload)
         # New collector has no runtime cache; durable observation retains versions/cursor.
         collector = NewsCollector(services, clock=lambda: NOW)
         reopened = replace(
@@ -918,11 +1082,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
         failed = await poll(three)
         self.assertIs(failed.completeness, ObservationCompleteness.FAILED)
         self.assertEqual(
-            failed.payload["refresh_cursor"], three.payload["refresh_cursor"]
-        )
-        self.assertEqual(
-            failed.payload["details"]["18"]["version"],
-            three.payload["details"]["18"]["version"],
+            failed.payload, {"category": "payload_parse", "stage": "detail"}
         )
         self.assertEqual(
             NewsEvaluator()
@@ -931,7 +1091,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
             (),
         )
         fail_id = None
-        retried = await poll(failed)
+        retried = await poll(three)
         changed = NewsEvaluator().evaluate(
             VIEW, retried, EvaluationState(1, unchanged.state)
         )
@@ -972,7 +1132,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         rate = source_policy(manifest)["requests_per_minute"]
-        self.assertGreaterEqual(rate, MAX_PAGES + 1 + DETAIL_BUDGET)
+        self.assertGreaterEqual(rate, PAGE_BUDGET + 1 + DETAIL_BUDGET)
         self.assertLessEqual(rate, 60)
         calls = 0
 
@@ -987,7 +1147,7 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
                     {k: v for k, v in row(i).items() if k != "Content"}
                     for i in range(start, start + 50)
                 ]
-                value = page(rows, pages=MAX_PAGES, total=MAX_ARTICLES)
+                value = page(rows, pages=33, total=1601)
             else:
                 value = {"Code": "0", "Data": row(int(query["id"]))}
             return HttpResponse(200, {}, json.dumps(value).encode())
@@ -1004,18 +1164,163 @@ class NewsCollectorTests(unittest.IsolatedAsyncioTestCase):
             NormalizedInput({}),
             observation([]),
         )
-        self.assertIs(result.completeness, ObservationCompleteness.COMPLETE)
-        self.assertEqual(calls, MAX_PAGES + 1 + DETAIL_BUDGET)
+        self.assertIs(result.completeness, ObservationCompleteness.PARTIAL)
+        self.assertEqual(calls, PAGE_BUDGET + 1 + DETAIL_BUDGET)
         self.assertEqual(
-            len(result.payload["pending_new_ids"]), MAX_ARTICLES - DETAIL_BUDGET
+            len(result.payload["pending_new_ids"]), PAGE_BUDGET * 50 - DETAIL_BUDGET
         )
+
+    async def test_mid_scan_insertion_and_rotating_initial_baseline_survive_restart(
+        self,
+    ):
+        ids = list(range(1600, 0, -1))
+        inserted = False
+        inject_change = False
+        edited = None
+        page_requests = []
+        detail_requests = []
+
+        async def fetch(request):
+            nonlocal inserted
+            query = dict(request.query)
+            if request.path.endswith("newsList"):
+                index = int(query["pageIndex"])
+                page_requests.append(index)
+                if inject_change and not inserted and index:
+                    ids.insert(0, 1601)
+                    inserted = True
+                window = ids[index * 50 : (index + 1) * 50]
+                value = page(
+                    [
+                        {"Id": i, "Title": f"Synthetic news {i}", "CategoryCode": 8325}
+                        for i in window
+                    ],
+                    pages=(len(ids) + 49) // 50,
+                    total=len(ids),
+                )
+            else:
+                key = int(query["id"])
+                detail_requests.append(key)
+                value = {
+                    "Code": "0",
+                    "Data": row(
+                        key, Content="修改旧公告。" if key == edited else "原公告。"
+                    ),
+                }
+            return HttpResponse(200, {}, json.dumps(value).encode())
+
+        services = SimpleNamespace(
+            scopes=SimpleNamespace(
+                bind=AsyncMock(
+                    return_value=SimpleNamespace(http=SimpleNamespace(fetch=fetch))
+                )
+            )
+        )
+
+        async def poll(prior, state):
+            page_requests.clear()
+            detail_requests.clear()
+            current = await NewsCollector(services, clock=lambda: NOW).collect(
+                CollectionView(KEY, invocation=INVOCATION), KEY.parameters, prior
+            )
+            self.assertIs(current.completeness, ObservationCompleteness.PARTIAL)
+            self.assertLessEqual(len(page_requests), PAGE_BUDGET + 1)
+            self.assertLessEqual(len(detail_requests), DETAIL_BUDGET)
+            decision = NewsEvaluator().evaluate_checkpoint(
+                VIEW, current, EvaluationState(1, state) if state else None, prior
+            )
+            return current, decision
+
+        prior, decision = await poll(None, None)
+        self.assertEqual(decision.events, ())
+        self.assertEqual(prior.payload["coverage"]["next_page"], 4)
+        inject_change = True
+        current, decision = await poll(prior, decision.state)
+        self.assertEqual(len(current.covered_ids), 50)
+        self.assertEqual(current.payload["coverage"]["next_page"], 4)
+        self.assertEqual(
+            [event.event_key.split(":")[3] for event in decision.events], ["1601"]
+        )
+        prior = current
+        for _ in range(24):
+            prior, decision = await poll(prior, decision.state)
+            self.assertEqual(decision.events, ())
+            if not prior.payload["coverage"]["initial_sweep"]:
+                break
+        self.assertFalse(prior.payload["coverage"]["initial_sweep"])
+        self.assertEqual(decision.state, {"schema": 5, "pending": []})
+        self.assertEqual(
+            {item["id"] for item in prior.payload["articles"]}, {str(i) for i in ids}
+        )
+
+        # A confirmed old article moves to the head without changing its ID.
+        # Its compact revision survives rotation, without an old body excerpt.
+        edited = next(
+            int(item["id"])
+            for item in prior.payload["articles"]
+            if item.get("version") and int(item["id"]) < 1500
+        )
+        ids.remove(edited)
+        ids.insert(0, edited)
+        current, changed = await poll(prior, decision.state)
+        self.assertEqual(len(changed.events), 1)
+        self.assertIn(f":{edited}:r2:", changed.events[0].event_key)
+        self.assertIn(
+            "旧正文不在当前保留范围内",
+            changed.events[0].display_data.ordered_blocks[0].text,
+        )
+        _, same = await poll(current, changed.state)
+        self.assertEqual(same.events, ())
 
     async def test_changed_head_and_scan_budget_fail_closed(self):
         first = page([row(7)])
         result = await self.collect([first, page([row(8)])])
         self.assertIs(result.completeness, ObservationCompleteness.FAILED)
-        result = await self.collect([page([row(1)], pages=33, total=1601)])
+        result = await self.collect([page([row(1)], pages=32, total=1601)])
         self.assertIs(result.completeness, ObservationCompleteness.FAILED)
+
+    async def test_rotating_archive_detects_old_detail_edit_without_list_change(self):
+        rows = [row(i) for i in range(1, 13)]
+        pages = [page(rows[i : i + 2], pages=6, total=12) for i in range(0, 12, 2)]
+        times = 0
+
+        async def fetch(request):
+            query = dict(request.query)
+            if request.path.endswith("newsList"):
+                value = pages[int(query["pageIndex"])]
+            else:
+                key = int(query["id"])
+                value = {
+                    "Code": "0",
+                    "Data": row(
+                        key, Content="Edited." if key == 11 and times >= 3 else "Old."
+                    ),
+                }
+            return HttpResponse(200, {}, json.dumps(value).encode())
+
+        services = SimpleNamespace(
+            scopes=SimpleNamespace(
+                bind=AsyncMock(
+                    return_value=SimpleNamespace(http=SimpleNamespace(fetch=fetch))
+                )
+            )
+        )
+        prior = None
+        state = None
+        keys = []
+        for times in range(6):
+            current = await NewsCollector(services, clock=lambda: NOW).collect(
+                CollectionView(KEY, invocation=INVOCATION), KEY.parameters, prior
+            )
+            decision = NewsEvaluator().evaluate_checkpoint(
+                VIEW, current, EvaluationState(1, state) if state else None, prior
+            )
+            for event in decision.events:
+                keys.append(event.event_key)
+                self.assertIn("删除：Old.", event.display_data.ordered_blocks[0].text)
+            prior, state = current, decision.state
+        self.assertEqual(len(keys), 1)
+        self.assertIn(":11:r2:", keys[0])
 
 
 class NewsCommandTests(unittest.IsolatedAsyncioTestCase):

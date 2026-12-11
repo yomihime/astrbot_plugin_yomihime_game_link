@@ -81,6 +81,11 @@ class RuntimeEffectGate:
             self._open = False
             raise EffectRejected()
 
+    @property
+    def accepting(self):
+        """Local lifecycle observation for rediscovery; effects still require check()."""
+        return self._open and not self._revoked
+
     def close(self):
         with self.kernel.lock:
             self._open = False

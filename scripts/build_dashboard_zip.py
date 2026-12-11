@@ -54,6 +54,7 @@ PACKAGE_ENTRY_NAMES = {
     if name.startswith("yomihime_game_link_sdk/")
 }
 ROOT_FILES = (
+    "modules/snapshot_formats.py",
     "main.py",
     "_conf_schema.json",
     "__init__.py",
@@ -79,6 +80,7 @@ OPERATOR_SCRIPT_FILES = (
     "scripts/admin_credentials.py",
     "scripts/configure_source_credentials.py",
     "scripts/migrate_private_storage.py",
+    "scripts/compact_legacy_database.py",
 )
 MAINTENANCE_HELPER_FILES = ("infrastructure/windows/maintenance.py",)
 SHELL_FILES = (
@@ -851,6 +853,9 @@ def capture_payload(repository_root=ROOT):
         )
         for path in files
     }
+    # Older Windows checkouts can retain CRLF before the license eol change.
+    if "LICENSE" in result:
+        result["LICENSE"] = result["LICENSE"].replace(b"\r\n", b"\n")
     # Builtin pages are closed Core assets. External packages are admitted and
     # dynamically projected by runtime, independently of a Core release build.
     result.update(projected_page_assets(repository_root))

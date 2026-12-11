@@ -19,4 +19,4 @@ class OfflineManagedFont(ManagedFont):
         self._source = "canonical"
 
     async def _download(self):
-        self._install(self._reference)
+        await self._install(self._reference, lambda: None)

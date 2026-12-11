@@ -45,12 +45,19 @@ class StaticPageProjection:
         self.packages = MappingProxyType(records)
 
     @classmethod
-    def load(cls, plugin_root):
-        root = Path(plugin_root)
-        path = root / PROJECTION_FILE
-        if not path.exists() and not path.is_symlink():
-            return cls()
-        payload = _read_file(path, root, MAX_PROJECTION_BYTES)
+    def load(cls, plugin_root, release=None):
+        if release is None:
+            root = Path(plugin_root)
+            path = root / PROJECTION_FILE
+            if not path.exists() and not path.is_symlink():
+                return cls()
+            payload = _read_file(path, root, MAX_PROJECTION_BYTES)
+        else:
+            if PROJECTION_FILE not in release.inventory:
+                return cls()
+            payload = release.read_resource(PROJECTION_FILE)
+            if len(payload) > MAX_PROJECTION_BYTES:
+                raise ValueError("external page projection byte budget exceeded")
         value = json.loads(payload)
         if (
             type(value) is not dict

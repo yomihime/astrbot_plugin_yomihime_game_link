@@ -154,7 +154,9 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in dashboard.ROOT_FILES:
-                (root / name).write_bytes(b"synthetic root input")
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"synthetic root input")
             with self.assertRaisesRegex(
                 FileNotFoundError, "npm run build --prefix pages/frontend"
             ):
@@ -308,6 +310,11 @@ class BuildOutputSafetyTests(unittest.TestCase):
                     root / directory,
                     ignore=shutil.ignore_patterns("__pycache__", "assets"),
                 )
+            (root / "modules").mkdir()
+            shutil.copyfile(
+                source / "modules/snapshot_formats.py",
+                root / "modules/snapshot_formats.py",
+            )
             shutil.copyfile(source / "__init__.py", root / "__init__.py")
             shutil.copyfile(
                 source / "scripts/build_dashboard_zip.py",

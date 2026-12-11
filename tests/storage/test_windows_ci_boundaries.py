@@ -1,6 +1,6 @@
 """Hosted Windows primitives, not workstation storage qualification.
 
-These tests never bypass the production OS/Python matrix. They exercise actual
+These tests use the production native bindings. They exercise actual
 Win32 descriptor decoding on newly created inert directories, early selector
 refusals and the public migration authority gate without starting a Host.
 """
@@ -24,14 +24,14 @@ from ygl_test_subject.infrastructure.windows.managed_key_io import (
 
 @unittest.skipUnless(os.name == "nt", "actual Win32 primitives require Windows")
 class WindowsCiBoundariesTests(unittest.TestCase):
-    def test_actual_runtime_qualifies_or_refuses_without_opening_storage(self):
-        actual = ".".join(map(str, fs._native_windows_version()))
-        if actual not in fs.SUPPORTED_WINDOWS_BUILDS:
-            with self.assertRaises(fs.WindowsScanError) as raised:
-                fs._check_runtime()
-            self.assertEqual(raised.exception.code, "unsupported_environment")
-        else:
-            fs._check_runtime()
+    def test_actual_native_scan_on_fixture_volume(self):
+        with tempfile.TemporaryDirectory(prefix="ygl-ci-ntfs-", dir=Path.cwd()) as root:
+            self.assertEqual(
+                fs.scan_windows_root(
+                    root, max_bytes=1024, max_entries=4, max_packages=1
+                ),
+                (),
+            )
 
     def test_native_private_and_outsider_acl_descriptors(self):
         native = maintenance._SecurityNative()

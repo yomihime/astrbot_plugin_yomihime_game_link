@@ -43,6 +43,10 @@ class DiscoveredPackage:
 class DiscoveryRootError(ValueError):
     """The injected package root is absent or cannot be scanned safely."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        self.code = code
+        super().__init__(message)
+
 
 def _require_handle_relative_support() -> None:
     """Fail closed where this runtime cannot pin and traverse directory handles."""
@@ -245,7 +249,9 @@ def _discover_windows(
     except WindowsScanError as exc:
         if exc.code == "budget_exceeded":
             raise DiscoveryRootError("extension root budget exceeded") from None
-        raise DiscoveryRootError("extension root could not be scanned safely") from None
+        raise DiscoveryRootError(
+            "extension root could not be scanned safely", code=exc.code
+        ) from None
 
     messages = {
         "package_link_rejected": "package_link_rejected",

@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from time import time_ns
 from typing import Any
 from uuid import uuid4
 
@@ -19,6 +21,7 @@ from ...core.ports import (
     RevisionConflict,
     UniqueConstraintViolation,
 )
+from ...yomihime_game_link_sdk.errors import CacheUnavailable
 from ...yomihime_game_link_sdk.storage import (
     CacheEntry,
     CacheLookup,
@@ -161,8 +164,27 @@ def _next_cache_revision(previous: int) -> int:
 class SQLiteCacheRepository:
     """A real SQLite implementation of the frozen ``CacheRepository`` port."""
 
+    max_bytes = 64 * 1024 * 1024
+    max_items = 32768
+    max_entry_bytes = 4 * 1024 * 1024
+    _batch_bytes = 4 * 1024 * 1024
+
     def __init__(self, database: SQLiteDatabase | SQLiteUnitOfWorkFactory | str | Path):
         self.database = _database(database)
+        self._recent_hits = OrderedDict()
+
+    def _remember_hit(self, request, lookup):
+        # Reads stay read-only. Only public eviction order is estimated, with
+        # references to at most 512 recently hit keys and no cached payloads.
+        if (
+            request.visibility.value == "public"
+            and lookup.status is CacheLookupStatus.HIT
+        ):
+            self._recent_hits[request.key] = time_ns() // 1_000_000
+            self._recent_hits.move_to_end(request.key)
+            if len(self._recent_hits) > 512:
+                self._recent_hits.popitem(last=False)
+        return lookup
 
     @staticmethod
     def _request(request: CacheAccessRequest) -> CacheAccessRequest:
@@ -198,7 +220,9 @@ class SQLiteCacheRepository:
             lambda unit: self._read_one(unit, request), measure_cache=True
         )
         with measure_stage("cache_decode"):
-            return self._decode_lookup(result, minimum_source_version)
+            return self._remember_hit(
+                request, self._decode_lookup(result, minimum_source_version)
+            )
 
     async def get_many(self, requests):
         if type(requests) is not tuple or not 1 <= len(requests) <= 12:
@@ -217,7 +241,10 @@ class SQLiteCacheRepository:
             measure_cache=True,
         )
         with measure_stage("cache_decode"):
-            return tuple(self._decode_lookup(row, None) for row in rows)
+            return tuple(
+                self._remember_hit(request, self._decode_lookup(row, None))
+                for request, row in zip(requests, rows, strict=True)
+            )
 
     def _read_one(self, unit, request):
         row = unit.connection.execute(
@@ -289,19 +316,34 @@ class SQLiteCacheRepository:
         authorization_deadline = _authorization_deadline(authorization_deadline)
         params = self._lookup_params(request)
         payload_json = _json(entry.payload)
+        payload_bytes = len(payload_json.encode("utf-8"))
         expires_at = _iso(entry.expires_at)
 
         def _write(unit: SQLiteUnitOfWork) -> int:
             _check_authorization_deadline(authorization_deadline)
             row = unit.connection.execute(
-                "SELECT revision, invalidated FROM cache_entries WHERE cache_key=? "
+                "SELECT revision,accounted_bytes FROM cache_entries WHERE cache_key=? "
                 "AND visibility=? AND user_id IS ? AND grant_id IS ? AND grant_revision IS ?",
                 params,
             ).fetchone()
             current = None if row is None else int(row["revision"])
+            if current != expected_revision:
+                raise RevisionConflict("cache", expected_revision or 0, current or 0)
+            old_size = (row["accounted_bytes"] or 0) if row is not None else 0
+            size_delta = payload_bytes - old_size
+            count_delta = int(row is None or row["accounted_bytes"] is None)
+            usage = unit.execute(
+                "SELECT total_bytes,entry_count FROM cache_budget_state WHERE singleton=1"
+            ).fetchone()
+            if (
+                payload_bytes > self.max_entry_bytes
+                or size_delta > 0
+                and usage[0] + size_delta > self.max_bytes
+                or count_delta
+                and usage[1] + count_delta > self.max_items
+            ):
+                raise CacheUnavailable()
             if expected_revision is None:
-                if current is not None:
-                    raise RevisionConflict("cache", 0, current)
                 floor = unit.execute(
                     "SELECT retired_revision FROM cache_revision_floor WHERE singleton=1"
                 ).fetchone()[0]
@@ -309,30 +351,30 @@ class SQLiteCacheRepository:
                 try:
                     unit.execute(
                         "INSERT INTO cache_entries(cache_key,visibility,user_id,grant_id,grant_revision,"
-                        "payload_json,expires_at,source_version,revision,invalidated) VALUES (?,?,?,?,?,?,?,?,?,0)",
+                        "payload_json,expires_at,source_version,revision,accounted_bytes,invalidated) VALUES (?,?,?,?,?,?,?,?,?,?,0)",
                         (
                             *params,
                             payload_json,
                             expires_at,
                             source_version,
                             revision,
+                            payload_bytes,
                         ),
                     )
                 except sqlite3.IntegrityError:
                     raise UniqueConstraintViolation("cache") from None
             else:
-                if current != expected_revision:
-                    raise RevisionConflict("cache", expected_revision, current or 0)
                 revision = _next_cache_revision(expected_revision)
                 unit.execute(
                     "UPDATE cache_entries SET payload_json=?, expires_at=?, source_version=?, "
-                    "revision=?, invalidated=0 WHERE cache_key=? AND visibility=? AND user_id IS ? "
+                    "revision=?, accounted_bytes=?, invalidated=0 WHERE cache_key=? AND visibility=? AND user_id IS ? "
                     "AND grant_id IS ? AND grant_revision IS ? AND revision=?",
                     (
                         payload_json,
                         expires_at,
                         source_version,
                         revision,
+                        payload_bytes,
                         *params,
                         expected_revision,
                     ),
@@ -383,18 +425,158 @@ class SQLiteCacheRepository:
         if not await self.database.executor.run_read(has_expired):
             return 0
 
-        def prune(unit: SQLiteUnitOfWork) -> int:
-            # Re-evaluate expiry under the write lock: a put may have renewed
-            # a row since the read. The deletion trigger advances the CAS floor.
-            return unit.execute(
-                "DELETE FROM cache_entries WHERE rowid IN "
-                "(SELECT rowid FROM cache_entries WHERE expires_at<=? "
-                "ORDER BY expires_at LIMIT 128)",
-                (cutoff,),
-            ).rowcount
+        return await self.database.executor.run_transaction(
+            lambda unit: self._prune_expired_batch(unit, cutoff), begin_mode="IMMEDIATE"
+        )
+
+    def _prune_expired_batch(self, unit, cutoff):
+        # Check under the write lock: a put may have renewed a row since the
+        # read. Both pressure relief and nightly expiry use the same CAS floor.
+        victims = []
+        size = 0
+        for rowid, charge in unit.execute(
+            "SELECT rowid,coalesce(accounted_bytes,length(CAST(payload_json AS BLOB))) "
+            "FROM cache_entries WHERE expires_at<=? ORDER BY expires_at LIMIT 128",
+            (cutoff,),
+        ):
+            if victims and size + charge > self._batch_bytes:
+                break
+            size += charge
+            victims.append((rowid,))
+        unit.executemany("DELETE FROM cache_entries WHERE rowid=?", victims)
+        return len(victims)
+
+    def _budget_work(self, unit):
+        size, count, through, trimming = unit.execute(
+            "SELECT total_bytes,entry_count,scan_through,trimming FROM cache_budget_state WHERE singleton=1"
+        ).fetchone()
+        if through is not None:
+            return True
+        threshold = 80 if trimming else 90
+        if (
+            size * 100 > self.max_bytes * threshold
+            or count * 100 > self.max_items * threshold
+        ):
+            return (
+                unit.execute("SELECT 1 FROM cache_public_access LIMIT 1").fetchone()
+                is not None
+                or unit.execute(
+                    "SELECT 1 FROM cache_entries WHERE expires_at<=? LIMIT 1",
+                    (_iso(datetime.now(UTC)),),
+                ).fetchone()
+                is not None
+            )
+        return bool(trimming)
+
+    def _account_legacy_batch(self, unit, after, through):
+        lower_bound = "" if after is None else "AND rowid>?"
+        args = (through,) if after is None else (through, after)
+        rows = unit.execute(
+            "SELECT rowid,accounted_bytes,CASE WHEN accounted_bytes IS NULL THEN length(CAST(payload_json AS BLOB)) END "
+            f"FROM cache_entries WHERE rowid<=? {lower_bound} ORDER BY rowid LIMIT 128",
+            args,
+        )
+        used = 0
+        last = after
+        visited = 0
+        for rowid, accounted, charge in rows:
+            if accounted is None:
+                if visited and used + charge > self._batch_bytes:
+                    break
+                used += charge
+                unit.execute(
+                    "UPDATE cache_entries SET accounted_bytes=? WHERE rowid=?",
+                    (charge, rowid),
+                )
+            last = rowid
+            visited += 1
+        else:
+            if visited < 128 or last == through:
+                through = None
+        unit.execute(
+            "UPDATE cache_budget_state SET scan_after=?,scan_through=? WHERE singleton=1",
+            (last, through),
+        )
+
+    def _trim_public_batch(self, unit, size, count, hits):
+        removed_bytes = 0
+        # A hit can only move a key later in the LRU order. At most len(hits)
+        # indexed candidates can move, so this prefix contains the coldest 128.
+        keys = unit.execute(
+            "SELECT cache_key,used_at FROM cache_public_access ORDER BY used_at,cache_key LIMIT ?",
+            (128 + len(hits),),
+        ).fetchall()
+        if hits:
+            keys.sort(
+                key=lambda row: (
+                    max(row[1], hits.get(row[0], 0)),
+                    row[0] in hits,
+                    row[0],
+                )
+            )
+        for key, _ in keys[:128]:
+            if size * 100 <= self.max_bytes * 80 and count * 100 <= self.max_items * 80:
+                break
+            row = unit.execute(
+                "SELECT rowid,accounted_bytes FROM cache_entries WHERE cache_key=? AND visibility='public' "
+                "AND user_id IS NULL AND grant_id IS NULL AND grant_revision IS NULL AND accounted_bytes IS NOT NULL LIMIT 1",
+                (key,),
+            ).fetchone()
+            if row is None:
+                unit.execute(
+                    "DELETE FROM cache_public_access WHERE cache_key=?", (key,)
+                )
+                continue
+            if removed_bytes and removed_bytes + row[1] > self._batch_bytes:
+                break
+            unit.execute("DELETE FROM cache_entries WHERE rowid=?", (row[0],))
+            removed_bytes += row[1]
+            size -= row[1]
+            count -= 1
+
+        trimming = int(
+            size * 100 > self.max_bytes * 80 or count * 100 > self.max_items * 80
+        )
+        unit.execute(
+            "UPDATE cache_budget_state SET trimming=? WHERE singleton=1", (trimming,)
+        )
+
+    async def maintain_budget(self) -> bool:
+        """Account legacy rows and relieve pressure in independent short batches."""
+        if not await self.database.executor.run_read(self._budget_work):
+            return False
+        # The worker gets a bounded snapshot. Reads never write LRU timestamps.
+        hits = dict(self._recent_hits)
+
+        def maintain(unit):
+            size, count, after, through, trimming = unit.execute(
+                "SELECT total_bytes,entry_count,scan_after,scan_through,trimming FROM cache_budget_state WHERE singleton=1"
+            ).fetchone()
+            threshold = 80 if trimming else 90
+            pressure = (
+                size * 100 > self.max_bytes * threshold
+                or count * 100 > self.max_items * threshold
+            )
+            if pressure and self._prune_expired_batch(unit, _iso(datetime.now(UTC))):
+                unit.execute(
+                    "UPDATE cache_budget_state SET trimming=1 WHERE singleton=1"
+                )
+                return self._budget_work(unit)
+            if (
+                pressure
+                and unit.execute("SELECT 1 FROM cache_public_access LIMIT 1").fetchone()
+            ):
+                self._trim_public_batch(unit, size, count, hits)
+            elif through is not None:
+                self._account_legacy_batch(unit, after, through)
+            elif trimming:
+                unit.execute(
+                    "UPDATE cache_budget_state SET trimming=0 WHERE singleton=1"
+                )
+            return self._budget_work(unit)
 
         return await self.database.executor.run_transaction(
-            prune, begin_mode="IMMEDIATE"
+            maintain, begin_mode="IMMEDIATE"
         )
 
     async def current_revision(self, request: CacheAccessRequest) -> int | None:
@@ -457,6 +639,19 @@ class SQLiteResourceRepository:
             if isinstance(file_store, (str, Path))
             else root or (self.database.path.parent / "assets")
         )
+        if self._file_store is not None:
+            self._bind_file_store(self._file_store)
+
+    def _bind_file_store(self, store):
+        from ..files import LocalSafeFileStore
+        from .resource_paths import SQLiteResourcePathIndex
+
+        if isinstance(store, LocalSafeFileStore):
+            store.bind_path_index(
+                SQLiteResourcePathIndex(
+                    self.database, store.root, self.managed_scope_key
+                )
+            )
 
     @property
     def file_store(self) -> Any:
@@ -464,6 +659,7 @@ class SQLiteResourceRepository:
             from ..files import LocalSafeFileStore
 
             self._file_store = LocalSafeFileStore(self._file_store_root)
+            self._bind_file_store(self._file_store)
         return self._file_store
 
     @staticmethod
@@ -841,19 +1037,58 @@ class SQLiteResourceRepository:
 
         return await self.database.executor.run_read(read)
 
+    async def managed_expiry_page(self, scope, now, *, evicting, after, limit):
+        """Seek past pinned or ineligible rows without scanning other scopes."""
+        conditions = ["scope_key=?", "evicting=?"]
+        args = [self.managed_scope_key(scope), int(evicting)]
+        if not evicting:
+            conditions.append("expires_at<=?")
+            args.append(_iso(now))
+        if after is not None:
+            conditions.append("(expires_at,rowid)>(?,?)")
+            args.extend(after)
+        args.append(limit)
+        sql = (
+            "SELECT asset_id,size_bytes,expires_at,rowid,cache_class "
+            "FROM managed_resource_entries WHERE "
+            + " AND ".join(conditions)
+            + " ORDER BY expires_at,rowid LIMIT ?"
+        )
+        return await self.database.executor.run_read(
+            lambda unit: tuple(tuple(row) for row in unit.execute(sql, args))
+        )
+
     async def managed_mark_evicting(
-        self, asset_id: str, scope: OwnerScope, *, authorization_deadline=None
-    ) -> None:
+        self,
+        asset_id: str,
+        scope: OwnerScope,
+        *,
+        authorization_deadline=None,
+        idle_before=None,
+    ) -> bool:
         key = self.managed_scope_key(scope)
+        if idle_before is not None and scope.kind is not OwnershipKind.PUBLIC:
+            return False
 
         def write(unit):
             _check_authorization_deadline(authorization_deadline)
-            changed = unit.execute(
-                "UPDATE managed_resource_entries SET evicting=1 "
-                "WHERE scope_key=? AND asset_id=? AND NOT EXISTS(SELECT 1 FROM managed_resource_pins p "
-                "WHERE p.scope_key=managed_resource_entries.scope_key AND p.asset_id=managed_resource_entries.asset_id AND p.expires_at>?)",
-                (key, asset_id, _iso(datetime.now(UTC))),
-            ).rowcount
+            sql = (
+                "UPDATE managed_resource_entries SET evicting=1 WHERE scope_key=? AND asset_id=? "
+                "AND NOT EXISTS(SELECT 1 FROM managed_resource_pins p WHERE p.scope_key=managed_resource_entries.scope_key "
+                "AND p.asset_id=managed_resource_entries.asset_id AND p.expires_at>?)"
+            )
+            args = [key, asset_id, _iso(datetime.now(UTC))]
+            if idle_before is not None:
+                # Recheck under the writer lock. Legacy registrations, output
+                # receipts, live renewals and private partitions stay untouched.
+                sql += (
+                    " AND cache_class IN ('raw','derived') AND (evicting=1 OR expires_at<=?) "
+                    "AND EXISTS(SELECT 1 FROM assets WHERE asset_id=? AND scope_kind='public' "
+                    "AND user_id IS NULL AND grant_id IS NULL AND grant_revision IS NULL "
+                    "AND temporary=1 AND media_type LIKE 'image/%' AND (managed_resource_entries.evicting=1 OR expires_at<=?))"
+                )
+                args.extend((_iso(idle_before), asset_id, _iso(idle_before)))
+            changed = unit.execute(sql, args).rowcount
             _check_authorization_deadline(authorization_deadline)
             return changed == 1
 

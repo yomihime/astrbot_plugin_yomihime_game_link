@@ -19,7 +19,7 @@ from .maintenance import READ_CONTROL
 from .managed_key_io import _bindings, _file_check, _pin, _private_descriptor
 
 
-def identity_private_base() -> Path:
+def current_user_local_app_data() -> Path:
     """Resolve LocalAppData for the actual process token, ignoring environment."""
     fs._check_runtime()
     shell = ctypes.WinDLL("shell32", use_last_error=True)
@@ -44,13 +44,17 @@ def identity_private_base() -> Path:
             or not result.value
         ):
             raise ManagedKeyFileError()
-        path = Path(ctypes.wstring_at(result))
-        # Pinning verifies both the actual runtime SID and the whole parent chain.
-        with _pin(path, path, private_data=False):
-            return path
+        return Path(ctypes.wstring_at(result))
     finally:
         if result.value:
             ole.CoTaskMemFree(result)
+
+
+def identity_private_base() -> Path:
+    """Pin the identity's known folder before opening any private storage."""
+    path = current_user_local_app_data()
+    with _pin(path, path, private_data=False):
+        return path
 
 
 def create_private_directory(parent: Path, name: str) -> Path:
@@ -283,5 +287,6 @@ class WindowsPrivateStorageGuard:
 __all__ = [
     "WindowsPrivateStorageGuard",
     "create_private_directory",
+    "current_user_local_app_data",
     "identity_private_base",
 ]

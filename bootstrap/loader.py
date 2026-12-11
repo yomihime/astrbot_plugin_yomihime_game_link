@@ -1,9 +1,4 @@
-"""Closed-artifact cache and retained Core lifecycle for the thin Star.
-
-Only validated artifacts enter the cache. Reading a cache entry always rechecks
-its exact release, signature, payload and current authority before returning a
-runtime lease. Cache contents are never imported directly from disk.
-"""
+"""Runtime ownership, installation admission and cleanup for the AstrBot Star."""
 
 from __future__ import annotations
 
@@ -17,8 +12,7 @@ from ..extensions.hot_update_protocol import (
     parse_plugin_descriptor,
     parse_release,
 )
-from ..extensions.runtime_bundle import RuntimeBundleError
-from .artifact_cache import ArtifactCache as ArtifactCache
+from ..extensions.release_limits import RuntimeBundleError
 from .coordinator import get_coordinator
 
 FEATURES = (
@@ -57,6 +51,7 @@ class CoreGeneration:
         self.receipt = None
         self.runtime = None
         self.cleanup_task = None
+        self.startup_io = None
         self.cleanup_complete = False
         self.durable_fenced = False
         self.state = "parked"
@@ -79,20 +74,15 @@ class CoreGeneration:
                 if self.receipt is not None:
                     # SQL workers detect revocation too. Fence admission there,
                     # and leave asynchronous cleanup with this generation's loop.
-                    self._loop.call_soon_threadsafe(self._fence_lost_installation)
+                    self._loop.call_soon_threadsafe(self.sync_fence)
             return not self._installation_lost
 
     def require_installation(self):
         if not self.installation_current():
             raise RuntimeBundleError("core_installation_changed")
 
-    def _fence_lost_installation(self):
-        self.sync_fence()
-        if self._close_host_pages is not None:
-            self._close_host_pages()
-
     async def acquire(self):
-        """Acquire lifecycle ownership only; production uses acquire_admitted."""
+        """Acquire the single owner lease for this installed generation."""
         if self.receipt is not None:
             return self.receipt
         expected = self.kernel.epoch_watermarks.get(
@@ -104,24 +94,13 @@ class CoreGeneration:
         if result["state"] == "acquired":
             self.receipt = result
             self.state = "booting"
+            # A failed page close must block the same quiet proof as a failed
+            # runtime gate, whether startup fails, the install changes or we unload.
+            if self._close_host_pages is not None and not self.kernel.register_gate(
+                self.scope, result["owner_token"], self._close_host_pages
+            ):
+                raise RuntimeError("Core ownership stale")
         return result
-
-    async def acquire_admitted(self, cache):
-        """Strict production admission, independent of cache attachment order."""
-        self.require_installation()
-        cache.check_core_admission(self.bundle)
-        result = await self.acquire()
-        if result["state"] == "acquired":
-            self.require_installation()
-            cache.check_core_admission(self.bundle)
-        return result
-
-    def mount_admitted_core(self, cache, *, fallback):
-        if self.receipt is None:
-            raise RuntimeBundleError("core_owner_missing")
-        self.require_installation()
-        cache.check_core_admission(self.bundle, fallback=fallback)
-        return self.bundle.mount_core()
 
     def attach(self, runtime):
         if self.receipt is None or self.runtime is not None:
@@ -133,10 +112,22 @@ class CoreGeneration:
         ):
             raise RuntimeError("Core ownership stale")
 
+    async def read_installed(self, function, *args):
+        """Drain the current import or verification worker before releasing its owner."""
+        work = self.startup_io = asyncio.create_task(asyncio.to_thread(function, *args))
+        try:
+            return await asyncio.shield(work)
+        finally:
+            if work.done():
+                self.startup_io = None
+
     def sync_fence(self):
         if self.receipt is None or self._released:
             return
         self.state = "cleanup_pending"
+        cleanup = getattr(self.owner, "_cleanup_task", None)
+        if cleanup is not None and not cleanup.done() and not cleanup.cancelling():
+            cleanup.cancel()
         self.kernel.sync_fence(
             self.scope,
             self.receipt["owner_token"],
@@ -173,6 +164,11 @@ class CoreGeneration:
         return True
 
     async def _cleanup(self):
+        if self.startup_io is not None:
+            await asyncio.gather(self.startup_io, return_exceptions=True)
+        cleanup = getattr(self.owner, "_cleanup_task", None)
+        if cleanup is not None:
+            await asyncio.gather(cleanup, return_exceptions=True)
         if self.runtime is not None:
             await self.runtime.cleanup_until_quiet()
         # Existing external I/O tickets can outlive their canceled waiters. Keep
@@ -182,9 +178,6 @@ class CoreGeneration:
         # Releasing code/resources is the last action after actual runtime quiet.
         if self.bundle.release() != "released":
             raise RuntimeBundleError("core_bundle_still_owned")
-        cache = getattr(self, "cache", None)
-        if cache is not None:
-            cache.close()
         self.cleanup_complete = True
         self.state = "quiet"
 
@@ -283,15 +276,3 @@ def validate_core_release(raw_release, signature_bytes, bundle):
     except Exception as exc:
         raise RuntimeBundleError("core_signature_invalid") from exc
     return descriptor
-
-
-def core_migration_inventory(bundle):
-    """Conservative fallback compatibility proof from a verified closed release."""
-    return tuple(
-        sorted(
-            (row["path"], row["size"], row["sha256"])
-            for row in bundle.release_doc["files"]
-            if row["path"].startswith("infrastructure/sqlite/migrations/")
-            and row["path"].endswith(".sql")
-        )
-    )

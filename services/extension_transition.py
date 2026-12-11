@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import secrets
 from collections import OrderedDict
 from contextlib import nullcontext
@@ -19,6 +20,7 @@ from ..extensions.hot_update_protocol import (
     ProtocolError,
     parse_control,
 )
+from ..extensions.release_limits import RuntimeBundleError
 from .extension_discovery import DiscoveryError
 
 
@@ -228,6 +230,13 @@ class ExtensionControlEndpoint:
                 "stale_instance",
             }
             code = getattr(error, "code", None)
+            if isinstance(error, (RuntimeBundleError, FileNotFoundError, SyntaxError)):
+                logging.getLogger(__name__).error(
+                    "扩展 %s 在载入当前安装时失败（%s），请重装该扩展。",
+                    installation.package_id,
+                    code or type(error).__name__,
+                )
+                code = "artifact_tampered"
             if operation.reply.get("state") != "cleanup_pending":
                 operation.reply = self._error(
                     code if code in known else "activation_failed"

@@ -921,6 +921,7 @@ class _PublicCollageDerivative:
 
 
 class _BoundResources:
+    supports_resource_labels = True
     __slots__ = (
         "__resources",
         "__check_sync",
@@ -970,7 +971,15 @@ class _BoundResources:
         visibility: CacheVisibility | None = None,
         ttl_seconds: float | None = None,
         cache_class: ResourceCacheClass = ResourceCacheClass.DEFAULT,
+        purpose: str | None = None,
+        public_item_key: str | None = None,
     ) -> ResourceReference:
+        """Optional naming hints apply to first publication only.
+
+        Use stable category names and only public catalog identifiers. Private
+        scopes always use a scope-derived resource key. Unsupported labels fall
+        back to Core-managed names.
+        """
         await self.__check()
         parameters(validate_contract, visibility)
         if visibility is CacheVisibility.PUBLIC and not self.__public_write:
@@ -987,6 +996,8 @@ class _BoundResources:
                 visibility=visibility,
                 ttl_seconds=ttl_seconds,
                 cache_class=cache_class,
+                purpose=purpose,
+                public_item_key=public_item_key,
             )
         except ResourceCapacityError:
             await self.__check()
@@ -1199,6 +1210,7 @@ class _BoundResources:
                 visibility=CacheVisibility.PUBLIC,
                 ttl_seconds=7 * 86400,
                 cache_class=ResourceCacheClass.DERIVED,
+                purpose="thumbnails",
             )
         except (ResourceCapacityError, CacheUnavailable):
             pass

@@ -285,7 +285,11 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             scheduler=self.scheduler,
         )
 
-        async def finish_after_current_jobs():
+        pump._maintain_caches = AsyncMock()
+        pump._pump_collections = CoreRuntime._pump_collections.__get__(pump)
+        pump._dispatch_pages = CoreRuntime._dispatch_pages.__get__(pump)
+
+        async def finish_after_current_jobs(**_):
             if self.collector.calls == 2:
                 pump._accepting = False
 
@@ -363,11 +367,11 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
                 lambda unit: tuple(
                     (
                         json.loads(row["key_json"])["fields"]["module_id"],
-                        row["observation_id"] is not None,
+                        row["current_snapshot_id"] is not None,
                         row["lease_token"],
                     )
                     for row in unit.execute(
-                        "SELECT key_json,observation_id,lease_token FROM b04_collection_jobs"
+                        "SELECT key_json,current_snapshot_id,lease_token FROM b04_collection_jobs"
                     )
                 )
             )
@@ -503,6 +507,20 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             await self.repository.list_due_jobs(now=self.now, limit=20), ()
         )
 
+    async def test_removed_background_jobs_release_their_last_payloads(self):
+        await self.scheduler.run_due_page()
+        self.assertEqual(self.collector.calls, 2)
+        await self.repository.reconcile_background_jobs((), now=self.now)
+        await self.repository.prune_snapshots()
+        self.assertEqual(
+            await self.database.executor.run_read(
+                lambda unit: unit.execute(
+                    "SELECT COUNT(*) FROM collection_snapshots"
+                ).fetchone()[0]
+            ),
+            0,
+        )
+
     async def test_unchanged_pump_performs_no_write_transactions(self):
         await self.scheduler.run_due_page()
         with patch.object(
@@ -526,7 +544,7 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             lambda unit: tuple(
                 row[0]
                 for row in unit.execute(
-                    "SELECT observation_id FROM b04_collection_jobs ORDER BY job_key"
+                    "SELECT current_snapshot_id FROM b04_collection_jobs ORDER BY job_key"
                 )
             )
         )
@@ -537,7 +555,7 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             lambda unit: tuple(
                 row[0]
                 for row in unit.execute(
-                    "SELECT observation_id FROM b04_collection_jobs ORDER BY job_key"
+                    "SELECT current_snapshot_id FROM b04_collection_jobs ORDER BY job_key"
                 )
             )
         )
@@ -555,7 +573,7 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             await task
         count, active = await self.database.executor.run_read(
             lambda unit: (
-                unit.execute("SELECT COUNT(*) FROM b04_observations").fetchone()[0],
+                unit.execute("SELECT COUNT(*) FROM collection_snapshots").fetchone()[0],
                 unit.execute(
                     "SELECT COUNT(*) FROM b04_collection_jobs WHERE lease_token IS NOT NULL"
                 ).fetchone()[0],
@@ -584,7 +602,7 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.repository.commit_observation(lease, observation))
         count = await self.database.executor.run_read(
             lambda unit: unit.execute(
-                "SELECT COUNT(*) FROM b04_observations"
+                "SELECT COUNT(*) FROM collection_snapshots"
             ).fetchone()[0]
         )
         self.assertEqual(count, 0)

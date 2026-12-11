@@ -10,9 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ygl_test_subject.bootstrap import artifact_cache
-from ygl_test_subject.extensions import file_identity, runtime_bundle
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleError
+from ygl_test_subject.bootstrap import legacy_ledger as artifact_cache
+from ygl_test_subject.extensions import file_identity
+from ygl_test_subject.extensions.release_limits import RuntimeBundleError
+
+from tests.fixtures import legacy_runtime_bundle as runtime_bundle
 
 
 @unittest.skipUnless(os.name == "nt", "Windows path/handle timestamp contract")

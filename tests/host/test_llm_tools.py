@@ -840,14 +840,20 @@ class LLMToolTests(unittest.IsolatedAsyncioTestCase):
             for node in tree.body
             if isinstance(node, ast.ClassDef) and node.name == "YomihimeGameLink"
         )
-        method = next(
-            node for node in owner.body if getattr(node, "name", None) == "game_link"
-        )
-        method.decorator_list = []
+        methods = [
+            node
+            for node in owner.body
+            if getattr(node, "name", None) in {"game_link", "_accepting"}
+        ]
+        for method in methods:
+            method.decorator_list = []
+        owner.body = methods
+        owner.bases = []
+        owner.decorator_list = []
         namespace = {"AstrMessageEvent": self.host.Event}
         exec(
             compile(
-                ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[])),
+                ast.fix_missing_locations(ast.Module(body=[owner], type_ignores=[])),
                 "production_command_handler",
                 "exec",
             ),
@@ -920,13 +926,12 @@ class LLMToolTests(unittest.IsolatedAsyncioTestCase):
             png=content
         )
 
+        plugin = namespace["YomihimeGameLink"]()
+        plugin._runtime = self.runtime
+        plugin._stopping, plugin._state, plugin._stage = False, "active", "ready"
+
         async def star_process(event):
-            async for value in namespace["game_link"](
-                SimpleNamespace(
-                    _runtime=self.runtime, _stopping=False, _state="active"
-                ),
-                event,
-            ):
+            async for value in plugin.game_link(event):
                 yield value
 
         async def agent_process(event):

@@ -255,11 +255,11 @@ def execute_storage_migration(
     )
 
 
-def verify_committed_storage(layout, selector=None):
-    """Shared read-only reconciliation for cold load and commit-unknown recovery."""
+def verify_committed_storage(layout, selector=None, *, deep=True):
+    """Check the active selector, including historical bytes during maintenance."""
     from .private_storage_transfer import verify_committed_storage as verify
 
-    return verify(layout, selector)
+    return verify(layout, selector, deep=deep)
 
 
 __all__ = [

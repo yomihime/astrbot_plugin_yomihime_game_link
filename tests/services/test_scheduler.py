@@ -1085,14 +1085,15 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             )
             async with db.unit_of_work() as unit:
                 stored_failure = unit.execute(
-                    "SELECT observation_id FROM b04_observations WHERE observation_id=?",
+                    "SELECT snapshot_id FROM collection_snapshots WHERE snapshot_id=?",
                     (result.observation.observation_id,),
                 ).fetchone()
                 job_row = unit.execute(
-                    "SELECT observation_id,due_at,lease_token FROM b04_collection_jobs"
+                    "SELECT current_snapshot_id,due_at,lease_token,failure_count FROM b04_collection_jobs"
                 ).fetchone()
-            self.assertIsNotNone(stored_failure)
-            self.assertEqual(job_row["observation_id"], initial.observation_id)
+            self.assertIsNone(stored_failure)
+            self.assertEqual(job_row["failure_count"], 1)
+            self.assertEqual(job_row["current_snapshot_id"], initial.observation_id)
             self.assertGreater(datetime.fromisoformat(job_row["due_at"]), initial_due)
             self.assertIsNone(job_row["lease_token"])
             self.assertEqual(

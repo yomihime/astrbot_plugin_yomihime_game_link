@@ -273,7 +273,7 @@ class DurableJobsTests(unittest.IsolatedAsyncioTestCase):
             subject=user, module_id=module, current=current
         )
 
-    async def terminal(self, operations, job_id):
+    async def terminal(self, operations, job_id, *, timeout=5):
         async def wait():
             while True:
                 status = await operations.status(job_id)
@@ -281,7 +281,7 @@ class DurableJobsTests(unittest.IsolatedAsyncioTestCase):
                     return status
                 await asyncio.sleep(0.01)
 
-        return await asyncio.wait_for(wait(), 5)
+        return await asyncio.wait_for(wait(), timeout)
 
     async def command(
         self, actor="alice", *, origin=InvocationOrigin.COMMAND, adapter="test-adapter"
@@ -319,6 +319,57 @@ class DurableJobsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.jobs = self.make_service()
         self.runtime.services.set_jobs(self.jobs)
+
+    async def test_expired_jobs_free_queue_and_request_keys_before_nightly_cleanup(
+        self,
+    ):
+        ops = await self.web()
+        old = await ops.submit(JobRequest("wall", {"count": 1}, "reused"))
+        expired = await ops.submit(JobRequest("wall", {"count": 2}))
+        executor = self.runtime.database.executor
+
+        def age(unit):
+            unit.execute(
+                "UPDATE durable_jobs SET expires_at='2000-01-01T00:00:00+00:00'"
+            )
+            unit.executemany(
+                "INSERT INTO durable_job_results VALUES (?,?,?)",
+                ((old.job_id, i, "{}") for i in range(33)),
+            )
+
+        await executor.run_transaction(age)
+        current = await ops.submit(JobRequest("wall", {"count": 1}, "reused"))
+        self.assertNotEqual(old.job_id, current.job_id)
+        self.assertEqual(
+            [row["job_id"] for row in await self.jobs.repository.queued(1)],
+            [current.job_id],
+        )
+        with self.assertRaisesRegex(JobError, "job_not_found"):
+            await ops.status(expired.job_id)
+        self.assertEqual(
+            await executor.run_read(
+                lambda u: u.execute(
+                    "SELECT count(*) FROM durable_job_results"
+                ).fetchone()[0]
+            ),
+            33,
+        )
+        for _ in range(8):
+            if not await self.jobs.prune_expired():
+                break
+        self.assertFalse(await self.jobs.prune_expired())
+        self.assertEqual(
+            await executor.run_read(
+                lambda u: u.execute(
+                    "SELECT count(*) FROM durable_job_results"
+                ).fetchone()[0]
+            ),
+            0,
+        )
+        self.assertEqual(
+            (await ops.submit(JobRequest("wall", {"count": 1}, "reused"))).job_id,
+            current.job_id,
+        )
 
     async def test_real_worker_persists_1501_entries_in_bounded_pages_and_new_scope(
         self,
@@ -697,6 +748,29 @@ class DurableJobsTests(unittest.IsolatedAsyncioTestCase):
             (await self.terminal(owner, second.job_id)).status, JobStatus.SUCCEEDED
         )
 
+    async def test_rejected_queue_page_wakes_next_healthy_job(self):
+        await self.reset_runtime(sibling_jobs=True)
+        owner = await self.web(module="sample/alpha")
+        for number in (1, 2):
+            await owner.submit(JobRequest("wall", {"count": number}))
+        sibling = await self.web(module="sample/beta")
+        healthy = await sibling.submit(JobRequest("wall", {"count": 3}))
+        await self.jobs.repository.database.executor.run_transaction(
+            lambda unit: unit.execute(
+                "UPDATE durable_jobs SET declaration_digest=? WHERE module_id='sample/alpha'",
+                ("0" * 64,),
+            ).rowcount
+        )
+
+        async def run(invocation, parameters, control):
+            return {"count": parameters["count"]}
+
+        self.handler.run = run
+        await self.jobs.start()
+        self.assertIs(
+            (await self.terminal(sibling, healthy.job_id)).status, JobStatus.SUCCEEDED
+        )
+
     async def test_fence_before_claim_commit_keeps_original_row_queued(self):
         ops = await self.web()
         job = await ops.submit(JobRequest("wall", {"count": 1}))
@@ -950,7 +1024,8 @@ class DurableJobsTests(unittest.IsolatedAsyncioTestCase):
         ops = await self.web()
         job = await ops.submit(JobRequest("wall", {"count": 11}))
         await self.jobs.start()
-        done = await self.terminal(ops, job.job_id)
+        # Each page publishes a real file and commits its SQLite association.
+        done = await self.terminal(ops, job.job_id, timeout=30)
         self.assertIs(done.status, JobStatus.SUCCEEDED, done)
         result = await ops.result(job.job_id)
         self.assertEqual(len(result.entries), 11)

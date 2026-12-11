@@ -2015,7 +2015,11 @@ class SafeFileStore(Protocol):
     ) -> FileStage: ...
 
     async def commit(
-        self, stage: FileStage, metadata: ResourceMetadata
+        self,
+        stage: FileStage,
+        metadata: ResourceMetadata,
+        *,
+        placement: tuple[str, str, str | None] | None = None,
     ) -> ResourceMetadata: ...
 
     async def read(self, asset_id: str, scope: OwnerScope) -> bytes: ...

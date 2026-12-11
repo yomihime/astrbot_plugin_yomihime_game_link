@@ -64,12 +64,12 @@ GenericDisplayRenderer = _rendering.GenericDisplayRenderer
 RenderingBounds = _rendering.RenderingBounds
 windows_fs = importlib.import_module("plugin.infrastructure.windows.fs")
 
-windows_fs._check_runtime()
+windows_fs._Native()
 print(
     json.dumps(
         {
             "phase": "native_preflight",
-            "windows": windows_fs._native_windows_version(),
+            "windows": platform.version(),
             "python": platform.python_version(),
             "machine": platform.machine(),
             "sdk": sdk.__version__,

@@ -1107,13 +1107,28 @@ class SubscriptionOperationsService(SubscriptionOperations):
                 continue
             subscription_view = self._view(record)
             try:
-                decision = evaluator.evaluate(
-                    subscription_view,
-                    observation,
-                    snapshot_data.state
-                    if checkpoint.fence == lease.subscription_fence
-                    else None,
-                )
+                same_fence = checkpoint.fence == lease.subscription_fence
+                previous_state = snapshot_data.state if same_fence else None
+                evaluate_checkpoint = getattr(evaluator, "evaluate_checkpoint", None)
+                if callable(evaluate_checkpoint):
+                    previous_observation = (
+                        snapshot_data.observation if same_fence else None
+                    )
+                    if (
+                        previous_observation is not None
+                        and previous_observation.key != observation.key
+                    ):
+                        raise ValueError("checkpoint collection key mismatch")
+                    decision = evaluate_checkpoint(
+                        subscription_view,
+                        observation,
+                        previous_state,
+                        previous_observation,
+                    )
+                else:
+                    decision = evaluator.evaluate(
+                        subscription_view, observation, previous_state
+                    )
             except Exception:
                 raise SubscriptionOperationError(
                     "subscription evaluation failed"

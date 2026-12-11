@@ -2,6 +2,52 @@
 # manifests include files with both LF and CRLF. Do not normalize on add/checkout.
 * -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 
-# The existing license blob is LF in Git; the reviewed wheel includes CRLF.
-# Make that checkout representation deterministic without changing its text.
-/LICENSE text eol=crlf
+# Keep the plugin license identical to its canonical Git blob in release archives.
+/LICENSE text eol=lf
+
+# GitHub source ZIPs install directly in AstrBot. Export only the Core runtime.
+/* export-ignore
+/.astrbot-plugin -export-ignore
+/__init__.py -export-ignore
+/_conf_schema.json -export-ignore
+/adapters -export-ignore
+/bootstrap -export-ignore
+/core -export-ignore
+/extensions -export-ignore
+/infrastructure -export-ignore
+/LICENSE -export-ignore
+/logo.png -export-ignore
+/main.py -export-ignore
+/metadata.yaml -export-ignore
+/modules -export-ignore
+/pages -export-ignore
+/presentation -export-ignore
+/README.md -export-ignore
+/CHANGELOG.md -export-ignore
+/release.json -export-ignore
+/requirements.txt -export-ignore
+/requirements-news-screenshot.txt -export-ignore
+/requirements-player-issuer.txt -export-ignore
+/scripts -export-ignore
+/SDK-LICENSE -export-ignore
+/services -export-ignore
+/ygl-plugin.json -export-ignore
+/yomihime_game_link_sdk -export-ignore
+
+/modules/* export-ignore
+/modules/snapshot_formats.py -export-ignore
+/modules/ff14 -export-ignore
+/modules/ff14/pages/* export-ignore
+/modules/ff14/pages/dist -export-ignore
+/pages/* export-ignore
+/pages/00-game-link -export-ignore
+/scripts/* export-ignore
+/scripts/__init__.py -export-ignore
+/scripts/admin_credentials.py -export-ignore
+/scripts/configure_source_credentials.py -export-ignore
+/scripts/migrate_private_storage.py -export-ignore
+/scripts/compact_legacy_database.py -export-ignore
+
+# Preserve upstream license text, including its original trailing blank lines.
+/pages/00-game-link/licenses/*.txt whitespace=-blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+/pages/00-game-link/THIRD_PARTY_NOTICES.txt whitespace=-blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol

@@ -20,6 +20,7 @@ from ygl_test_subject.infrastructure.sqlite.database import (
 from ygl_test_subject.infrastructure.sqlite.executor import (
     SQLiteExecutorCloseTimeout,
 )
+from ygl_test_subject.infrastructure.sqlite.migrations import discover_migrations
 from ygl_test_subject.infrastructure.sync_diagnostics import SyncDiagnostics, emit
 
 
@@ -34,6 +35,29 @@ class SQLiteExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         if self.executor.state != "CLOSED":
             await self.executor.close()
+
+    async def test_epoch_checked_at_transaction_boundaries(self):
+        await self.executor.initialize()
+        connection = self.database.connect()
+        unit = SQLiteUnitOfWork(connection)
+        self.addCleanup(unit.close_sync)
+        trace = []
+        connection.set_trace_callback(trace.append)
+        unit._begin_sync()
+        for _ in range(8):
+            self.assertEqual(unit.execute("SELECT 1").fetchone()[0], 1)
+        unit.commit_sync()
+        self.assertEqual(sum("SELECT epoch,state" in s for s in trace), 2)
+
+        connection.execute(
+            "UPDATE private_storage_epoch SET state='fenced',operation_id='test'"
+        )
+        from ygl_test_subject.infrastructure.sqlite.database import (
+            StorageEpochChangedError,
+        )
+
+        with self.assertRaises(StorageEpochChangedError):
+            unit.execute("SELECT 1")
 
     async def test_cache_read_reports_queue_and_worker_time_to_its_caller(self):
         store = SyncDiagnostics()
@@ -68,6 +92,9 @@ class SQLiteExecutorTests(unittest.IsolatedAsyncioTestCase):
         original_check = self.database._check_integrity
         original_connect = self.database._connect
         original_close = SQLiteUnitOfWork.close_sync
+        # Discover the expected version before starting the worker. On slower
+        # filesystems this walk can outlast its normal 50 ms idle lifetime.
+        latest = discover_migrations(self.database.migrations_dir)[-1]
 
         def checked(connection: sqlite3.Connection) -> None:
             nonlocal integrity_calls
@@ -91,7 +118,7 @@ class SQLiteExecutorTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             version = await self.executor.initialize()
-            self.assertEqual(version, 270)
+            self.assertEqual(version, latest.version)
             await self.executor.run_transaction(
                 lambda unit: _execute_statement(
                     unit, "CREATE TABLE worker_probe(value TEXT)"
@@ -108,6 +135,9 @@ class SQLiteExecutorTests(unittest.IsolatedAsyncioTestCase):
                     row[0] for row in unit.execute("SELECT value FROM worker_probe")
                 )
             )
+
+            self.assertEqual(integrity_calls, 0)
+            await self.executor.verify_integrity()
 
         self.assertEqual(values, ("saved",))
         self.assertEqual(integrity_calls, 1)

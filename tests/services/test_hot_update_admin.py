@@ -16,14 +16,13 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from ygl_test_subject.bootstrap.artifact_cache import ArtifactCache
 from ygl_test_subject.core.contracts.administration import (
     AdminAuthorizationDenied,
     AdminAuthorizationGrant,
     AdminOperation,
 )
 from ygl_test_subject.extensions.hot_update_protocol import payload_digest
-from ygl_test_subject.extensions.runtime_bundle import RuntimeBundleError
+from ygl_test_subject.extensions.release_limits import RuntimeBundleError
 from ygl_test_subject.infrastructure.sqlite.database import (
     SQLiteDatabase,
     SQLiteUnitOfWork,
@@ -86,8 +85,6 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         self.live = True
         self.generation = SimpleNamespace(receipt={"core_epoch": 3})
         self.runtime = SimpleNamespace(ready=True, _hot_generation=self.generation)
-        self.cache = ArtifactCache(self.base / "cache")
-        self.addCleanup(self.cache.close)
         self.repo = ExtensionPolicyRepository(self.db)
         self.manager = SimpleNamespace(
             repository=self.repo,
@@ -100,7 +97,6 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
             ),
             _closed=False,
             discovery=ExtensionDiscovery(self.context),
-            cache=self.cache,
             packages={},
             endpoint=SimpleNamespace(_operations={}),
             trust=PublisherTrust(self.repo),
@@ -241,15 +237,14 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(str(self.root), encoded)
         self.assertNotIn("owner_token", encoded)
         self.assertNotIn("session", encoded)
-        self.assertEqual(self.cache.candidates, set())
+        self.assertFalse((self.base / "runtime-artifacts-v1").exists())
         self.manager.packages[PACKAGE] = SimpleNamespace(
             bundle=SimpleNamespace(release_doc={"release": "1.0.0"}),
             receipt=SimpleNamespace(artifact_digest="f" * 64),
-            fallback=True,
         )
         plan = await self.inspect()
         self.assertEqual(plan["running_version"], "1.0.0")
-        self.assertEqual(plan["state"], "fallback")
+        self.assertEqual(plan["state"], "active")
         result = await self.call("status")
         self.assertTrue(result["ok"])
         self.assertEqual(len(result["packages"]), 1)
@@ -274,15 +269,13 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["state"], "cleanup_pending")
         self.assertEqual(item["reason_code"], "prepare_timeout")
         self.assertEqual(item["operation_id"], "pending")
-        for fallback in (False, True):
-            self.manager.packages[PACKAGE] = SimpleNamespace(
-                bundle=SimpleNamespace(release_doc={"release": "1.0.0"}),
-                receipt=SimpleNamespace(artifact_digest="f" * 64),
-                fallback=fallback,
-            )
-            item = (await self.call("status"))["packages"][0]
-            self.assertEqual(item["state"], "fallback" if fallback else "active")
-            self.assertEqual(item["reason_code"], "prepare_timeout")
+        self.manager.packages[PACKAGE] = SimpleNamespace(
+            bundle=SimpleNamespace(release_doc={"release": "1.0.0"}),
+            receipt=SimpleNamespace(artifact_digest="f" * 64),
+        )
+        item = (await self.call("status"))["packages"][0]
+        self.assertEqual(item["state"], "active")
+        self.assertEqual(item["reason_code"], "prepare_timeout")
 
     async def test_forged_grant_wrong_resource_and_stale_generation_rejected(self):
         forged = AdminAuthorizationGrant(AdminOperation.SET_ENABLED, 1)
@@ -499,7 +492,6 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         self.manager.packages[PACKAGE] = SimpleNamespace(
             bundle=SimpleNamespace(release_doc={"release": "1.0.0"}),
             receipt=SimpleNamespace(artifact_digest="f" * 64),
-            fallback=True,
         )
         (self.root / "release.json").write_bytes(b"broken release")
         result = await self.call("status")
@@ -507,7 +499,7 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         item = result["packages"][0]
         self.assertIsNone(item["installed_version"])
         self.assertEqual(item["running_version"], "1.0.0")
-        self.assertEqual(item["state"], "fallback")
+        self.assertEqual(item["state"], "active")
         self.assertEqual(item["reason_code"], "artifact_invalid")
         self.assertNotIn(str(self.root), json.dumps(item))
 
@@ -561,7 +553,7 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
             _running_version="1.0.0",
             _installed_digest="a" * 64,
             _running_digest="b" * 64,
-            _state="fallback",
+            _state="active",
         )
         self.generation.bundle = SimpleNamespace(digest="c" * 64)
         result = await self.call("status")
@@ -572,7 +564,7 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
                 "running_version": "1.0.0",
                 "installed_digest": "a" * 64,
                 "running_digest": "b" * 64,
-                "phase": "fallback",
+                "phase": "active",
                 "ready": True,
             },
         )
@@ -589,30 +581,28 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         self.manager.packages[PACKAGE] = SimpleNamespace(
             bundle=SimpleNamespace(release_doc={"release": "1.2.3"}),
             receipt=SimpleNamespace(artifact_digest=digest),
-            fallback=False,
             installed_version="1.2.3",
         )
 
-        async def exhausted(*args, **kwargs):
-            raise RuntimeBundleError("runtime_bundle_budget_exceeded")
-
-        self.cache.capture = exhausted
-        result = await self.call("status")
+        with patch(
+            "ygl_test_subject.services.hot_update_admin.InstalledRelease",
+            side_effect=RuntimeBundleError("bundle_budget_exceeded"),
+        ):
+            result = await self.call("status")
         self.assertTrue(result["ok"], result)
         item = result["packages"][0]
         self.assertEqual(item["state"], "active")
         self.assertEqual(item["running_version"], "1.2.3")
         self.assertEqual(item["running_digest"], digest)
-        self.assertEqual(item["reason_code"], "runtime_bundle_budget_exceeded")
+        self.assertEqual(item["reason_code"], "bundle_budget_exceeded")
         self.assertIsNone(item["installed_digest"])
 
-    async def test_status_trust_diagnostic_keeps_explicit_fallback_and_stable_reason(
+    async def test_status_trust_diagnostic_keeps_active_state_and_stable_reason(
         self,
     ):
         self.manager.packages[PACKAGE] = SimpleNamespace(
             bundle=SimpleNamespace(release_doc={"release": "1.0.0"}),
             receipt=SimpleNamespace(artifact_digest="f" * 64),
-            fallback=True,
         )
 
         async def untrusted(*args, **kwargs):
@@ -622,9 +612,9 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
 
             raise PolicyError("publisher_untrusted")
 
-        self.cache.capture = untrusted
+        self.manager.trust.evaluate = untrusted
         result = await self.call("status")
-        self.assertEqual(result["packages"][0]["state"], "fallback")
+        self.assertEqual(result["packages"][0]["state"], "active")
         self.assertEqual(result["packages"][0]["reason_code"], "publisher_untrusted")
 
     async def test_distinct_installed_version_does_not_invent_fallback_during_transition(
@@ -633,7 +623,6 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         self.manager.packages[PACKAGE] = SimpleNamespace(
             bundle=SimpleNamespace(release_doc={"release": "1.0.0"}),
             receipt=SimpleNamespace(artifact_digest="f" * 64),
-            fallback=False,
         )
         result = await self.inspect()
         self.assertEqual(result["state"], "active")
@@ -738,14 +727,14 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_source_revoked_after_capture_await_prevents_approval(self):
         plan = await self.inspect()
-        original = self.manager.cache.capture
+        original = self.controller._inspect
 
         async def capture(*args, **kwargs):
             result = await original(*args, **kwargs)
             self.source.close()
             return result
 
-        self.manager.cache.capture = capture
+        self.controller._inspect = capture
         result = await self.call(
             "package-approve",
             package_id=PACKAGE,
@@ -818,14 +807,14 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
             AdminOperation.SET_ENABLED, invocation=None, context=context
         )
         plan = await self.inspect()
-        original = self.manager.cache.capture
+        original = self.controller._inspect
 
         async def capture(*args, **kwargs):
             result = await original(*args, **kwargs)
             await self.credential_repository.revoke(1)
             return result
 
-        self.manager.cache.capture = capture
+        self.controller._inspect = capture
         result = await self.call(
             "package-approve",
             grant=grant,

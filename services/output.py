@@ -52,6 +52,7 @@ from ..core.ports import (
 )
 from ..core.registry import Registry
 from ..infrastructure.sync_diagnostics import measure_stage
+from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.cards import DenseCollage, WeightedCollage
 from ..yomihime_game_link_sdk.contexts import (
     InvocationOrigin,
@@ -508,7 +509,8 @@ class OutputService:
                     cache_key = None
                 await check()
             with measure_stage("render"):
-                presentation = renderer(
+                presentation = await render_bitmap(
+                    renderer,
                     replace(result.document, card=card),
                     audience=DisplayAudience.PRIVATE
                     if expected_origin is InvocationOrigin.JOB
@@ -1404,8 +1406,8 @@ class OutputService:
                             "module_theme": settings.module_theme,
                         }
                     )
-                presentation = self._command_card_renderer(
-                    document, audience=audience, **theme
+                presentation = await render_bitmap(
+                    self._command_card_renderer, document, audience=audience, **theme
                 )
                 if type(presentation) is not CommandPresentation:
                     raise ValueError("invalid command presentation")
@@ -1584,8 +1586,11 @@ class OutputService:
                     )
                     if resolved_versions != versions:
                         may_cache_finished = False
-                presentation = self._command_card_renderer(
-                    replace(document, card=card), audience=audience, **theme
+                presentation = await render_bitmap(
+                    self._command_card_renderer,
+                    replace(document, card=card),
+                    audience=audience,
+                    **theme,
                 )
                 if type(presentation) is not CommandPresentation:
                     raise ValueError("invalid collage presentation")

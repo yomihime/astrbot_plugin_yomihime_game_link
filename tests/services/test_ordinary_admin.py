@@ -298,10 +298,10 @@ class OrdinaryAdminTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(AdminAuthorizationDenied):
             await self.core.recover_management({}, authorization=context)
 
-    async def test_database_integrity_failure_does_not_preserve_foundation(self):
+    async def test_database_startup_failure_does_not_preserve_foundation(self):
         with patch.object(
             self.core.database.executor,
-            "verify_integrity",
+            "initialize",
             new=AsyncMock(side_effect=RuntimeError("unavailable")),
         ):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):
