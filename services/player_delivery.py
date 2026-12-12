@@ -82,9 +82,9 @@ class PlayerApplicationHeaders:
 
 @dataclass(frozen=True, slots=True)
 class PlayerDelivery:
-    """A fixed account endpoint; an optional role endpoint shares its resource server."""
+    """Fixed account and/or role endpoints at a single resource server."""
 
-    account_path: str
+    account_path: str | None
     account_parameter: str = "uid"
     cookie_names: tuple[str, ...] = ("__Host-ygl-read",)
     proof_header: str = "X-YGL-Read-Proof"
@@ -131,9 +131,14 @@ class PlayerDelivery:
             for p in (self.account_headers, self.role_headers)
         ):
             raise TypeError("invalid player application profile")
-        if not re.fullmatch(
+        if self.account_path is None:
+            if self.account_headers or self.exchange_path or self.issuer_references:
+                raise ValueError("role-only delivery excludes account operations")
+        elif type(self.account_path) is not str or not re.fullmatch(
             r"/[A-Za-z0-9_./-]+", self.account_path
-        ) or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.account_parameter):
+        ):
+            raise ValueError("invalid player account endpoint")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.account_parameter):
             raise ValueError("invalid player account endpoint")
         if (
             type(self.additional_cookie_profiles) is not tuple
@@ -200,8 +205,7 @@ class PlayerDelivery:
             contract.append(
                 [
                     "role-json-post-v1",
-                    policy.role_body.ids_parameter,
-                    policy.role_body.max_items,
+                    *policy.role_body.contract(),
                 ]
             )
         if role and role.fields:
@@ -280,7 +284,8 @@ class PlayerDelivery:
             ):
                 raise ValueError("unverified application profile")
         if (
-            path == self.account_path
+            self.account_path is not None
+            and path == self.account_path
             and expected.role_id is None
             and expected.region is None
         ):
@@ -376,9 +381,14 @@ async def obtain_material(
         ) as response:
             if response.status != 200 or response.content_type != "application/json":
                 raise ValueError("player material unavailable")
+            limit = 16384
+            if role_json and role.body.record is not None:
+                # The issuer echoes the exact target, including the approved
+                # records. Bound the extra space to that serialized request.
+                limit += len(json.dumps(target))
             data = bytearray()
             async for chunk in response.content.iter_chunked(4096):
-                if len(data) + len(chunk) > 16384:
+                if len(data) + len(chunk) > limit:
                     raise ValueError("player material unavailable")
                 data.extend(chunk)
     await check()

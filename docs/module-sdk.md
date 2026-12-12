@@ -472,6 +472,21 @@ joined by semicolons without spaces) matches the signed credential digest
 and the caller's comparison digest. Missing, mixed or extra fields fail.
 Separate session reads still use only their dedicated session layout.
 
+## Role-only delivery and typed list inputs
+
+A host can register a private role source with PlayerDelivery(None) and
+a verified role query. This grants no account path, credential exchange
+or reference operations. Use a separate source and grant for each host.
+
+PlayerRoleBody accepts an optional immutable PlayerRecord for list elements
+alongside numeric IDs. Declare required and optional field pairs explicitly.
+Scalar rules are id, uint, flag and label. Nested records and bounded
+(minimum, maximum, element) lists are supported. The schema, including
+bounds and optional fields, participates in the grant scope. Typed requests
+allow up to 512 KiB before issuer fields are added. The original ID-only
+limit stays at 16 KiB. Only the issuer supplies top-level role and region.
+The module still uses fetch_player with its comparison-only expectation.
+
 ## Issuer-confirmed device metadata
 
 A private write capability can use `http.exchange_player_device` when the host

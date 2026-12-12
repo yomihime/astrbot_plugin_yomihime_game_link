@@ -22,6 +22,7 @@ from ..yomihime_game_link_sdk.subscriptions import ConversationKind
 from .authorization import AuthorizationError
 from .player_delivery import PlayerApplicationHeaders, PlayerDelivery, distinct_fields
 from .player_form import PlayerAccountForm
+from .player_record import PlayerRecord, identifier
 from .player_resources import session_outcome
 
 
@@ -133,10 +134,17 @@ class PlayerRoleQuery:
 
 @dataclass(frozen=True, slots=True)
 class PlayerRoleBody:
-    """A role-scoped JSON read with an optional declared list of numeric IDs."""
+    """A role-scoped JSON read with a declared list of IDs or typed records."""
 
     ids_parameter: str | None = None
     max_items: int = 128
+    record: PlayerRecord | None = None
+
+    def contract(self):
+        contract = [self.ids_parameter, self.max_items]
+        if self.record is not None:
+            contract.extend(["record-or-id-v1", self.record.contract()])
+        return contract
 
     def __post_init__(self):
         if self.ids_parameter is not None and (
@@ -144,11 +152,16 @@ class PlayerRoleBody:
             or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.ids_parameter)
         ):
             raise ValueError("invalid role JSON field")
+        if self.record is not None and (
+            type(self.record) is not PlayerRecord or self.ids_parameter is None
+        ):
+            raise ValueError("invalid role JSON record policy")
         if type(self.max_items) is not int or not 1 <= self.max_items <= 256:
             raise ValueError("invalid role JSON size")
 
     def arguments(self, body):
-        if type(body) is not bytes or len(body) > 16384:
+        limit = 524288 if self.record is not None else 16384
+        if type(body) is not bytes or len(body) > limit:
             raise ValueError("invalid role JSON body")
         values = json.loads(body.decode("utf8"), object_pairs_hook=distinct_fields)
         if type(values) is not dict:
@@ -162,12 +175,14 @@ class PlayerRoleBody:
             type(ids) is not list
             or len(ids) > self.max_items
             or not all(
-                (type(item) is int and 0 <= item <= 2**53 - 1)
-                or (type(item) is str and re.fullmatch(r"[0-9]{1,32}", item))
+                identifier(item)
+                or (self.record is not None and self.record.accepts(item))
                 for item in ids
             )
         ):
             raise ValueError("invalid role JSON identifiers")
+        if self.record and len(json.dumps(values, separators=(",", ":"))) > limit:
+            raise ValueError("role JSON serialization exceeds delivery limit")
         return ((self.ids_parameter, tuple(ids)),)
 
 
@@ -220,7 +235,7 @@ class PlayerRoleResource:
             self.query.region_parameter,
             self.query.regions,
             [[f.name, f.choices, f.maximum, f.optional] for f in self.query.fields],
-            [self.body.ids_parameter, self.body.max_items] if self.body else None,
+            self.body.contract() if self.body else None,
             *(
                 [
                     [
@@ -297,7 +312,10 @@ class PlayerReadPolicy:
                 raise ValueError("account and role reads require distinct paths")
             if self.delivery.role_headers is not None and self.role_query is None:
                 raise ValueError("a role application profile requires a role endpoint")
-            validate_contract(HttpRequest(self.source_id, self.delivery.account_path))
+            if self.delivery.account_path is not None:
+                validate_contract(
+                    HttpRequest(self.source_id, self.delivery.account_path)
+                )
 
     def role_at(self, path):
         if self.role_query and path == self.path:

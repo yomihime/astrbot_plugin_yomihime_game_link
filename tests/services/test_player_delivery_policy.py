@@ -151,6 +151,68 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(detail, body=PlayerRoleBody("role_id"))
 
+    def test_role_only_delivery_has_no_account_or_exchange_authority(self):
+        bare = PlayerDelivery(None)
+        policy = replace(self.policy, delivery=bare)
+        self.assertNotEqual(policy.scope, self.policy.scope)
+        with self.assertRaises(ValueError):
+            replace(policy, role_query=None)
+        with self.assertRaises(ValueError):
+            replace(bare, exchange_path="/exchange")
+        with self.assertRaises(ValueError):
+            replace(bare, issuer_references=True)
+
+    def test_nested_role_records_are_scoped_and_closed(self):
+        from ygl_test_subject.services.player_source import (
+            PlayerRecord,
+            PlayerRoleBody,
+            PlayerRoleResource,
+        )
+
+        leaf = PlayerRecord((("label", "label"), ("active", "flag")))
+        row = PlayerRecord(
+            (("id", "id"), ("range", (2, 2, "uint"))), (("detail", leaf),)
+        )
+        body = PlayerRoleBody("items", 2, row)
+        policy = replace(self.policy, role_body=body)
+        flat = replace(body, record=None)
+        self.assertNotEqual(policy.scope, replace(policy, role_body=flat).scope)
+        second = PlayerRoleResource("/more", self.policy.role_query, body)
+        self.assertNotEqual(
+            replace(self.policy, additional_roles=(second,)).scope,
+            replace(self.policy, additional_roles=(replace(second, body=flat),)).scope,
+        )
+        raw = b'{"items":["01",{"id":7,"range":[1,2],"detail":{"label":"A","active":false}}]}'
+        values = dict(body.arguments(raw))["items"]
+        self.assertEqual(values[0], "01")
+        self.assertIs(values[1]["detail"]["active"], False)
+        self.assertEqual(
+            body.arguments(b'{"items":[' + b" " * 17000 + b"]}"), (("items", ()),)
+        )
+        for bad in (
+            raw.replace(b'"id":7', b'"id":7,"id":7'),
+            raw.replace(b'"id":7', b'"role_id":7'),
+            raw.replace(b'"label"', b'"region":"x","label"'),
+            raw.replace(b"false", b"0"),
+            raw.replace(b'"A"', b"null"),
+            raw.replace(b"[1,2]", b"[true,2]"),
+            raw.replace(b"[1,2]", b"[1]"),
+            raw.replace(b'"01"', b'"01",1'),
+            raw + b" " * 524288,
+        ):
+            with self.assertRaises(ValueError):
+                body.arguments(bad)
+        with self.assertRaises(ValueError):
+            flat.arguments(raw)
+        with self.assertRaises(ValueError):
+            PlayerRecord((("id", "uint"), ("id", "flag")))
+        with self.assertRaises(ValueError):
+            PlayerRecord((("item", (0, 33, "id")),))
+        with self.assertRaises(ValueError):
+            PlayerRecord((("data", "any"),))
+        with self.assertRaises(ValueError):
+            PlayerRoleBody(record=row)
+
     def test_role_json_requires_declared_identifiers_and_verified_role(self):
         from ygl_test_subject.services.player_source import PlayerRoleBody
 
