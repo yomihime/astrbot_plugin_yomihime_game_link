@@ -1,5 +1,6 @@
 """Host-approved bearer read of one fixed resource for the current player."""
 
+import json
 import re
 from dataclasses import dataclass, replace
 
@@ -19,7 +20,7 @@ from ..yomihime_game_link_sdk.errors import SourceHttpError
 from ..yomihime_game_link_sdk.services import HttpRequest, PlayerReadExpectation
 from ..yomihime_game_link_sdk.subscriptions import ConversationKind
 from .authorization import AuthorizationError
-from .player_delivery import PlayerDelivery
+from .player_delivery import PlayerDelivery, distinct_fields
 from .player_form import PlayerAccountForm
 from .player_resources import session_outcome
 
@@ -131,6 +132,46 @@ class PlayerRoleQuery:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerRoleBody:
+    """A role-scoped JSON read with an optional declared list of numeric IDs."""
+
+    ids_parameter: str | None = None
+    max_items: int = 128
+
+    def __post_init__(self):
+        if self.ids_parameter is not None and (
+            type(self.ids_parameter) is not str
+            or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.ids_parameter)
+        ):
+            raise ValueError("invalid role JSON field")
+        if type(self.max_items) is not int or not 1 <= self.max_items <= 256:
+            raise ValueError("invalid role JSON size")
+
+    def arguments(self, body):
+        if type(body) is not bytes or len(body) > 16384:
+            raise ValueError("invalid role JSON body")
+        values = json.loads(body.decode("utf8"), object_pairs_hook=distinct_fields)
+        if type(values) is not dict:
+            raise ValueError("expected role JSON object")
+        if self.ids_parameter is None and not values:
+            return ()
+        if set(values) != {self.ids_parameter}:
+            raise ValueError("unexpected role JSON fields")
+        ids = values[self.ids_parameter]
+        if (
+            type(ids) is not list
+            or len(ids) > self.max_items
+            or not all(
+                (type(item) is int and 0 <= item <= 2**53 - 1)
+                or (type(item) is str and re.fullmatch(r"[0-9]{1,32}", item))
+                for item in ids
+            )
+        ):
+            raise ValueError("invalid role JSON identifiers")
+        return ((self.ids_parameter, tuple(ids)),)
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerReadPolicy:
     module_id: str
     source_id: str
@@ -139,6 +180,7 @@ class PlayerReadPolicy:
     capability_id: str
     role_query: PlayerRoleQuery | None = None
     delivery: PlayerDelivery | PlayerAccountForm | None = None
+    role_body: PlayerRoleBody | None = None
 
     def __post_init__(self):
         validate_module_id(self.module_id, "player source module")
@@ -154,6 +196,15 @@ class PlayerReadPolicy:
             and type(self.delivery) is not PlayerDelivery
         ):
             raise ValueError("role arguments require verified player delivery")
+        if self.role_body is not None and (
+            type(self.role_body) is not PlayerRoleBody
+            or type(self.delivery) is not PlayerDelivery
+            or not self.role_query
+            or self.role_query.fields
+            or self.role_body.ids_parameter
+            in (self.role_query.role_parameter, self.role_query.region_parameter)
+        ):
+            raise ValueError("JSON reads require distinct verified role fields")
         if self.delivery is not None:
             if type(self.delivery) is PlayerAccountForm:
                 if self.role_query is not None or self.path != (
@@ -232,6 +283,7 @@ class PlayerReadPolicy:
         check_invocation=None,
         expected=None,
     ):
+        role_json = self.role_body is not None and request.path == self.path
         if (
             (invocation.grant_id is None) != owner_command
             or invocation.module_id != self.module_id
@@ -240,7 +292,11 @@ class PlayerReadPolicy:
             or invocation.conversation_kind is not InvocationConversationKind.DIRECT
             or invocation.parent_id is not None
             or request.method
-            != ("POST" if type(self.delivery) is PlayerAccountForm else "GET")
+            != (
+                "POST"
+                if role_json or type(self.delivery) is PlayerAccountForm
+                else "GET"
+            )
             or (
                 request.path
                 not in (
@@ -255,15 +311,20 @@ class PlayerReadPolicy:
             or (self.delivery is None) != (expected is None)
             or request.source_id != self.source_id
             or request.headers
-            or request.body is not None
+            or (request.body is not None and not role_json)
+            or (role_json and request.query)
         ):
             raise SourceHttpError("request_rejected")
 
         arguments = ()
         if self.role_query and request.path == self.path:
             try:
-                arguments = self.role_query.arguments(request.query)
-            except ValueError:
+                arguments = (
+                    self.role_body.arguments(request.body)
+                    if role_json
+                    else self.role_query.arguments(request.query)
+                )
+            except (ValueError, RecursionError):
                 raise SourceHttpError("request_rejected") from None
         elif request.query:
             raise SourceHttpError("request_rejected")
@@ -328,12 +389,17 @@ class PlayerReadPolicy:
 
         def verified_query():
             if self.delivery:
-                return (
+                pairs = (
                     authorization.player_query_for_grant(
                         self, grant, token, path=request.path, expected=expected
                     )
                     + arguments
                 )
+                if role_json:
+                    return json.dumps(dict(pairs), separators=(",", ":")).encode(
+                        "ascii"
+                    )
+                return pairs
             if self.role_query is None:
                 return ()
             try:

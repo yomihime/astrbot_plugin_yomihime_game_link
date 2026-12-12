@@ -150,6 +150,14 @@ class PlayerDelivery:
             self.cookie_names,
             self.proof_header,
         ]
+        if policy.role_body:
+            contract.append(
+                [
+                    "role-json-post-v1",
+                    policy.role_body.ids_parameter,
+                    policy.role_body.max_items,
+                ]
+            )
         if role and role.fields:
             contract.append(
                 [
@@ -237,6 +245,7 @@ async def obtain_material(
     import aiohttp
 
     nonce = secrets.token_urlsafe(32)
+    role_json = config.policy.role_body is not None and path == config.policy.path
     target = {
         "nonce": nonce,
         "client_id": config.client_id,
@@ -248,10 +257,13 @@ async def obtain_material(
         "method": "GET",
         "origin": "https://" + config.policy.host,
         "path": path,
-        "query": [list(pair) for pair in query],
+        "query": [] if role_json else [list(pair) for pair in query],
         "account": expected.account_id,
         "credential_sha256": expected.credential_sha256,
     }
+    if role_json:
+        target["method"] = "POST"
+        target["json"] = json.loads(query)
     policy = config.policy.delivery
     form = type(policy) is PlayerAccountForm
     if form:
@@ -392,6 +404,8 @@ async def obtain_material(
             hashlib.sha256(encoded).hexdigest(), expected.application_sha256
         ):
             raise ValueError("unverified application profile")
+    if role_json:
+        headers.append(("Content-Type", "application/json"))
     result = CredentialLease(
         "",
         grant.revision,

@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import secrets
 import socket
 import ssl
@@ -30,6 +31,7 @@ class PlayerPeer:
         self.ticket_ttl = 300
         self.pending = {}
         self.role_arguments = ()
+        self.role_json = None
         self.receipts = []
         self.key = ed25519.Ed25519PrivateKey.generate()
         self.mutate_material = None
@@ -94,6 +96,11 @@ class PlayerPeer:
             pairs.extend(list(pair) for pair in self.role_arguments)
         else:
             raise web.HTTPForbidden()
+        role_json = self.role_json if target["path"] == self.policy.path else None
+        if role_json is not None:
+            if target.get("json") != {**dict(pairs), **role_json}:
+                raise web.HTTPForbidden()
+            pairs = []
         fields = {
             "scope": "purpose",
             "sub": "account",
@@ -104,7 +111,7 @@ class PlayerPeer:
             any(claims[k] != target[v] for k, v in fields.items())
             or target["query"] != pairs
             or target["origin"] != "https://" + self.policy.host
-            or target["method"] != "GET"
+            or target["method"] != ("POST" if role_json is not None else "GET")
             or target["contract"] != self.policy.scope
             or target["module"] != self.policy.module_id
             or target["source"] != self.policy.source_id
@@ -154,6 +161,15 @@ class PlayerPeer:
         if not material:
             raise web.HTTPForbidden()
         cookies, target, expiry, application, device = material
+        if request.method != target["method"]:
+            raise web.HTTPForbidden()
+        if "json" in target:
+            if (
+                request.content_type != "application/json"
+                or await request.read()
+                != json.dumps(target["json"], separators=(",", ":")).encode("ascii")
+            ):
+                raise web.HTTPForbidden()
         pairs = tuple(request.query.items())
         if (
             dict(request.cookies) != cookies
@@ -255,6 +271,8 @@ async def player_peer(
         app.router.add_post("/delivery", peer.issue)
         if peer_class is PlayerPeer:
             app.router.add_get("/{route:.*}", peer.resource)
+            if policy.role_body:
+                app.router.add_post(policy.path, peer.resource)
         else:
             app.router.add_post(policy.path, peer.resource)
             if policy.path != policy.delivery.account_path:

@@ -26,6 +26,38 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             self.delivery,
         )
 
+    def test_role_json_requires_declared_identifiers_and_verified_role(self):
+        from ygl_test_subject.services.player_source import PlayerRoleBody
+
+        body = PlayerRoleBody("items", 2)
+        policy = replace(self.policy, role_body=body)
+        self.assertNotEqual(policy.scope, self.policy.scope)
+        self.assertEqual(
+            body.arguments(b'{"items":[1,"002"]}'), (("items", (1, "002")),)
+        )
+        self.assertEqual(PlayerRoleBody().arguments(b"{}"), ())
+        for invalid in (
+            None,
+            b'{"items":[true]}',
+            b'{"items":[1,2,3]}',
+            b'{"items":[1.0]}',
+            b'{"items":[],"items":[1]}',
+            b'{"items":[],"role_id":"1"}',
+            b"[]",
+            b'{"items":["a"]}',
+            b'{"items":null}',
+            b'{"items":[-1]}',
+        ):
+            with self.assertRaises(ValueError):
+                body.arguments(invalid)
+        for overrides in (
+            {"role_query": None},
+            {"delivery": None},
+            {"role_body": PlayerRoleBody("server")},
+        ):
+            with self.assertRaises(ValueError):
+                replace(policy, **overrides)
+
     def test_role_arguments_are_ordered_bounded_and_part_of_the_grant(self):
         from ygl_test_subject.services.player_source import PlayerQueryField
 
