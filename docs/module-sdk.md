@@ -466,8 +466,9 @@ cookie reference, append one outcome at a time and preserve device identity.
 
 A role resource can also pin a separate session profile and an ordered tuple
 of cookie field names. The caller uses the same fetch_player method with
-an empty query and both comparison hashes. The host checks the signed role
+the declared query and both comparison hashes. The query must be empty or
+consist of required fields with exactly one host-approved value each. The host checks the signed role
 and region without putting them on the wire. The issuer must authorize a
 separate session_sha256 for the semicolon-joined session fields (no spaces).
-The application and registered device must match the actual delivery. No
+The application and any required registered device must match the actual delivery. No
 device enrollment result is itself a session grant.

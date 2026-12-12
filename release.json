@@ -1632,8 +1632,8 @@
     },
     {
       "path": "services/player_source.py",
-      "sha256": "e513c7e2e2f5f09259572f78cf95baac6b030412dec9841dd7f941af18d834cf",
-      "size": 21872
+      "sha256": "c2b3d5e11f68dfcec432a6599c88de35e05931d4ee9960ee99d80a5eae0e153d",
+      "size": 21866
     },
     {
       "path": "services/prepared_command.py",
@@ -1772,7 +1772,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "817b658d99ab063ff7cc85f1e30d1905eb4c9dd6fb41c409a75acb6daf9a8803",
+  "payload_digest": "167aeb2dfbfa68bb5929ebd06ba79547a7ed03e0fe99504a1ea803948988809c",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

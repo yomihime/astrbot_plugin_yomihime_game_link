@@ -93,7 +93,7 @@ class PlayerPeer:
         role = self.policy.role_at(target["path"])
         session_read = role is not None and role.session_headers is not None
         if session_read:
-            pairs = []
+            pairs = [[f.name, f.choices[0]] for f in role.query.fields]
         elif target["path"] == self.policy.delivery.account_path:
             pairs = [[self.policy.delivery.account_parameter, claims["sub"]]]
         elif role := self.policy.role_at(target["path"]):

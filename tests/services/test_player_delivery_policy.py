@@ -63,6 +63,40 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replace(slot, session_fields=fields)
 
+    def test_session_parameters_must_be_fixed_and_in_scope(self):
+        from ygl_test_subject.services.player_source import (
+            PlayerQueryField,
+            PlayerRoleResource,
+        )
+
+        application = PlayerApplicationHeaders((("X-App-Version", "1.0"),))
+        fixed = PlayerQueryField("kind", ("item",))
+        query = replace(self.policy.role_query, fields=(fixed,))
+        slot = PlayerRoleResource(
+            "/summary",
+            query,
+            session_headers=application,
+            session_fields=("account", "session"),
+        )
+        scope = replace(self.policy, additional_roles=(slot,)).scope
+        self.assertEqual(query.arguments((("kind", "item"),)), (("kind", "item"),))
+        for pairs in ((), (("kind", "other"),), (("kind", "item"), ("role_id", "10"))):
+            with self.assertRaises(ValueError):
+                query.arguments(pairs)
+        for field in (
+            replace(fixed, optional=True),
+            replace(fixed, choices=("item", "all")),
+            PlayerQueryField("kind", maximum=4),
+        ):
+            with self.assertRaises(ValueError):
+                replace(slot, query=replace(query, fields=(field,)))
+        other = replace(
+            slot, query=replace(query, fields=(replace(fixed, choices=("other",)),))
+        )
+        self.assertNotEqual(
+            scope, replace(self.policy, additional_roles=(other,)).scope
+        )
+
     def test_role_resources_are_distinct_and_all_bound_to_the_grant(self):
         from ygl_test_subject.services.player_source import (
             PlayerQueryField,

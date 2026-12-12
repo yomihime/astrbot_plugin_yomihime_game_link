@@ -194,9 +194,8 @@ class PlayerRoleResource:
             raise ValueError("session profile and cookie fields are required together")
         if self.session_headers is not None and (
             type(self.session_headers) is not PlayerApplicationHeaders
-            or not self.session_headers.issuer_device
             or self.body is not None
-            or self.query.fields
+            or any(f.optional or len(f.choices) != 1 for f in self.query.fields)
             or len(self.session_fields) > 8
             or any(
                 type(n) is not str
