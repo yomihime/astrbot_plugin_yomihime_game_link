@@ -32,6 +32,7 @@ class PlayerPeer:
         self.pending = {}
         self.role_arguments = ()
         self.role_json = None
+        self.role_json_method = "POST"
         self.receipts = []
         self.key = ed25519.Ed25519PrivateKey.generate()
         self.mutate_material = None
@@ -122,7 +123,8 @@ class PlayerPeer:
             any(claims[k] != target[v] for k, v in fields.items())
             or target["query"] != pairs
             or target["origin"] != "https://" + self.policy.host
-            or target["method"] != ("POST" if role_json is not None else "GET")
+            or target["method"]
+            != (self.role_json_method if role_json is not None else "GET")
             or target["contract"] != self.policy.scope
             or target["module"] != self.policy.module_id
             or target["source"] != self.policy.source_id
@@ -188,6 +190,11 @@ class PlayerPeer:
         if request.method != target["method"]:
             raise web.HTTPForbidden()
         if "json" in target:
+            if (
+                request.method == "GET"
+                and request.headers.get("Cache-Control") != "no-store"
+            ):
+                raise web.HTTPForbidden()
             if (
                 request.content_type != "application/json"
                 or await request.read()

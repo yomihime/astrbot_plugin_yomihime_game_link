@@ -64,7 +64,19 @@ A cooperating resource server can opt in to credential-bound reads. Declare its 
 
 GET argument names start with a lowercase ASCII letter and accept up to 31 more ASCII letters, digits or underscores. The exact spelling is bound to the authorization and sent to the resource server. Names differing only in case cannot coexist or shadow role and region fields.
 
-The host can authorize several fixed role paths on the same source with `PlayerReadPolicy.additional_roles`. Each `PlayerRoleResource(path, query, body=None)` declares a GET with its own bounded fields, or a JSON POST when a `PlayerRoleBody` is present. All paths share the confirmed role, allowed regions, application profile and device policy. A path must be distinct from the account, exchange and other role paths. A policy accepts up to 31 additional resources. Paths, methods, field schemas and limits participate in the signed read contract. Adding or changing a resource therefore requires fresh authorization. A single-resource policy retains its existing scope.
+The host can authorize several fixed role paths on the same source with `PlayerReadPolicy.additional_roles`. Each `PlayerRoleResource(path, query, body=None)` declares a GET with its own bounded fields, or a JSON POST when a standard PlayerRoleBody is present. All paths share the confirmed role, allowed regions, application profile and device policy. A path must be distinct from the account, exchange and other role paths. A policy accepts up to 31 additional resources. Paths, methods, field schemas and limits participate in the signed read contract. Adding or changing a resource therefore requires fresh authorization. A single-resource policy retains its existing scope.
+
+For a resource that explicitly requires JSON on GET, the host can set
+`PlayerRoleBody(get_flags=(("extended", True),))`. This is a separate signed
+contract. The SDK call is still a bodyless GET with no query or headers.
+The host builds JSON from the verified role and region plus one to eight
+distinct boolean flags. No caller fields, lists or records are accepted.
+Issuer confirmation binds the method, empty query and exact JSON. The static
+lease carries these fields only after confirmation, with cache storage disabled.
+The authenticated transport proof covers the body. The application comparison,
+when used, appends `["fixed-role-get-v1", [[name, value], ...]]` after any
+role projection and before any request identifier. A dedicated policy may
+omit the proof on the resource wire but must still include the role in JSON.
 
 A module uses the private generation's public SDK:
 

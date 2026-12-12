@@ -283,6 +283,11 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 additional_roles=(
                     PlayerRoleResource("/list", replace(role, fields=(page,))),
                     PlayerRoleResource("/detail", role, PlayerRoleBody("items")),
+                    PlayerRoleResource(
+                        "/summary",
+                        role,
+                        PlayerRoleBody(get_flags=(("extended", True),)),
+                    ),
                 ),
             )
         digest = hashlib.sha256(b"synthetic-credential-of-a").hexdigest()
@@ -522,6 +527,10 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                     ("detail", "/list"),
                     ("read", "/detail"),
                     ("page", "/unknown"),
+                    ("query", "/summary"),
+                    ("detail", "/summary"),
+                    ("header", "/summary"),
+                    ("role", "/summary"),
                 ):
                     self.assertTrue(
                         (await send("alice", action, path=path)).startswith("denied:")
@@ -538,8 +547,22 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                     await send("alice", "detail", path="/detail"),
                     ('{"ok":true}', origin + "/detail"),
                 )
+                peer.role_json_method = "GET"
+                peer.role_json = {"extended": True}
+                self.assertEqual(
+                    await send("alice", "read", path="/summary"),
+                    ('{"ok":true}', origin + "/summary"),
+                )
+                self.assertEqual(len(peer.receipts), before + 6)
+                peer.mutate_material = lambda reply: reply["target"]["json"].update(
+                    extended=1
+                )
+                self.assertTrue(
+                    (await send("alice", "read", path="/summary")).startswith("denied:")
+                )
+                self.assertEqual(len(peer.receipts), before + 7)
+                peer.mutate_material = None
                 peer.role_json = None
-                self.assertEqual(len(peer.receipts), before + 4)
             token_value = "synthetic_ephemeral_cookie_value"
             proof_value = "synthetic_ephemeral_proof_value"
             peer.material = lambda target: (

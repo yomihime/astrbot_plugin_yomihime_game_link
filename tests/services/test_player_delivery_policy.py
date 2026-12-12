@@ -163,6 +163,33 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             scope, replace(self.policy, additional_roles=(other,)).scope
         )
 
+    def test_fixed_get_accepts_no_caller_material_and_binds_flags(self):
+        from ygl_test_subject.services.player_source import PlayerRoleBody
+
+        body = PlayerRoleBody(get_flags=(("extended", True),))
+        self.assertEqual(body.arguments(None), body.get_flags)
+        with self.assertRaises(ValueError):
+            body.arguments(b"{}")
+        scope = replace(self.policy, role_body=body).scope
+        for different in (
+            None,
+            PlayerRoleBody(),
+            PlayerRoleBody(get_flags=(("extended", False),)),
+        ):
+            self.assertNotEqual(scope, replace(self.policy, role_body=different).scope)
+        for flags in (
+            (("role_id", True),),
+            (("server", False),),
+            (("extended", 1),),
+            (("extra", True), ("extra", False)),
+            (("bad-key", True),),
+            (["extra", True],),
+        ):
+            with self.assertRaises(ValueError):
+                replace(self.policy, role_body=PlayerRoleBody(get_flags=flags))
+        with self.assertRaises(ValueError):
+            replace(body, ids_parameter="items")
+
     def test_role_resources_are_distinct_and_all_bound_to_the_grant(self):
         from ygl_test_subject.services.player_source import (
             PlayerQueryField,

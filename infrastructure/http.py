@@ -201,7 +201,7 @@ class CredentialLease:
     generation: int
     secret_token: str = field(repr=False)
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
-    body_fields: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    body_fields: tuple[tuple[str, str | bool], ...] = field(default=(), repr=False)
     kind: str = "resource"
     redactions: tuple[str, ...] = field(default=(), repr=False)
     exact_body: bool = False

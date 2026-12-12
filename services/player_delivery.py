@@ -238,7 +238,9 @@ class PlayerDelivery:
         if policy.role_body:
             contract.append(
                 [
-                    "role-json-post-v1",
+                    "role-json-get-v1"
+                    if policy.role_body.get_flags
+                    else "role-json-post-v1",
                     *policy.role_body.contract(),
                 ]
             )
@@ -380,7 +382,8 @@ async def obtain_material(
         "credential_sha256": expected.credential_sha256,
     }
     if role_json:
-        target["method"] = "POST"
+        if not role.body.get_flags:
+            target["method"] = "POST"
         target["json"] = json.loads(query)
     policy = config.policy.delivery
     form = type(policy) is PlayerAccountForm
@@ -553,6 +556,8 @@ async def obtain_material(
         comparison = [policy.proof_header.lower(), values]
         if policy.projection:
             comparison.append(policy.projection)
+        if role_json and role.body.get_flags:
+            comparison.append(role.body.contract())
         if application and application.request_id_header:
             comparison.append(["request-id-v1", application.request_id_header.lower()])
         encoded = json.dumps(
@@ -569,6 +574,8 @@ async def obtain_material(
         device_values = (target["request_id"],)
     if role_json:
         headers.append(("Content-Type", "application/json"))
+        if role.body.get_flags:
+            headers.append(("Cache-Control", "no-store"))
     result = CredentialLease(
         "",
         grant.revision,

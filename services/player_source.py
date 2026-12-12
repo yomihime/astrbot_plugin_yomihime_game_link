@@ -139,14 +139,34 @@ class PlayerRoleBody:
     ids_parameter: str | None = None
     max_items: int = 128
     record: PlayerRecord | None = None
+    # Nonempty flags opt in to a host-built GET body. No module bytes or
+    # arguments are accepted for these reads.
+    get_flags: tuple[tuple[str, bool], ...] = ()
 
     def contract(self):
+        if self.get_flags:
+            return ["fixed-role-get-v1", self.get_flags]
         contract = [self.ids_parameter, self.max_items]
         if self.record is not None:
             contract.extend(["record-or-id-v1", self.record.contract()])
         return contract
 
     def __post_init__(self):
+        if type(self.get_flags) is not tuple or len(self.get_flags) > 8:
+            raise ValueError("invalid fixed GET fields")
+        names = set()
+        for pair in self.get_flags:
+            if (
+                self.ids_parameter is not None
+                or type(pair) is not tuple
+                or len(pair) != 2
+                or type(pair[0]) is not str
+                or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", pair[0])
+                or type(pair[1]) is not bool
+                or pair[0] in names
+            ):
+                raise ValueError("invalid fixed GET flag")
+            names.add(pair[0])
         if self.ids_parameter is not None and (
             type(self.ids_parameter) is not str
             or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.ids_parameter)
@@ -160,6 +180,10 @@ class PlayerRoleBody:
             raise ValueError("invalid role JSON size")
 
     def arguments(self, body):
+        if self.get_flags:
+            if body is not None:
+                raise ValueError("fixed GET has no caller body")
+            return self.get_flags
         limit = 524288 if self.record is not None else 16384
         if type(body) is not bytes or len(body) > limit:
             raise ValueError("invalid role JSON body")
@@ -223,6 +247,10 @@ class PlayerRoleResource:
         if self.body is not None and (
             type(self.body) is not PlayerRoleBody
             or self.query.fields
+            or any(
+                name in (self.query.role_parameter, self.query.region_parameter)
+                for name, _ in self.body.get_flags
+            )
             or self.body.ids_parameter
             in (self.query.role_parameter, self.query.region_parameter)
         ):
@@ -310,7 +338,10 @@ class PlayerReadPolicy:
                 raise TypeError("invalid player delivery policy")
             if self.delivery.projection and (
                 not self.role_query
-                or self.role_body
+                or (
+                    self.role_body
+                    and (not self.role_body.get_flags or not self.delivery.forward_role)
+                )
                 or self.additional_roles
                 or any(
                     f.optional or len(f.choices) != 1 for f in self.role_query.fields
@@ -398,6 +429,7 @@ class PlayerReadPolicy:
     ):
         role = self.role_at(request.path)
         role_json = role is not None and role.body is not None
+        fixed_get = role_json and bool(role.body.get_flags)
         if (
             (invocation.grant_id is None) != owner_command
             or invocation.module_id != self.module_id
@@ -408,7 +440,8 @@ class PlayerReadPolicy:
             or request.method
             != (
                 "POST"
-                if role_json or type(self.delivery) is PlayerAccountForm
+                if (role_json and not fixed_get)
+                or type(self.delivery) is PlayerAccountForm
                 else "GET"
             )
             or (
@@ -591,4 +624,12 @@ class PlayerReadPolicy:
             if self.delivery:
                 PlayerDelivery.check_expiry(expiry)
 
+        # The public request remains bodyless. Only the exact fields approved
+        # by the issuer enter the static lease and transport proof.
+        if fixed_get:
+            return (
+                replace(lease, body_fields=tuple(json.loads(query).items())),
+                check,
+                (),
+            )
         return lease, check, query
