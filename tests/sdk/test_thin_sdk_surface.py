@@ -63,7 +63,7 @@ class CoreReceivingBoundaryTests(unittest.TestCase):
         import yomihime_game_link_sdk as sdk
 
         digest = sha256(b"public SDK outcome fixture").hexdigest()
-        for prefix in ("ygls1_", "yglc1_"):
+        for prefix in ("ygls1_", "yglc1_", "v2_ygls1_"):
             value = prefix + digest
             result = sdk.PlayerExchangeResult(0, value)
             self.assertIs(validate_contract(result), result)
@@ -79,6 +79,8 @@ class CoreReceivingBoundaryTests(unittest.TestCase):
             (-(2**31) - 1, None),
             (0, None),
             (0, digest),
+            (0, "v2_yglc1_" + digest),
+            (0, "v2_v2_ygls1_" + digest),
             (0, "ygls1_" + digest.upper()),
             (-1, value),
         ):

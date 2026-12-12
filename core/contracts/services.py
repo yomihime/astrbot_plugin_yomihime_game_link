@@ -339,7 +339,7 @@ def check_PlayerExchangeResult(self) -> None:
     if (
         self.code
         or type(self.reference) is not str
-        or not re.fullmatch("ygl[sc]1_[0-9a-f]{64}", self.reference)
+        or not re.fullmatch("(?:ygl[sc]1_|v2_ygls1_)[0-9a-f]{64}", self.reference)
     ):
         raise ValueError("invalid issuer outcome")
 

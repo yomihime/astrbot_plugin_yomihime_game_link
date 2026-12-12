@@ -75,7 +75,7 @@ def outcome(claims, operation, kind, schema=None):
     code, value = result["code"], result["reference"]
     if type(code) is int and -(2**31) <= code < 0 and value is None:
         return PlayerExchangeResult(code)
-    prefix = "ygls1_" if kind == "session" else "yglc1_"
+    prefix = "(?:v2_)?ygls1_" if kind == "session" else "yglc1_"
     if (
         type(code) is not int
         or code != 0
@@ -287,7 +287,13 @@ async def exchange(
         if not fields or schema is not None:
             return result
         items = (
-            (PlayerReferenceField(kind, 1, result.reference),)
+            (
+                PlayerReferenceField(
+                    kind,
+                    2 if result.reference.startswith("v2_") else 1,
+                    result.reference,
+                ),
+            )
             if result.code == 0
             else ()
         )
@@ -455,7 +461,9 @@ async def exchange(
                         for item in result.fields
                         if item.purpose == "session"
                     )
-                elif kind == "session":
+                elif kind == "session" and not result.reference.startswith("v2_"):
+                    # A versioned session requires a pre-authorized, complete
+                    # selector. Its bare reference cannot expand cookie access.
                     granted.add(digest(result.reference))
             if not set(values) <= granted:
                 raise ValueError("issuer changed the exchange authority")

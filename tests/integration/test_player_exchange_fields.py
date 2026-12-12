@@ -49,8 +49,8 @@ def plugin(source):
                 reply=await bound.http.fetch_player(HttpRequest('catalog','/cards'),expected=PlayerReadExpectation(parameters['sid'],parameters['code']))
                 value=reply.status_code
             else:
-                call=bound.http.exchange_player_reference if action=='scalar' else bound.http.exchange_player_fields
-                value=await call('other' if action=='source' else 'catalog',kind='cookie',account_id=parameters['sid'],input_sha256=parameters['code'])
+                call=bound.http.exchange_player_reference if action in ('scalar','ticket') else bound.http.exchange_player_fields
+                value=await call('other' if action=='source' else 'catalog',kind='session' if action.startswith('ticket') else 'cookie',account_id=parameters['sid'],input_sha256=parameters['code'])
         except Exception as exc: value=getattr(exc,'code',type(exc).__name__)
         OBS.append(value)
 """,
@@ -72,6 +72,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
         devices=False,
         profile=None,
         initialize=False,
+        ticket=False,
     ):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         schema = PlayerExchangeSchema(
@@ -97,6 +98,11 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
         self.alias = secrets.token_hex(8)
         self.cookie = ("yglc1_" if legacy else "v2_yglc1_") + secrets.token_hex(32)
         self.issued = 0
+        if ticket:
+            self.session = "v2_ygls1_" + secrets.token_hex(32)
+            self.ticket_input = digest(secrets.token_hex(32))
+            self.selector = digest(self.session + ":" + self.alias)
+            self.extend_grant = False
 
         self.metadata = dict(
             fingerprint=secrets.token_hex(7)[:13],
@@ -137,6 +143,13 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                     claims["exchange_inputs"],
                     claims["credential_sha256"],
                 )
+            if ticket and kind == "session":
+                self.assertEqual(selector, self.ticket_input)
+                inputs = {k: list(v) for k, v in claims["exchange_inputs"].items()}
+                if self.extend_grant:
+                    inputs["cookie"].append(digest(self.session))
+                self.issued += 1
+                return 0, self.session, inputs, claims["credential_sha256"]
             self.assertEqual((kind, selector), ("cookie", self.selector))
             self.issued += 1
             fields = [
@@ -178,7 +191,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
         one_time = self.peer.confirm(sid, self.account, secrets.token_bytes(32))
         claims = self.peer.codes[one_time][1]
         claims["exchange_inputs"] = {
-            "session": [],
+            "session": [self.ticket_input] if ticket else [],
             "cookie": [self.selector]
             + [digest(secrets.token_hex(16)) for _ in range(extra_inputs)],
         }
@@ -209,6 +222,34 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             ingress=self.receiver.make(event),
         )
         return obs[-1] if len(obs) > before else "denied"
+
+    async def test_ticket_session_version_and_preapproved_cookie_selector(self):
+        await self.setup_issuer(legacy=True, ticket=True)
+        result = await self.send("ticket", code=self.ticket_input)
+        self.assertTrue(result.reference == self.session)
+        projected = await self.send("ticket_fields", code=self.ticket_input)
+        (field,) = projected.fields
+        self.assertEqual((field.purpose, field.version), ("session", 2))
+        self.assertTrue(field.reference == self.session)
+        self.assertEqual(
+            await self.send("scalar", code=digest(self.session)),
+            "credentials_unavailable",
+        )
+        self.assertEqual(self.issued, 1)
+        self.assertTrue((await self.send("scalar")).reference == self.cookie)
+        self.assertEqual(self.issued, 2)
+
+    async def test_ticket_receipt_cannot_add_bare_versioned_session(self):
+        await self.setup_issuer(legacy=True, ticket=True)
+        self.extend_grant = True
+        self.assertEqual(
+            await self.send("ticket", code=self.ticket_input), "outcome_unknown"
+        )
+        self.assertEqual(
+            await self.send("scalar", code=digest(self.session)),
+            "credentials_unavailable",
+        )
+        self.assertEqual(self.issued, 1)
 
     async def test_complete_receipt_is_private_atomic_and_recoverable(self):
         await self.setup_issuer()

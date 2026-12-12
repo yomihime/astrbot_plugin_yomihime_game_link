@@ -453,6 +453,15 @@ For a subsequent direct command from the same player, bind the invocation and ca
 
 A verified root chat command may carry `InvocationView.bot_self_id`. Core reads the adapter's receiving identity from that event and verifies it again at admission. It omits this value from representations, derived calls, tools and scheduled work. An adapter that does not provide an identity leaves the field empty. Modules can distinguish two receiving bots on the same adapter. Player, source and delivery permissions continue to depend on the issued invocation.
 
+## Versioned live session references
+
+A live ticket exchange may return a version 2 session reference with the
+`v2_ygls1_` prefix and 64 lowercase hex digits. The scalar call preserves the
+prefix and the field projection reports version 2. A versioned result cannot
+add its bare digest to the cookie inputs. Authorize the complete next input in
+the signed login grant. Private static references and scalar cookie results
+retain their original format.
+
 ## Issuer-confirmed device metadata
 
 A private write capability can use `http.exchange_player_device` when the host
