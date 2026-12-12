@@ -352,7 +352,10 @@ async def exchange(
             and fresh.get("exchange_account_alias")
             != claims.get("exchange_account_alias")
             or (kind != "cookie" or result.code != 0)
-            and fresh["credential_sha256"] != claims["credential_sha256"]
+            and (
+                fresh["credential_sha256"] != claims["credential_sha256"]
+                or fresh.get("session_sha256") != claims.get("session_sha256")
+            )
         ):
             raise ValueError("issuer changed the exchange authority")
         for next_kind, values in fresh["exchange_inputs"].items():

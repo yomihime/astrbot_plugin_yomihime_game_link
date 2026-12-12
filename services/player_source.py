@@ -20,7 +20,7 @@ from ..yomihime_game_link_sdk.errors import SourceHttpError
 from ..yomihime_game_link_sdk.services import HttpRequest, PlayerReadExpectation
 from ..yomihime_game_link_sdk.subscriptions import ConversationKind
 from .authorization import AuthorizationError
-from .player_delivery import PlayerDelivery, distinct_fields
+from .player_delivery import PlayerApplicationHeaders, PlayerDelivery, distinct_fields
 from .player_form import PlayerAccountForm
 from .player_resources import session_outcome
 
@@ -178,6 +178,8 @@ class PlayerRoleResource:
     path: str
     query: PlayerRoleQuery
     body: PlayerRoleBody | None = None
+    session_headers: PlayerApplicationHeaders | None = None
+    session_fields: tuple[str, ...] = ()
 
     def __post_init__(self):
         if (
@@ -186,6 +188,24 @@ class PlayerRoleResource:
             or type(self.query) is not PlayerRoleQuery
         ):
             raise ValueError("invalid role resource")
+        if type(self.session_fields) is not tuple or bool(self.session_fields) != (
+            self.session_headers is not None
+        ):
+            raise ValueError("session profile and cookie fields are required together")
+        if self.session_headers is not None and (
+            type(self.session_headers) is not PlayerApplicationHeaders
+            or not self.session_headers.issuer_device
+            or self.body is not None
+            or self.query.fields
+            or len(self.session_fields) > 8
+            or any(
+                type(n) is not str
+                or not re.fullmatch("[A-Za-z_][A-Za-z0-9_-]{0,47}", n)
+                for n in self.session_fields
+            )
+            or len(set(self.session_fields)) != len(self.session_fields)
+        ):
+            raise ValueError("invalid role-bound session profile")
         if self.body is not None and (
             type(self.body) is not PlayerRoleBody
             or self.query.fields
@@ -202,6 +222,17 @@ class PlayerRoleResource:
             self.query.regions,
             [[f.name, f.choices, f.maximum, f.optional] for f in self.query.fields],
             [self.body.ids_parameter, self.body.max_items] if self.body else None,
+            *(
+                [
+                    [
+                        "session-get-v1",
+                        self.session_fields,
+                        self.session_headers.contract(),
+                    ]
+                ]
+                if self.session_headers
+                else []
+            ),
         ]
 
 

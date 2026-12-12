@@ -26,6 +26,43 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             self.delivery,
         )
 
+    def test_role_bound_session_has_no_query_and_requires_both_comparisons(self):
+        from ygl_test_subject.services.player_source import PlayerRoleResource
+
+        app = PlayerApplicationHeaders((("x-rpc-channel", "test"),), issuer_device=True)
+        slot = PlayerRoleResource(
+            "/session",
+            self.policy.role_query,
+            session_headers=app,
+            session_fields=("account", "session"),
+        )
+        policy = replace(self.policy, additional_roles=(slot,))
+        self.assertNotEqual(policy.scope, self.policy.scope)
+        claims = dict(
+            sub="19",
+            role_id="12",
+            region="asia",
+            credential_sha256="1" * 64,
+            session_sha256="2" * 64,
+        )
+        expected = PlayerReadExpectation(
+            "19", "2" * 64, role_id="12", region="asia", application_sha256="3" * 64
+        )
+        self.assertEqual(self.delivery.query(policy, slot.path, expected, claims), ())
+        for change in (
+            dict(role_id="13"),
+            dict(region="eur"),
+            dict(credential_sha256="1" * 64),
+            dict(application_sha256=None),
+        ):
+            with self.assertRaises(ValueError):
+                self.delivery.query(
+                    policy, slot.path, replace(expected, **change), claims
+                )
+        for fields in ((), ("duplicate", "duplicate"), ("a b",)):
+            with self.assertRaises(ValueError):
+                replace(slot, session_fields=fields)
+
     def test_role_resources_are_distinct_and_all_bound_to_the_grant(self):
         from ygl_test_subject.services.player_source import (
             PlayerQueryField,

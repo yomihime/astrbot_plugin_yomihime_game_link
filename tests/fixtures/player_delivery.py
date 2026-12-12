@@ -90,7 +90,11 @@ class PlayerPeer:
             audience="https://" + self.policy.host,
         )
         role_json = None
-        if target["path"] == self.policy.delivery.account_path:
+        role = self.policy.role_at(target["path"])
+        session_read = role is not None and role.session_headers is not None
+        if session_read:
+            pairs = []
+        elif target["path"] == self.policy.delivery.account_path:
             pairs = [[self.policy.delivery.account_parameter, claims["sub"]]]
         elif role := self.policy.role_at(target["path"]):
             pairs = [list(pair) for pair in role.query.from_claims(claims)]
@@ -105,7 +109,9 @@ class PlayerPeer:
         fields = {
             "scope": "purpose",
             "sub": "account",
-            "credential_sha256": "credential_sha256",
+            (
+                "session_sha256" if session_read else "credential_sha256"
+            ): "credential_sha256",
             "client_id": "client_id",
         }
         if (
@@ -128,7 +134,9 @@ class PlayerPeer:
             cookies, proof = self.material(target)
         expiry = int(time.time()) + 30
         application = (
-            self.policy.delivery.account_headers
+            role.session_headers
+            if session_read
+            else self.policy.delivery.account_headers
             if target["path"] == self.policy.delivery.account_path
             else self.policy.delivery.role_headers
         )

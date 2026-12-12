@@ -22,6 +22,7 @@ _APPLICATION_FIELDS = {
     "X-Requested-With": r"[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+",
     "X-App-Version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
     "x-rpc-app_version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
+    "x-rpc-channel": r"[a-z][a-z0-9_-]{0,31}",
     "x-rpc-client_type": r"[0-9]{1,3}",
     "x-rpc-language": r"[a-z]{2}(?:-[a-z]{2})?",
     "x-rpc-device_model": r"[A-Za-z0-9][ A-Za-z0-9_-]{0,47}",
@@ -202,6 +203,11 @@ class PlayerDelivery:
         return "player-read-v1:" + hashlib.sha256(encoded).hexdigest()
 
     def query(self, policy, path, expected, claims):
+        role = policy.role_at(path)
+        session = role is not None and role.session_headers is not None
+        # The session endpoint takes no query parameters. Still compare the
+        # selected role with the signed grant before requesting any material.
+        credential = claims.get("session_sha256" if session else "credential_sha256")
         if (
             type(expected) is not PlayerReadExpectation
             or expected.form_choice is not None
@@ -209,14 +215,20 @@ class PlayerDelivery:
             or expected.account_id != claims["sub"]
             or type(expected.credential_sha256) is not str
             or not re.fullmatch(r"[0-9a-f]{64}", expected.credential_sha256)
-            or not hmac.compare_digest(
-                claims["credential_sha256"], expected.credential_sha256
-            )
+            or type(credential) is not str
+            or not re.fullmatch("[0-9a-f]{64}", credential)
+            or not hmac.compare_digest(credential, expected.credential_sha256)
+            or session
+            and expected.application_sha256 is None
         ):
             raise ValueError("unverified player credential")
         if expected.application_sha256 is not None:
             application = (
-                self.account_headers if path == self.account_path else self.role_headers
+                role.session_headers
+                if session
+                else self.account_headers
+                if path == self.account_path
+                else self.role_headers
             )
             if (
                 application is None
@@ -230,7 +242,6 @@ class PlayerDelivery:
             and expected.region is None
         ):
             return ((self.account_parameter, claims["sub"]),)
-        role = policy.role_at(path)
         if role is not None:
             query = role.query.from_claims(claims)
             if (
@@ -238,7 +249,7 @@ class PlayerDelivery:
                 and type(expected.region) is str
                 and (expected.role_id, expected.region) == (query[0][1], query[1][1])
             ):
-                return query
+                return () if session else query
         raise ValueError("unverified player role")
 
     @staticmethod
@@ -290,7 +301,9 @@ async def obtain_material(
         application = None
     else:
         application = (
-            policy.account_headers
+            role.session_headers
+            if role is not None and role.session_headers
+            else policy.account_headers
             if path == policy.account_path
             else policy.role_headers
         )
@@ -371,9 +384,11 @@ async def obtain_material(
             else None,
         ), expiry
     cookies, proof = body["cookies"], body["proof"]
+    session_read = role is not None and role.session_headers is not None
+    names = role.session_fields if session_read else policy.cookie_names
     if (
         type(cookies) is not dict
-        or set(cookies) != set(policy.cookie_names)
+        or set(cookies) != set(names)
         or not all(
             type(v) is str and re.fullmatch(r"[A-Za-z0-9_./+=~-]{1,1024}", v)
             for v in cookies.values()
@@ -387,8 +402,17 @@ async def obtain_material(
     private_values = tuple(v for v in cookies.values() if v != expected.account_id)
     if not private_values:
         raise ValueError("missing player credential")
-    cookie_header = "; ".join(f"{name}={cookies[name]}" for name in policy.cookie_names)
-    if len(policy.cookie_names) > 8 and len(cookie_header) > 8192:
+    cookie_header = "; ".join(f"{name}={cookies[name]}" for name in names)
+    if session_read:
+        # This endpoint uses the enrolled session directly. Verify the actual
+        # wire material as well as the issuer's signed input digest.
+        bundle = ";".join(f"{name}={cookies[name]}" for name in names)
+        if not hmac.compare_digest(
+            hashlib.sha256(bundle.encode("ascii")).hexdigest(),
+            expected.credential_sha256,
+        ):
+            raise ValueError("session material changed")
+    if len(names) > 8 and len(cookie_header) > 8192:
         raise ValueError("invalid player cookie header size")
     headers = [("Cookie", cookie_header), (policy.proof_header, proof)]
     device_values = ()
