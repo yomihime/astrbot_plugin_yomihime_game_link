@@ -463,3 +463,11 @@ cookie reference, append one outcome at a time and preserve device identity.
 
 Only a root command may finish with a payload-free HANDLED_NO_OUTPUT result.
 It creates no message or platform receipt. Existing privacy checks apply.
+
+## Consent-bound profile results
+
+An owner command can request a named profile with the optional profile_id
+argument of exchange_player_fields. A successful matching grant returns the
+canonical private profile_json alongside its issuer reference. A profile
+requires a separate signed input and content approval. It cannot be requested
+by the legacy scalar or unqualified fields operation. Never log profile data.

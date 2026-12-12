@@ -113,6 +113,7 @@ class PlayerExchangeFieldsResult:
     code: int
     fields: tuple[PlayerReferenceField, ...] = ()
     account_alias: str | None = field(default=None, repr=False)
+    profile_json: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,7 +305,13 @@ class SourceHttp(Protocol):
         ...
 
     async def exchange_player_fields(
-        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+        self,
+        source_id: str,
+        *,
+        account_id: str,
+        kind: str,
+        input_sha256: str,
+        profile_id: str | None = None,
     ) -> PlayerExchangeFieldsResult:
         """Receive only the result shape selected by the host's granted issuer policy."""
         ...

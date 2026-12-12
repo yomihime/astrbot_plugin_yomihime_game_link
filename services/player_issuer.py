@@ -215,6 +215,11 @@ class BoundPlayerIssuer:
             schema = self.policy.delivery.exchange_fields
             if schema is not None:
                 schema.login_alias(claims)
+            profile = self.policy.delivery.exchange_profile
+            if profile is not None:
+                profile.consent(claims)
+            elif "profile_consent" in claims:
+                raise ValueError("unregistered profile policy")
         return claims
 
     def grant_claims(self, grant, token):

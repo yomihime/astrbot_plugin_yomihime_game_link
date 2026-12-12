@@ -45,7 +45,7 @@ def permitted_inputs(claims):
     return data
 
 
-def outcome(claims, operation, kind, schema=None):
+def outcome(claims, operation, kind, schema=None, projection=None):
     result = claims.get("exchange_result")
     if (
         type(result) is not dict
@@ -60,6 +60,7 @@ def outcome(claims, operation, kind, schema=None):
                 "territory",
                 "kind",
             }
+            | ({"profile_id", "profile"} if projection else set())
             if schema
             else {"operation", "parent", "code", "reference"}
         )
@@ -71,7 +72,7 @@ def outcome(claims, operation, kind, schema=None):
     if schema is not None:
         if result["territory"] != schema.territory or result["kind"] != kind:
             raise ValueError("unverified field exchange target")
-        return schema.result(result, claims)
+        return (projection or schema).result(result, claims)
     code, value = result["code"], result["reference"]
     if type(code) is int and -(2**31) <= code < 0 and value is None:
         return PlayerExchangeResult(code)
@@ -249,6 +250,7 @@ async def exchange(
     input_sha256,
     fields=False,
     device=False,
+    profile_id=None,
 ):
     from .authorization import AuthorizationPermissionError
     from .player_issuer import BoundPlayerIssuer
@@ -277,7 +279,19 @@ async def exchange(
     ):
         raise AuthorizationPermissionError()
 
-    schema = policy.delivery.exchange_fields
+    projection = None
+    if profile_id is not None:
+        projection = policy.delivery.exchange_profile
+        if (
+            projection is None
+            or type(profile_id) is not str
+            or profile_id != projection.name
+            or kind != "session"
+            or not fields
+            or device
+        ):
+            raise AuthorizationPermissionError()
+    schema = projection.fields if projection else policy.delivery.exchange_fields
     if schema is not None and schema.kind != kind:
         schema = None
     if schema is not None and not fields:
@@ -324,6 +338,11 @@ async def exchange(
     except Exception:
         raise AuthorizationPermissionError() from None
 
+    if projection:
+        consent = projection.consent(claims)
+        if consent is None or input_sha256 not in consent["inputs"]:
+            raise AuthorizationPermissionError()
+
     profile = claims.get("device_profile")
     fingerprint = profile["fingerprint_sha256"] if profile else None
     stages = DEVICE_STAGES[1:] if fingerprint else DEVICE_STAGES
@@ -353,6 +372,7 @@ async def exchange(
                     policy.scope,
                     account_id,
                     action,
+                    *([profile_id] if projection else []),
                     selector,
                 ],
                 ensure_ascii=True,
@@ -383,9 +403,9 @@ async def exchange(
         if not index and outcome(claims, operation_for("cookie"), "cookie").code != 0:
             raise AuthorizationPermissionError()
     if type(previous) is dict and previous.get("operation") == operation:
-        return project(outcome(claims, operation, kind, schema))
+        return project(outcome(claims, operation, kind, schema, projection))
     selector = profile["session_sha256"] if device and profile else input_sha256
-    if not any(
+    if not projection and not any(
         hmac.compare_digest(selector, value)
         for value in claims["exchange_inputs"]["cookie" if device else kind]
     ):
@@ -405,6 +425,8 @@ async def exchange(
     if schema is not None:
         target["territory"] = schema.territory
         target["result_format"] = "fields-v1"
+        if projection:
+            target.update(profile_id=profile_id, result_format="profile-v1")
     staged = None
     try:
 
@@ -436,11 +458,14 @@ async def exchange(
                 raise ValueError("issuer changed the device operation")
             result = chain[-1]
         else:
-            result = outcome(fresh, operation, kind, schema)
+            result = outcome(fresh, operation, kind, schema, projection)
         if (
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
             or fresh.get("device_profile") != profile
+            or fresh.get("profile_consent") != claims.get("profile_consent")
+            or projection
+            and fresh["exchange_inputs"] != claims["exchange_inputs"]
             or any(fresh.get(k) != claims.get(k) for k in ("sub", "role_id", "region"))
             or policy.delivery.exchange_fields is not None
             and fresh.get("exchange_account_alias")

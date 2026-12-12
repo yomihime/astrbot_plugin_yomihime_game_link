@@ -312,9 +312,20 @@ def check_PlayerExchangeFieldsResult(self) -> None:
     ):
         raise ValueError("invalid issuer outcome")
     if self.code < 0:
-        if self.fields or self.account_alias is not None:
+        if (
+            self.fields
+            or self.account_alias is not None
+            or self.profile_json is not None
+        ):
             raise ValueError("unexpected rejected issuer fields")
         return
+    if self.profile_json is not None and (
+        type(self.profile_json) is not str
+        or not self.profile_json.isascii()
+        or not 2 <= len(self.profile_json) <= 2048
+        or self.account_alias is None
+    ):
+        raise ValueError("invalid issuer profile")
     if not self.fields or (
         self.account_alias is not None
         and (

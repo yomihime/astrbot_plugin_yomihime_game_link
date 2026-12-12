@@ -1310,14 +1310,33 @@ class _BoundHttp:
 
     @public_boundary("service")
     async def exchange_player_fields(
-        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+        self,
+        source_id: str,
+        *,
+        account_id: str,
+        kind: str,
+        input_sha256: str,
+        profile_id: str | None = None,
     ):
         return await self.__exchange(
-            source_id, account_id, kind, input_sha256, fields=True
+            source_id,
+            account_id,
+            kind,
+            input_sha256,
+            fields=True,
+            profile_id=profile_id,
         )
 
     async def __exchange(
-        self, source_id, account_id, kind, input_sha256, *, fields, device=False
+        self,
+        source_id,
+        account_id,
+        kind,
+        input_sha256,
+        *,
+        fields,
+        device=False,
+        profile_id=None,
     ):
         if self.__references is None:
             raise SourceHttpError("request_rejected")
@@ -1331,6 +1350,7 @@ class _BoundHttp:
                 exchange=True,
                 fields=fields,
                 device=device,
+                **({"profile_id": profile_id} if profile_id is not None else {}),
             )
         except PermissionError:
             raise SourceHttpError("credentials_unavailable") from None

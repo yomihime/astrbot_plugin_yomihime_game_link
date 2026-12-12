@@ -50,6 +50,18 @@ class LiveIssuer:
                 "parent",
             }
             schema = policy.delivery.exchange_fields
+            projection = (
+                policy.delivery.exchange_profile if "profile_id" in body else None
+            )
+            if projection:
+                if (
+                    projection.name != body["profile_id"]
+                    or body.get("kind") != "session"
+                    or "profile_consent" not in grant
+                ):
+                    raise web.HTTPForbidden()
+                keys.add("profile_id")
+                schema = projection.fields
             device = policy.delivery.device_enrollment and body.get("kind") in (
                 "device_register",
                 "device_login",
@@ -59,6 +71,8 @@ class LiveIssuer:
             permitted = grant["exchange_inputs"].get(
                 "cookie" if device else body["kind"], []
             )
+            if projection:
+                permitted = grant["profile_consent"]["inputs"]
             if device and "device_profile" in grant:
                 profile = grant["device_profile"]
                 value = (
@@ -82,7 +96,8 @@ class LiveIssuer:
                 or typed
                 and (
                     body["territory"] != schema.territory
-                    or body["result_format"] != "fields-v1"
+                    or body["result_format"]
+                    != ("profile-v1" if projection else "fields-v1")
                 )
                 or action not in ("exchange", "status")
                 or grant["sub"] != body["account"]
@@ -136,6 +151,8 @@ class LiveIssuer:
                     if typed
                     else {"reference": reference}
                 )
+                if projection:
+                    details["profile_id"] = body["profile_id"]
                 fresh = dict(
                     grant,
                     exchange_inputs=inputs,

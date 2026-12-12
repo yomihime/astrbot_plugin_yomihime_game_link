@@ -1061,6 +1061,7 @@ class AuthorizationService:
         input_sha256,
         fields=False,
         device=False,
+        profile_id=None,
     ):
         from .player_live_exchange import exchange
 
@@ -1073,6 +1074,7 @@ class AuthorizationService:
             input_sha256=input_sha256,
             fields=fields,
             device=device,
+            profile_id=profile_id,
         )
 
     def player_query_for_grant(self, policy, grant, token, **target):

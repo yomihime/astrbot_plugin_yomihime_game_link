@@ -12,6 +12,7 @@ from ..infrastructure.http import CredentialLease
 from ..yomihime_game_link_sdk.services import PlayerReadExpectation
 from .player_fields import PlayerExchangeSchema
 from .player_form import PlayerAccountForm, role_session_response
+from .player_profile import PlayerExchangeProfile
 from .player_resources import resource_response
 
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/?"
@@ -109,6 +110,7 @@ class PlayerDelivery:
     additional_cookie_profiles: tuple[tuple[str, ...], ...] = ()
     forward_role: bool = True
     forward_proof: bool = True
+    exchange_profile: PlayerExchangeProfile | None = None
 
     @property
     def projection(self):
@@ -136,6 +138,12 @@ class PlayerDelivery:
             and (not self.exchange_path or self.exchange_fields is not None)
         ):
             raise ValueError("device operations require a scalar exchange policy")
+        if self.exchange_profile is not None and (
+            type(self.exchange_profile) is not PlayerExchangeProfile
+            or not self.exchange_path
+            or self.device_enrollment
+        ):
+            raise ValueError("missing profile exchange policy")
         if self.exchange_fields is not None and (
             type(self.exchange_fields) is not PlayerExchangeSchema
             or self.exchange_path is None
@@ -257,6 +265,8 @@ class PlayerDelivery:
             contract.extend(("private-live-exchange-v1", self.exchange_path))
         if self.exchange_fields is not None:
             contract.append(self.exchange_fields.contract())
+        if self.exchange_profile is not None:
+            contract.append(self.exchange_profile.contract())
         if self.device_enrollment:
             contract.append("private-device-enrollment-v1")
         if self.stored_device_profiles:

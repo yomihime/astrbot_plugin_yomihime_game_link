@@ -1,6 +1,7 @@
 """Signed local issuer, registered plugin, actual bound SDK and SQLite journals."""
 
 import asyncio
+import json
 import secrets
 import sqlite3
 import sys
@@ -17,6 +18,7 @@ from ygl_test_subject.services.player_delivery import (
     PlayerExchangeSchema,
 )
 from ygl_test_subject.services.player_live_exchange import digest
+from ygl_test_subject.services.player_profile import PlayerExchangeProfile
 from ygl_test_subject.services.player_source import PlayerReadPolicy
 
 from tests.fixtures.player_delivery import player_peer
@@ -44,6 +46,8 @@ def plugin(source):
                 await SERVICES.accounts.revoke(context,await SERVICES.accounts.status(context)); value=True
             elif action.startswith('device_'):
                 value=await bound.http.exchange_player_device('catalog',stage=action[7:],account_id=parameters['sid'],input_sha256=parameters['code'])
+            elif action in ('named','wrong_name'):
+                value=await bound.http.exchange_player_fields('catalog',kind='session',account_id=parameters['sid'],input_sha256=parameters['code'],profile_id='owner' if action=='named' else 'other')
             elif action=='read':
                 from yomihime_game_link_sdk import HttpRequest,PlayerReadExpectation
                 reply=await bound.http.fetch_player(HttpRequest('catalog','/cards'),expected=PlayerReadExpectation(parameters['sid'],parameters['code']))
@@ -73,6 +77,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
         profile=None,
         initialize=False,
         ticket=False,
+        disclose=False,
     ):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         schema = PlayerExchangeSchema(
@@ -88,6 +93,11 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 "/cards",
                 exchange_path="/exchange",
                 exchange_fields=None if legacy else schema,
+                exchange_profile=PlayerExchangeProfile(
+                    "owner", "cn", "subject", "alias", ("level",), "links", ("label",)
+                )
+                if disclose
+                else None,
                 device_enrollment=devices,
                 stored_device_profiles=profile is not None,
                 initialize_stored_fingerprint=initialize,
@@ -103,6 +113,18 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             self.ticket_input = digest(secrets.token_hex(32))
             self.selector = digest(self.session + ":" + self.alias)
             self.extend_grant = False
+
+        if disclose:
+            self.private = dict(
+                subject=self.account,
+                alias=self.alias,
+                level=7,
+                links=[dict(label="fixture")],
+            )
+            self.private_json = json.dumps(
+                self.private, sort_keys=True, separators=(",", ":")
+            )
+            self.named_input = digest(secrets.token_hex(16))
 
         self.metadata = dict(
             fingerprint=secrets.token_hex(7)[:13],
@@ -140,6 +162,23 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 return (
                     0 if initialize else -1,
                     self.initialized if fresh else self.metadata,
+                    claims["exchange_inputs"],
+                    claims["credential_sha256"],
+                )
+            if disclose and selector == self.named_input:
+                self.assertEqual(kind, "session")
+                self.issued += 1
+                return (
+                    code,
+                    dict(
+                        fields=[]
+                        if code
+                        else [
+                            dict(purpose="session", version=2, reference=self.session)
+                        ],
+                        profile=None if code else self.private,
+                        account_alias=None if code else self.alias,
+                    ),
                     claims["exchange_inputs"],
                     claims["credential_sha256"],
                 )
@@ -195,6 +234,12 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             "cookie": [self.selector]
             + [digest(secrets.token_hex(16)) for _ in range(extra_inputs)],
         }
+        if disclose:
+            claims["profile_consent"] = dict(
+                inputs=[self.named_input],
+                sha256=digest(self.private_json),
+                alias=self.alias,
+            )
         if profile is not None:
             claims["device_profile"] = self.profile
         if not legacy:
@@ -222,6 +267,109 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             ingress=self.receiver.make(event),
         )
         return obs[-1] if len(obs) > before else "denied"
+
+    async def test_named_session_requires_independent_consent_and_recovers(self):
+        await self.setup_issuer(ticket=True, disclose=True)
+        for action, inputs in (
+            ("ticket", {}),
+            ("ticket_fields", {}),
+            ("wrong_name", {}),
+            ("named", {"who": "other"}),
+            ("named", {"group": True}),
+            ("named", {"sid": self.account + "0"}),
+            ("named", {"code": self.ticket_input}),
+        ):
+            with self.subTest(action=action, keys=list(inputs)):
+                denial = await self.send(action, **{"code": self.named_input, **inputs})
+                self.assertIn(
+                    denial, ("denied", "credentials_unavailable", "request_rejected")
+                )
+                self.assertFalse(self.live.actions)
+        self.assertEqual(
+            (await self.send("ticket", code=self.ticket_input)).reference, self.session
+        )
+        self.live.disconnect = True
+        self.assertEqual(
+            await self.send("named", code=self.named_input), "outcome_unknown"
+        )
+        self.live.disconnect = False
+        result = await self.send("named", code=self.named_input)
+        self.assertEqual(result.profile_json, self.private_json)
+        self.assertEqual(result.fields[0].reference, self.session)
+        self.assertNotIn(self.alias, repr(result))
+        self.assertNotIn(self.session, repr(result))
+        prior = list(self.live.actions)
+        self.assertEqual(await self.send("named", code=self.named_input), result)
+        self.assertEqual(self.live.actions, prior)
+        self.assertEqual(self.issued, 2)
+        self.assertTrue(await self.send("revoke"))
+        self.assertEqual(
+            await self.send("named", code=self.named_input), "credentials_unavailable"
+        )
+
+    async def test_named_session_rejection_has_no_profile(self):
+        await self.setup_issuer(ticket=True, disclose=True, code=-100)
+        self.assertEqual(
+            await self.send("named", code=self.named_input),
+            PlayerExchangeFieldsResult(-100),
+        )
+
+    async def test_named_session_refuses_changed_consent_even_for_signed_result(self):
+        await self.setup_issuer(ticket=True, disclose=True)
+
+        def change(claims):
+            data = claims["exchange_result"]["profile"]
+            data["level"] += 1
+            claims["profile_consent"]["sha256"] = digest(
+                json.dumps(data, sort_keys=True, separators=(",", ":"))
+            )
+
+        self.live.receipt_mutator = change
+        self.assertEqual(
+            await self.send("named", code=self.named_input), "outcome_unknown"
+        )
+        self.assertEqual(
+            await self.send("named", code=self.named_input), "outcome_unknown"
+        )
+        self.assertEqual(self.issued, 1)
+
+    async def test_named_session_rejects_unauthorized_fields_and_changed_owner(self):
+        await self.setup_issuer(ticket=True, disclose=True)
+        policy = self.policy.delivery.exchange_profile
+        for changes in (
+            dict(subject="other"),
+            dict(alias="changed"),
+            dict(extra=3),
+            dict(links=[dict(label="fixture", extra="value")]),
+            dict(level=True),
+        ):
+            data = {**self.private, **changes}
+            grant = dict(
+                inputs=[self.named_input],
+                alias=self.alias,
+                sha256=digest(json.dumps(data, sort_keys=True, separators=(",", ":"))),
+            )
+            claims = dict(
+                sub=self.account,
+                profile_consent=grant,
+                exchange_inputs=dict(session=[], cookie=[]),
+            )
+            with self.assertRaises(ValueError):
+                policy.result(
+                    dict(
+                        code=0,
+                        fields=[
+                            dict(purpose="session", version=2, reference=self.session)
+                        ],
+                        account_alias=self.alias,
+                        profile_id="owner",
+                        profile=data,
+                    ),
+                    claims,
+                )
+        claims["exchange_inputs"]["cookie"] = [self.named_input]
+        with self.assertRaises(ValueError):
+            policy.consent(claims)
 
     async def test_ticket_session_version_and_preapproved_cookie_selector(self):
         await self.setup_issuer(legacy=True, ticket=True)

@@ -484,8 +484,10 @@ class PlayerReadPolicy:
                 grant.principal_id, self.module_id, self.field, ref.operation_id
             ),
         )
-        if getattr(self.delivery, "exchange_fields", None) is not None or getattr(
-            self.delivery, "device_enrollment", False
+        if (
+            getattr(self.delivery, "exchange_profile", None) is not None
+            or getattr(self.delivery, "exchange_fields", None) is not None
+            or getattr(self.delivery, "device_enrollment", False)
         ):
             from .player_fields import MAX_SIGNED_RECEIPT_BYTES
 
