@@ -43,18 +43,19 @@ from ygl_test_subject.core.ports import (
     SubscriptionGateBinding,
     UniqueConstraintViolation,
 )
-from ygl_test_subject.infrastructure.sqlite import repositories_subscriptions
+from ygl_test_subject.infrastructure.sqlite import schedule as schedule_store
+from ygl_test_subject.infrastructure.sqlite import sub_rows
+from ygl_test_subject.infrastructure.sqlite.config import (
+    SQLiteConfigRepository,
+)
 from ygl_test_subject.infrastructure.sqlite.database import (
     SQLiteDatabase,
     SQLiteUnitOfWork,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
-    SQLiteConfigRepository,
-)
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteDigestWindowRepository,
-    SQLiteSchedulerRepository,
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.digest import SQLiteDigestWindowRepository
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
+from ygl_test_subject.infrastructure.sqlite.subscriptions import (
     SQLiteSubscriptionJobRepository,
     SQLiteSubscriptionLifecycleRepository,
     SQLiteSubscriptionStore,
@@ -106,9 +107,7 @@ class _RepositoryClock(datetime, metaclass=_RepositoryClockMeta):
 
 class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        repository_clock = patch.object(
-            repositories_subscriptions, "datetime", _RepositoryClock
-        )
+        repository_clock = patch.object(schedule_store, "datetime", _RepositoryClock)
         repository_clock.start()
         self.addCleanup(repository_clock.stop)
         self.temp = tempfile.TemporaryDirectory()
@@ -136,6 +135,25 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         await initialize_subscription_gate_fixture(
             self.db, self.bindings, self.now - timedelta(days=2)
         )
+
+    async def test_empty_digest_recovery_only_writes_during_restart(self):
+        with patch.object(
+            self.db.executor, "run_transaction", wraps=self.db.executor.run_transaction
+        ) as write:
+            self.assertEqual(
+                await self.windows.recover_expired_envelope_claims(
+                    before=self.now, recovered_at=self.now
+                ),
+                (),
+            )
+            write.assert_not_awaited()
+            self.assertEqual(
+                await self.windows.recover_expired_envelope_claims(
+                    before=self.now, recovered_at=self.now, restart=True
+                ),
+                (),
+            )
+            write.assert_awaited_once()
 
     async def test_gate_projection_is_one_read_transaction_without_private_or_write_access(
         self,
@@ -599,7 +617,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def _stored_job_schedule(self, key: CollectionKey):
-        identity = repositories_subscriptions._job_key(key)
+        identity = sub_rows.job_key(key)
 
         def _read(unit):
             row = unit.execute(
@@ -1621,7 +1639,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
             discover_migrations,
         )
 
-        directory = Path(repositories_subscriptions.__file__).parent / "migrations"
+        directory = Path(sub_rows.__file__).parents[2] / "sql"
         migrations = discover_migrations(directory)
         path = self.root / "legacy.sqlite3"
         db = sqlite3.connect(path)
@@ -1672,8 +1690,8 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         )
 
         record = self._record()
-        job = repositories_subscriptions._job_key(record.collection_key)
-        encode = repositories_subscriptions._dump
+        job = sub_rows.job_key(record.collection_key)
+        encode = sub_rows.dump_row
         prior = self._observation(identity="legacy")
         prior_cursor = ObservationCursor("legacy", 1, prior.completeness, ())
 
@@ -1700,16 +1718,12 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
         legacy.row_factory = sqlite3.Row
         try:
             legacy.execute("PRAGMA foreign_keys=ON")
-            migrations = discover_migrations(
-                Path(repositories_subscriptions.__file__).parent / "migrations"
-            )
+            migrations = discover_migrations(Path(sub_rows.__file__).parents[2] / "sql")
             MigrationRunner(
                 legacy, migrations=[item for item in migrations if item.version <= 250]
             ).apply()
-            repositories_subscriptions._put_job(
-                legacy, record.collection_key, self._run()
-            )
-            repositories_subscriptions._record_row(legacy, record)
+            sub_rows.put_job(legacy, record.collection_key, self._run())
+            sub_rows.record_row(legacy, record)
             legacy.execute(
                 "INSERT INTO b04_subscription_jobs VALUES (?,?,1,1,30,1)",
                 (record.subscription_id, job),
@@ -4242,12 +4256,11 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
                 await self._lease(), ObservationEvaluationCommit(obs, (change,))
             )
         )
-        expected_key = repositories_subscriptions._dump(
+        expected_key = sub_rows.dump_row(
             (record.module_id, event.recipient, event.event_key)
         )
         migration = (
-            Path(__file__).resolve().parents[2]
-            / "infrastructure/sqlite/migrations/0190_public_event_identity.sql"
+            Path(__file__).resolve().parents[2] / "sql/0190_public_event_identity.sql"
         ).read_text(encoding="utf-8")
 
         def backfill(unit):
@@ -4288,7 +4301,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
                         None,
                         None,
                         "active",
-                        repositories_subscriptions._dump(candidate),
+                        sub_rows.dump_row(candidate),
                     ),
                 )
 
@@ -4728,7 +4741,7 @@ class B04SubscriptionRepositoryTests(unittest.IsolatedAsyncioTestCase):
 
 
 def json_load(value: str):
-    from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import _load
+    from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
 
     return _load(value)
 

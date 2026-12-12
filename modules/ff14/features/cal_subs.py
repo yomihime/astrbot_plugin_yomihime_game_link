@@ -10,7 +10,6 @@ from ....yomihime_game_link_sdk.display import DisplayDocument, Privacy, TextBlo
 from ....yomihime_game_link_sdk.results import (
     CapabilityResult,
     ErrorCode,
-    ErrorDetail,
     ResultStatus,
 )
 from ....yomihime_game_link_sdk.services import ModuleServices
@@ -20,8 +19,8 @@ from ....yomihime_game_link_sdk.subscriptions import (
     SubscriptionView,
 )
 from ..config import FF14ConfigSnapshot
-from .calendar import normalize_region
-from .calendar_evaluator import (
+from ..result import error_result
+from .cal_eval import (
     DEFAULT_LOCAL_TIME,
     DEFAULT_TIMEZONE,
     FILTER_KIND,
@@ -29,6 +28,7 @@ from .calendar_evaluator import (
     load_timezone,
     parse_local_time,
 )
+from .calendar import normalize_region
 
 _ACTIONS = frozenset(("subscribe", "list", "update", "cancel"))
 _ID_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -370,11 +370,8 @@ def _operation_error() -> CapabilityResult:
 
 
 def _error(code: ErrorCode, message: str) -> CapabilityResult:
-    return CapabilityResult(
-        result_id="ff14-calendar-subscription-error",
-        status=ResultStatus.ERROR,
-        privacy=Privacy.PRIVATE,
-        error=ErrorDetail(code, message),
+    return error_result(
+        "ff14-calendar-subscription-error", code, message, privacy=Privacy.PRIVATE
     )
 
 

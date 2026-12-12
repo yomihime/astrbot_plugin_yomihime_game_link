@@ -19,11 +19,11 @@ from ygl_test_subject.core.contracts.administration import (
 )
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.registry import Registry
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     AdminCredentialStatus,
     SQLiteAdminCredentialRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.scripts.admin_credentials import (
     LocalMaintenanceAuthorizationError,
     _parser,

@@ -13,12 +13,12 @@ from ygl_test_subject.core.contracts.validation_boundary import validate_contrac
 from ygl_test_subject.core.ports import SecretCompensationState, SecretOwner
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
+from ygl_test_subject.infrastructure.sqlite.assets import (
+    SQLiteResourceRepository,
+)
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.infrastructure.sqlite.executor import SQLiteExecutorClosedError
 from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
-from ygl_test_subject.infrastructure.sqlite.repositories_cache_resources import (
-    SQLiteResourceRepository,
-)
 from ygl_test_subject.services.b04_runtime import (
     B04Repositories,
     SQLiteResourceVisibilityProbe,

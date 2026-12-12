@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from ...utils.paths import utf16_units
+
 # Documented Win32 constants.
 FILE_LIST_DIRECTORY = 0x0001
 FILE_READ_DATA = 0x0001
@@ -324,7 +326,7 @@ def _parse_root(root: str | os.PathLike[str]) -> _PathSpec:
         raise WindowsScanError("root_unavailable") from None
     if (
         type(raw) is not str
-        or len(raw.encode("utf-16-le", "surrogatepass")) // 2 > MAX_WINDOWS_PATH_UNITS
+        or utf16_units(raw, errors="surrogatepass") > MAX_WINDOWS_PATH_UNITS
     ):
         raise WindowsScanError("unsupported_environment")
     match = re.fullmatch(r"([A-Za-z]):\\(.*)", raw, flags=re.DOTALL)

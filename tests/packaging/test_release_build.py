@@ -301,7 +301,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 *MAINTENANCE_HELPER_FILES,
                 *PAGE_FILES,
                 "extensions/disk_manifest.py",
-                "infrastructure/sqlite/migrations/0000_schema_migrations.sql",
+                "sql/0000_schema_migrations.sql",
                 "modules/ff14/__init__.py",
                 "modules/ff14/module.py",
                 "modules/ff14/config.py",

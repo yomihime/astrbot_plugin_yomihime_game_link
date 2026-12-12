@@ -650,7 +650,7 @@ class IndependentPackageRuntime:
         self._replacement_tasks = set()
         self._cancelled_replacements = set()
         from ..bootstrap.loader import FEATURES
-        from ..infrastructure.sqlite.repositories_extension_policy import (
+        from ..infrastructure.sqlite.ext_policy import (
             ExtensionPolicyRepository,
         )
         from .extension_discovery import ExtensionDiscovery
@@ -667,6 +667,7 @@ class IndependentPackageRuntime:
         self.packages, self.operations, self._locks = {}, {}, {}
         self._closed = False
         self._reconcile_task = None
+        self._reconcile_pending = False
         self._prepared = {}
         self._retired_prepared = {}
         self._failed_candidate_cleanup = False
@@ -980,7 +981,7 @@ class IndependentPackageRuntime:
             parse_package_manifest,
             parse_plugin_descriptor,
         )
-        from ..infrastructure.sqlite.repositories_extension_policy import (
+        from ..infrastructure.sqlite.ext_policy import (
             assert_execution_policy,
         )
         from .extension_permissions import permission_snapshot
@@ -1350,7 +1351,7 @@ class IndependentPackageRuntime:
 
     async def _replace_serial(self, installation):
         from ..extensions.hot_update_protocol import check_data_compatibility
-        from ..infrastructure.sqlite.runtime_ownership import RuntimeOwnership
+        from ..infrastructure.sqlite.ownership import RuntimeOwnership
         from .extension_runtime import _CandidatePackage
 
         lock = self._locks.setdefault(installation.package_id, asyncio.Lock())
@@ -1496,7 +1497,7 @@ class IndependentPackageRuntime:
                     yield
 
             def commit(unit):
-                from ..infrastructure.sqlite.repositories_extension_policy import (
+                from ..infrastructure.sqlite.ext_policy import (
                     advance_release_head,
                     assert_execution_policy,
                     check_package_owner,
@@ -1823,10 +1824,20 @@ class IndependentPackageRuntime:
     def schedule_reconcile(self):
         if self._closed:
             return
+        self._reconcile_pending = True
         if self._reconcile_task is None or self._reconcile_task.done():
             self._reconcile_task = asyncio.create_task(
-                self.reconcile(), name="ygl-discovery-reconcile"
+                self._run_reconcile(), name="ygl-discovery-reconcile"
             )
+
+    async def _run_reconcile(self):
+        while self._reconcile_pending and not self._closed:
+            self._reconcile_pending = False
+            try:
+                await self.reconcile()
+            except Exception:
+                if not self._reconcile_pending or self._closed:
+                    raise
 
     async def reconcile(self):
         import hashlib

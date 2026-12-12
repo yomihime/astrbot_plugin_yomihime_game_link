@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from ygl_test_subject.adapters.astrbot.subscription_commentary import (
+from ygl_test_subject.adapters.astrbot.commentary import (
     AstrBotSubscriptionCommentary,
 )
 

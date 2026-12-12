@@ -39,8 +39,8 @@ from ..extensions.discovery import DiscoveredPackage
 from ..extensions.loader import ExtensionCandidate
 from ..infrastructure.managed_key_manager import ManagedKeyConflict, ManagedKeyManager
 from ..infrastructure.secret_store import SQLiteSecretStore
+from ..infrastructure.sqlite.config import SQLiteConfigRepository
 from ..infrastructure.sqlite.database import SQLiteDatabase
-from ..infrastructure.sqlite.repositories_config import SQLiteConfigRepository
 from ..yomihime_game_link_sdk.contexts import InvocationView
 from ..yomihime_game_link_sdk.declarations import (
     ConfigUpdateMode,
@@ -445,7 +445,7 @@ class AdminOperationsService(AdminOperations):
 
     @_tracked_admin_request
     async def storage_migration_plan(self, *, authorization):
-        from ..infrastructure.private_storage_migration import plan_storage_migration
+        from ..infrastructure.store_migrate import plan_storage_migration
 
         grant = await self.authorization.authorize(
             AdminOperation.READ_CONFIG,

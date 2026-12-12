@@ -20,13 +20,11 @@ from ygl_test_subject.core.contracts.subscriptions import (
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.contracts.version import CONTRACT_VERSION
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteDigestWindowRepository,
-    SQLiteSubscriptionStore,
-    _dump,
-    _load,
-)
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.digest import SQLiteDigestWindowRepository
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
+from ygl_test_subject.infrastructure.sqlite.subscriptions import SQLiteSubscriptionStore
 from ygl_test_subject.presentation.rendering import (
     GenericDisplayRenderer,
     RenderingBounds,

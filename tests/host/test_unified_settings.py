@@ -10,6 +10,7 @@ from ygl_test_subject.adapters.astrbot.web_public import (
     HostPublicWebValidator,
     WebPublicRejected,
     invocation_envelope,
+    page_invocation,
 )
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
@@ -21,6 +22,27 @@ from tests.host import test_admin_pages as admin_fixture
 
 
 class GenericEnvelopeTests(unittest.TestCase):
+    def test_dashboard_uses_same_inner_budget_without_decoding_twice(self):
+        data = {
+            "owner": "a/b",
+            "page": "p",
+            "capability_id": "c",
+            "parameters": {"q": "字"},
+        }
+        size = len(json.dumps(data).encode())
+        data["parameters"]["q"] += "a" * (4096 - size)
+        expected = invocation_envelope(json.dumps(data).encode())
+        with patch("json.loads", side_effect=AssertionError("already decoded")):
+            self.assertEqual(
+                page_invocation({**data, "page_session": "proof"}), expected
+            )
+        data["parameters"]["q"] += "a"
+        with self.assertRaises(WebPublicRejected):
+            page_invocation(data)
+        data["parameters"]["q"] = [0] * 512
+        with self.assertRaises(WebPublicRejected):
+            page_invocation(data)
+
     def test_closed_bounded_envelope_and_same_local_page_are_owner_isolated(self):
         payload = {
             "owner": "example/demo",

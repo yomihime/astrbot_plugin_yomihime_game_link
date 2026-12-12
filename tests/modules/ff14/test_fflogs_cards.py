@@ -18,6 +18,7 @@ from ygl_test_subject.modules.ff14.features.fflogs import (
     FFLogsCharacterLookup,
     _bounded_catalog_targets,
     _catalog_diagnostic,
+    _character_result,
 )
 from ygl_test_subject.modules.ff14.features.fflogs_cards import (
     CATALOG_LIMITATION,
@@ -550,17 +551,25 @@ class FFLogsCardTests(unittest.TestCase):
 
     def test_display_budget_keeps_categories_and_reports_omitted_rows(self):
         base = character()
-        row = base.rankings[0]
+        row = replace(base.rankings[0], spec="Scholar")
+        ultimate = tuple(
+            replace(row, encounter_name=f"U{index:02}") for index in range(1, 41)
+        )
+        savage = tuple(
+            replace(row, encounter_name=f"S{index:02}") for index in range(1, 5)
+        )
         groups = (
             CharacterRankingGroup(
-                1, "Ultimate source", 3, -1, "ultimate", "E", (row,) * 40
+                1, "Ultimate source", 3, -1, "ultimate", "E", ultimate
             ),
-            CharacterRankingGroup(2, "Savage source", 3, -1, "savage", "E", (row,) * 4),
+            CharacterRankingGroup(2, "Savage source", 3, -1, "savage", "E", savage),
         )
-        record = replace(base, groups=groups, rankings=(row,) * 44)
-        card = character_card(
-            record, realm="cn", host="cn.fflogs.com", limit=40, explicit_selection=False
+        record = replace(base, groups=groups, rankings=ultimate + savage)
+        result = _character_result(
+            record, "https://cn.fflogs.com", "CN", "rdps", None, "cn"
         )
+        document = result.document
+        card = document.card
         sections = [block for block in card.blocks if isinstance(block, cards.Section)]
         counts = [
             sum(
@@ -571,11 +580,38 @@ class FFLogsCardTests(unittest.TestCase):
             for section in sections
         ]
         self.assertEqual(counts, [39, 1])
+        visible = tuple(row.encounter_name for row in ultimate[:39] + savage[:1])
+        table_rows = tuple(row for section in sections for row in section_rows(section))
+        self.assertEqual(tuple(row[0] for row in table_rows), visible)
+        self.assertTrue(all(row[1] == "学者" for row in table_rows))
+        text_rows = [
+            line
+            for block in document.ordered_blocks
+            for line in getattr(block, "text", "").splitlines()
+            if line.startswith(("U", "S"))
+        ]
+        self.assertEqual(tuple(line.split(" · ")[0] for line in text_rows), visible)
+        self.assertTrue(all("职业：学者" in line for line in text_rows))
         self.assertIn("部分记录未展示", card.subtitle)
         one = character_card(
             record, realm="cn", host="cn.fflogs.com", limit=1, explicit_selection=False
         )
         self.assertIn("未展示", one.blocks[1].blocks[0].content)
+
+    def test_explicit_single_row_fallback_keeps_the_card_job(self):
+        base = character()
+        record = replace(base, rankings=(replace(base.rankings[0], spec="Scholar"),))
+        result = _character_result(
+            record, "https://cn.fflogs.com", "CN", "rdps", (1, 1, -1), "cn"
+        )
+        (card_row,) = section_rows(result.document.card.blocks[0])
+        self.assertEqual(card_row[1], "学者")
+        self.assertTrue(
+            any(
+                f"{card_row[0]} · 职业：{card_row[1]}" in getattr(block, "text", "")
+                for block in result.document.ordered_blocks
+            )
+        )
 
     def test_display_format_and_localized_job_never_replace_source_facts(self):
         from types import SimpleNamespace

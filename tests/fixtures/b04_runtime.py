@@ -33,14 +33,14 @@ from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.files import LocalSafeFileStore
 from ygl_test_subject.infrastructure.http import HttpTransport, TransportRequest
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_output import (
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.output import (
     SQLiteRootOutputRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
 from ygl_test_subject.presentation.rendering import (
     GenericDisplayRenderer,
     RenderingBounds,
@@ -191,8 +191,8 @@ async def replace_subscription_gate_fixture(database, bindings, module_id, value
 
 async def create_subscription_event_fixture(repository, bindings, event):
     """Explicitly stamp only a newly created synthetic test event; never heal history."""
-    from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-        _read_subscription_fence,
+    from ygl_test_subject.infrastructure.sqlite.sub_rows import (
+        read_subscription_fence as _read_subscription_fence,
     )
 
     existing = await repository.current_event(
@@ -210,9 +210,7 @@ async def create_subscription_event_fixture(repository, bindings, event):
             "SELECT record_json FROM b04_subscriptions WHERE subscription_id=?",
             (event.subscription_id,),
         ).fetchone()
-        from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-            _load,
-        )
+        from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
 
         record = _load(row[0])
         fence = _read_subscription_fence(unit, bindings.get(record.module_id))
@@ -240,9 +238,7 @@ async def create_subscription_event_fixture(repository, bindings, event):
 
 async def create_digest_envelope_fixture(repository, bindings, envelope):
     """Materialize synthetic member events before their immutable test associations."""
-    from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-        SQLiteDeliveryRepository,
-    )
+    from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
 
     events = SQLiteDeliveryRepository(
         repository.database, subscription_gate_bindings=bindings

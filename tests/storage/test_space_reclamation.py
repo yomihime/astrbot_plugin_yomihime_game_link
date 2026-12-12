@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ygl_test_subject.bootstrap.coordinator import CoordinatorKernelV1
-from ygl_test_subject.infrastructure.sqlite import space_reclamation
+from ygl_test_subject.infrastructure.sqlite import reclaim as space_reclamation
 from ygl_test_subject.infrastructure.sqlite.database import (
     SQLiteDatabase,
     SQLiteUnitOfWork,

@@ -6,7 +6,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from ygl_test_subject.infrastructure.sqlite import delivery_history
+from ygl_test_subject.infrastructure.sqlite import history as delivery_history
 
 
 class DeliveryHistoryUpgradeTests(unittest.TestCase):
@@ -14,11 +14,7 @@ class DeliveryHistoryUpgradeTests(unittest.TestCase):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
         db.execute("PRAGMA foreign_keys=ON")
-        migrations = sorted(
-            (
-                Path(__file__).resolve().parents[2] / "infrastructure/sqlite/migrations"
-            ).glob("*.sql")
-        )
+        migrations = sorted((Path(__file__).resolve().parents[2] / "sql").glob("*.sql"))
         for path in migrations:
             if path.name[:4] < "0300":
                 db.executescript(path.read_text(encoding="utf-8"))

@@ -17,8 +17,8 @@ from ...core.contracts.administration import (
 )
 from ...core.contracts.storage import validate_module_id
 from ...core.ports import RevisionConflict
+from .admin_creds import assert_generation_current
 from .database import SQLiteDatabase, SQLiteUnitOfWork
-from .repositories_admin_credentials import assert_generation_current
 
 
 class RuntimeJournalPhase(StrEnum):

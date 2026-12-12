@@ -27,10 +27,10 @@ from ygl_test_subject.infrastructure.secret_store import (
     SecretStoreUnavailable,
     SQLiteSecretStore,
 )
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_auth import (
+from ygl_test_subject.infrastructure.sqlite.auth import (
     SQLiteAuthRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.authorization import (
     AuthorizationConflict,
     AuthorizationService,

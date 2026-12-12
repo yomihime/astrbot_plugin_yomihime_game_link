@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 from secrets import token_urlsafe
 
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     AdminCredentialStateError,
     AdminCredentialStatus,
     SQLiteAdminCredentialRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.admin_authorization import _digest
 
 

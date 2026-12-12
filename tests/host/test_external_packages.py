@@ -22,7 +22,7 @@ from ygl_test_subject.adapters.astrbot.web_public import WebPublicRejected
 from ygl_test_subject.core.contracts.administration import AdminOperation
 from ygl_test_subject.extensions.static_page_projection import StaticPageProjection
 from ygl_test_subject.infrastructure.private_storage import resolve_private_storage
-from ygl_test_subject.infrastructure.windows.private_storage import (
+from ygl_test_subject.infrastructure.windows.private import (
     create_private_directory,
     identity_private_base,
 )

@@ -22,6 +22,46 @@ def install(root, payload, kind):
 
 
 class InstalledReleaseTests(unittest.TestCase):
+    def test_legacy_and_flat_sql_are_exclusive_and_keep_the_same_history(self):
+        import sqlite3
+        from contextlib import closing
+        from types import SimpleNamespace
+
+        from ygl_test_subject.infrastructure.sqlite.migrations import (
+            DEFAULT_MIGRATIONS,
+            MigrationDiscoveryError,
+            MigrationRunner,
+            installed_migrations,
+        )
+
+        sql = {p.name: p.read_bytes() for p in DEFAULT_MIGRATIONS.glob("*.sql")}
+        self.assertGreaterEqual(len(sql), 32)
+
+        def source(*prefixes):
+            files = {
+                prefix + "/" + name: raw
+                for prefix in prefixes
+                for name, raw in sql.items()
+            }
+            return SimpleNamespace(
+                inventory=files,
+                resource_root=Path("."),
+                read_resource=files.__getitem__,
+            )
+
+        old = "infrastructure/sqlite/migrations"
+        with self.assertRaises(MigrationDiscoveryError):
+            installed_migrations(source(old, "sql"))
+        with closing(sqlite3.connect(":memory:")) as db:
+            MigrationRunner(db, migrations=installed_migrations(source(old))).apply()
+            trace = []
+            before = db.total_changes
+            db.set_trace_callback(trace.append)
+            MigrationRunner(db, migrations=installed_migrations(source("sql"))).apply()
+            self.assertEqual(db.total_changes, before)
+            self.assertFalse(any("schema_migrations WHERE version" in q for q in trace))
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone(), ("ok",))
+
     def test_installed_builtin_sql_and_declared_pages_use_only_the_current_release(
         self,
     ):
@@ -50,10 +90,7 @@ class InstalledReleaseTests(unittest.TestCase):
             migrations = importlib.import_module(
                 namespace + ".infrastructure.sqlite.migrations"
             )
-            path = (
-                release.resource_root
-                / "infrastructure/sqlite/migrations/9999_unlisted.sql"
-            )
+            path = release.resource_root / "sql/9999_unlisted.sql"
             path.write_bytes(b"SELECT 1;")
             self.assertNotIn(
                 9999, {row.version for row in migrations.installed_migrations(release)}

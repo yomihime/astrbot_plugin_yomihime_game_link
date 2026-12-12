@@ -14,7 +14,8 @@ from ....yomihime_game_link_sdk import cards
 from ..presentation import ff14_card
 from .fflogs_catalog import partition_version
 from .fflogs_jobs import JobLanguage, job_display
-from .fflogs_models import OutputMetadata, PublicCharacter
+from .fflogs_models import HISTORY_INCOMPLETE, OutputMetadata, PublicCharacter
+from .fflogs_rows import SelectedRows, select_groups
 
 CATALOG_LIMITATION = (
     "FFLogs 目录不足以核验完整范围；本次仅展示来源返回的副本成绩，"
@@ -24,7 +25,6 @@ PROVIDER_CATALOG_SCOPE = (
     "绝境战为已查询来源返回的最高百分位；零式按来源默认副本所属资料片及八人目录，"
     "各地区开放状态需另行确认。"
 )
-HISTORY_INCOMPLETE = "历史成绩未查全，可能遗漏旧版本记录"
 DETAIL_LIMITATION = (
     "过本次数为当前筛选范围的公开记录下限；最高数值与最佳百分位可能来自不同记录。"
 )
@@ -186,6 +186,7 @@ def character_card(
     explicit_selection: bool,
     metadata: OutputMetadata | None = None,
     job_language: JobLanguage = "zh",
+    selected: SelectedRows | None = None,
 ) -> cards.Document:
     """Map real returned rows without manufacturing missing catalog entries."""
     metric = {"rdps": "rDPS", "ndps": "nDPS", "cdps": "cDPS"}[character.metric]
@@ -195,21 +196,13 @@ def character_card(
         else "FFLogs 默认副本、难度和分区"
     )
     sections = []
-    displayed_count = 0
+    if selected is None:
+        selected = select_groups(character, limit)
     catalog_layout = bool(character.groups or character.catalog_evaluated)
     if catalog_layout:
-        present = tuple(
-            category
-            for category in ("ultimate", "savage")
-            if any(
-                group.category == category and group.rankings
-                for group in character.groups
-            )
-        )
-        remaining = limit
         for category, title in (("ultimate", "绝境战"), ("savage", "零式")):
             groups = tuple(
-                group for group in character.groups if group.category == category
+                group for group in selected.groups if group.category == category
             )
             if not groups:
                 sections.append(
@@ -220,16 +213,10 @@ def character_card(
                     )
                 )
                 continue
-            # Reserve one row for each later category when the budget permits.
-            reserve = int(category == "ultimate" and "savage" in present)
-            available = max(0, remaining - reserve) if remaining > 1 else remaining
             blocks = []
             ultimate_rows = []
             for group in groups:
-                rows = group.rankings[:available]
-                available -= len(rows)
-                remaining -= len(rows)
-                displayed_count += len(rows)
+                rows = group.rankings
                 if not rows:
                     continue
                 if category == "savage":
@@ -268,8 +255,7 @@ def character_card(
                 )
             )
     else:
-        rows = character.rankings[:limit]
-        displayed_count = len(rows)
+        rows = selected.rows
         content = (
             (_ranking_table(rows, metric, job_language),)
             if rows
@@ -284,10 +270,10 @@ def character_card(
             )
         )
     subtitle = f"最终幻想 XIV · FFLogs · {'CN' if realm == 'cn' else 'Global'}"
-    notices = _card_notices(character, limit, displayed_count, catalog_layout)
+    notices = _card_notices(character, selected, catalog_layout)
     if catalog_layout:
         subtitle = " · ".join((subtitle, *notices))
-        caption = f"版本对应最佳 {metric} 百分位。" if displayed_count else ""
+        caption = f"版本对应最佳 {metric} 百分位。" if selected.rows else ""
     else:
         domain = "cn.fflogs.com" if realm == "cn" else "www.fflogs.com"
         caption = "\n".join(
@@ -311,10 +297,10 @@ def character_card(
     return _single_line_layout(document, catalog_layout=catalog_layout)
 
 
-def _card_notices(character, limit, displayed_count, catalog_layout):
+def _card_notices(character, selected, catalog_layout):
     notes = []
     # Inspect the actual displayed table strings; plain text keeps '*' literal.
-    displayed = displayed_rankings(character, limit)
+    displayed = selected.rows
     if catalog_layout and any(record_version(row).startswith("*") for row in displayed):
         notes.append("* 非标准阵容")
     if any(row.query_state == "excluded_echo" for row in displayed):
@@ -340,33 +326,9 @@ def _card_notices(character, limit, displayed_count, catalog_layout):
         notes.append("部分记录未取得")
     if not catalog_layout:
         notes.append(CATALOG_LIMITATION)
-    if len(character.rankings) > displayed_count:
+    if selected.omitted:
         notes.append("部分记录未展示")
     return notes
-
-
-def displayed_rankings(character, limit):
-    """Same category reservation and order as the actual card tables."""
-    if not (character.groups or character.catalog_evaluated):
-        return character.rankings[:limit]
-    remaining, rows = limit, []
-    savage_present = any(
-        group.category == "savage" and group.rankings for group in character.groups
-    )
-    for category in ("ultimate", "savage"):
-        available = (
-            max(0, remaining - int(category == "ultimate" and savage_present))
-            if remaining > 1
-            else remaining
-        )
-        for group in character.groups:
-            if group.category != category:
-                continue
-            values = group.rankings[:available]
-            rows.extend(values)
-            available -= len(values)
-            remaining -= len(values)
-    return tuple(rows)
 
 
 def _single_line_layout(document, *, catalog_layout):

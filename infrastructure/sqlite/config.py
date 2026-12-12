@@ -51,8 +51,8 @@ from ...yomihime_game_link_sdk.storage import (
     SecretRef,
     VersionedRecord,
 )
+from .admin_creds import assert_generation_current
 from .database import SQLiteDatabase, SQLiteUnitOfWork
-from .repositories_admin_credentials import assert_generation_current
 
 
 def _database(value: SQLiteDatabase | str | Path) -> SQLiteDatabase:

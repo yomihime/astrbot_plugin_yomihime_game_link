@@ -757,7 +757,7 @@ class SQLiteAuthRepository(SQLiteGrantStore, SQLiteLoginSessionRepository):
     ) -> Grant:
         """Atomically revoke a Grant and its private runtime state."""
 
-        from .repositories_grant_revocation import SQLiteGrantRevocationRepository
+        from .revoke import SQLiteGrantRevocationRepository
 
         return await SQLiteGrantRevocationRepository(
             self.database

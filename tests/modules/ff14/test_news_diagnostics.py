@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.infrastructure.sync_diagnostics import SyncDiagnostics, emit
-from ygl_test_subject.modules.ff14.features.diagnostic_declarations import (
+from ygl_test_subject.modules.ff14.features.diag_schema import (
     NEWS_FAILURE_DECLARATION,
 )
 from ygl_test_subject.modules.ff14.features.news import SOURCE, NewsCollector

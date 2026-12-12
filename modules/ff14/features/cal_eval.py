@@ -32,7 +32,7 @@ from ....yomihime_game_link_sdk.subscriptions import (
     SubscriptionView,
 )
 from ..presentation import ff14_card
-from .calendar_models import CalendarOccurrence
+from .cal_models import CalendarOccurrence
 
 SUMMARY_TYPE_ID = "ff14.calendar.daily_summary"
 FILTER_KIND = "daily_summary"

@@ -17,13 +17,11 @@ from ygl_test_subject.core.lifecycle import _ServiceLifetime
 from ygl_test_subject.core.ports import RootOutputOutcome
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.extensions.disk_manifest import ManifestError, parse_manifest
-from ygl_test_subject.infrastructure.sqlite.repositories_output import (
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.output import (
     SQLiteRootOutputRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteSubscriptionStore,
-)
+from ygl_test_subject.infrastructure.sqlite.subscriptions import SQLiteSubscriptionStore
 from ygl_test_subject.services.identity import InvocationPrincipalResolver
 from ygl_test_subject.services.output import (
     LifecycleApprovedSendScheduler,
@@ -535,10 +533,10 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
             ExtensionCandidate,
             ExtensionLoader,
         )
-        from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+        from ygl_test_subject.infrastructure.sqlite.admin_creds import (
             SQLiteAdminCredentialRepository,
         )
-        from ygl_test_subject.infrastructure.sqlite.repositories_runtime import (
+        from ygl_test_subject.infrastructure.sqlite.runtime import (
             SQLiteModuleRuntimeRepository,
         )
         from ygl_test_subject.services.admin_authorization import (
@@ -712,10 +710,10 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_source_storage_probe(self):
-        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-        from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+        from ygl_test_subject.infrastructure.sqlite.config import (
             SQLiteRecordRepository,
         )
+        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 
         snapshot = self.runtime.registry.snapshot()
         module = snapshot.module("sample/alpha")

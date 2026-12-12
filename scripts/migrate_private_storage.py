@@ -15,7 +15,7 @@ from ..infrastructure.private_storage import (
     PrivateStorageError,
     resolve_private_storage,
 )
-from ..infrastructure.private_storage_migration import plan_storage_migration
+from ..infrastructure.store_migrate import plan_storage_migration
 
 
 async def run(mode, data_root, *, private_base=None):

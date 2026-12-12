@@ -22,7 +22,7 @@ from ygl_test_subject.infrastructure.sync_diagnostics import (
     measure_stage,
     record_cache_batch_results,
 )
-from ygl_test_subject.modules.ff14.features.calendar_diagnostics import DECLARATION
+from ygl_test_subject.modules.ff14.features.cal_diag import DECLARATION
 from ygl_test_subject.services.diagnostics import (
     BoundDiagnostics,
     DiagnosticPolicy,
@@ -110,7 +110,7 @@ class CalendarDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
 
         fixture.http.fetch = blocked
         with patch(
-            "ygl_test_subject.modules.ff14.features.calendar_snapshots.SOURCE_TIMEOUT_SECONDS",
+            "ygl_test_subject.modules.ff14.features.cal_snapshots.SOURCE_TIMEOUT_SECONDS",
             0.005,
         ):
             await fixture.sync()

@@ -19,8 +19,7 @@ class SourceMigration(unittest.TestCase):
         db.row_factory = sqlite3.Row
         runner = MigrationRunner(
             db,
-            directory=Path(__file__).resolve().parents[2]
-            / "infrastructure/sqlite/migrations",
+            directory=Path(__file__).resolve().parents[2] / "sql",
         )
         before = [m for m in runner.registered if m.version <= 320]
         self.assertEqual(MigrationRunner(db, migrations=before).apply(), 320)
@@ -61,9 +60,7 @@ class SourceMigration(unittest.TestCase):
                 db.execute(sql, ("duplicate", source))
 
     def test_upgrade_from_released_and_player_histories(self):
-        directory = (
-            Path(__file__).resolve().parents[2] / "infrastructure/sqlite/migrations"
-        )
+        directory = Path(__file__).resolve().parents[2] / "sql"
         for history in ("release", "exchange-only", "player", "tampered"):
             with (
                 self.subTest(history=history),

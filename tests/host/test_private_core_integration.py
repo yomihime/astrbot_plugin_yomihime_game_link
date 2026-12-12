@@ -34,6 +34,8 @@ def runtime_files():
         "core",
         "extensions",
         "infrastructure",
+        "sql",
+        "utils",
         "modules",
         "presentation",
         "services",
@@ -553,7 +555,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_replaced_release_before_open_commit_leaves_owner_closed(self):
         installation, _ = await self.make_dlc("changed_at_commit", ordinary=True)
         ownership = importlib.import_module(
-            self.namespace + ".infrastructure.sqlite.runtime_ownership"
+            self.namespace + ".infrastructure.sqlite.ownership"
         ).RuntimeOwnership
         original = ownership.open_active
         path = installation.root / "release.json"
@@ -580,7 +582,7 @@ class PrivateCoreIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "retire_at_commit", ordinary=True, required_features=("control.retire/1",)
         )
         ownership = importlib.import_module(
-            self.namespace + ".infrastructure.sqlite.runtime_ownership"
+            self.namespace + ".infrastructure.sqlite.ownership"
         ).RuntimeOwnership
         open_active = ownership.open_active
         loop = asyncio.get_running_loop()

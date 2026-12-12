@@ -11,6 +11,12 @@ const {build}=await import('vite').catch(error=>{
 });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const frontend = resolve(root, 'pages/frontend');
+const aliasesByPath = JSON.parse(await readFile(resolve(frontend, 'src/asset-paths.json'), 'utf8'));
+const assetPath = key => aliasesByPath[key] ?? key;
+for (const name of Object.values(aliasesByPath)) {
+  if (!/^a\/[a-z0-9_-]+\/[a-z0-9_-]+\.(js|css|svg)$/.test(name)) throw Error('Invalid page alias');
+}
+if (new Set(Object.values(aliasesByPath)).size !== Object.keys(aliasesByPath).length) throw Error('Duplicate page alias');
 const invocationRoot = process.cwd();
 // Vite/Rolldown may derive minifier names from cwd; all entry points use one root.
 process.chdir(frontend);
@@ -111,10 +117,19 @@ for(const bundleRoot of bundleRoots)for(const packageName of (await readdir(reso
   const match=/^pages\/dist\/([A-Za-z0-9_-]+)\.js$/.exec(page.entry);
   if(match)entries.set(match[1],page);
  }
+ // All declared owners of a shared entry must reach the same shell runtime.
+ const runtimePath = entry => {
+   const name = 'pages/dist/' + entry + '.js';
+   const paths = new Set(manifest.modules.filter(m => m.resources.some(r => r.path === name) || entry === 'presentation-' + m.module_id)
+     .map(m => assetPath('module-assets/' + packageName + '/' + m.module_id + '/' + name))
+     .map(path => relative(dirname(resolve(shell, path)), resolve(shell, 'runtime.js')).replaceAll('\\', '/')));
+   if (paths.size !== 1) throw Error('Ambiguous module runtime path');
+   return [...paths][0];
+ };
  const bundle = (entry, cssFileName, plugins=[]) =>
   build({...common, plugins, build:{outDir:resolve(destination,'pages/dist'),emptyOutDir:false,
    lib:{entry:resolve(source,'pages/src',entry+'.ts'),formats:['es'],fileName:()=>entry+'.js',cssFileName},
-   rolldownOptions:{external:['vue','naive-ui','@game-link/ui'],output:{minify:true,paths:{'vue':'../../../../../runtime.js','naive-ui':'../../../../../runtime.js','@game-link/ui':'../../../../../runtime.js'}}},minify:true}});
+   rolldownOptions:{external:['vue','naive-ui','@game-link/ui'],output:{minify:true,paths:()=>runtimePath(entry)}},minify:true}});
  for(const [entry,page] of entries) {
   const styles=page.styles||[],style=styles.find(value=>/^pages\/dist\/[A-Za-z0-9_-]+\.css$/.test(value));
   await bundle(entry, style?style.split('/').at(-1).slice(0,-4):'styles');
@@ -182,17 +197,17 @@ for(const bundleRoot of bundleRoots)for(const packageName of (await readdir(reso
    const generatedResource=generatedPaths.has(resource.path);
    const bytes=await readFile(resolve(generatedResource?destination:source,resource.path));
    if(createHash('sha256').update(bytes).digest('hex')!==resource.sha256)throw Error('Resource hash mismatch');
-   const asset=resolve(shell,'module-assets',owner,resource.path);await mkdir(dirname(asset),{recursive:true});await writeFile(asset,bytes);
+   const asset=resolve(shell,assetPath('module-assets/'+owner+'/'+resource.path));await mkdir(dirname(asset),{recursive:true});await writeFile(asset,bytes);
   }
   for(const page of module.pages||[]) {
    const entry='module-assets/'+owner+'/'+page.entry;
-   branches.push('case '+JSON.stringify(entry)+': return import('+JSON.stringify('./'+entry)+');');
+   branches.push('case '+JSON.stringify(entry)+': return import('+JSON.stringify('./'+assetPath(entry))+');');
    for(const style of page.styles||[])stylePaths.add('module-assets/'+owner+'/'+style);
   }
   const [presentationEntry, presentationStyle] = presentations.get(module.module_id) || [];
   if (presentationEntry) {
    const entry = 'module-assets/'+owner+'/'+presentationEntry;
-   presentationBranches.push('case '+JSON.stringify(entry)+': return import('+JSON.stringify('./'+entry)+');');
+   presentationBranches.push('case '+JSON.stringify(entry)+': return import('+JSON.stringify('./'+assetPath(entry))+');');
    if (presentationStyle) stylePaths.add('module-assets/'+owner+'/'+presentationStyle);
   }
  }
@@ -206,12 +221,13 @@ await writeFile(resolve(shell,'module-loader.js'),"export const sharedRuntimeUrl
 const template='<template id="module-style-assets"></template>';
 let index=await readFile(resolve(frontend,'src/index.html'),'utf8');
 if(index.split(template).length!==2)throw Error('Expected one inert module style template');
-const styles=[...stylePaths].sort().map(path=>'<link rel="stylesheet" data-resource="'+path+'" href="./'+path+'">').join('');
+const styles=[...stylePaths].sort().map(path=>'<link rel="stylesheet" data-resource="'+path+'" href="./'+assetPath(path)+'">').join('');
 index=index.replace(template,'<template id="module-style-assets">'+styles+'</template>').replace('<html ','<html data-page-name="00-game-link" ');
 await writeFile(resolve(shell,'index.html'),index);
 await mkdir(resolve(shell, 'licenses'), {recursive: true});
 const notices = ['Third-party notices for the production shell and shared Vue / Naive UI runtime.\nSources are locked in pages/frontend/package-lock.json.\n'];
 const licenseFiles=[];
+const licenseNames=JSON.parse(await readFile(resolve(frontend,'license-paths.json'),'utf8'));
 for (const name of [...runtimePackages].sort()) {
   const directory=resolve(frontend,'node_modules',name), metadata=JSON.parse(await readFile(resolve(directory,'package.json'),'utf8'));
   const files=(await readdir(directory)).filter(file=>/^(?:licen[sc]e|copying|notice)(?:\.|$)/i.test(file));
@@ -220,7 +236,9 @@ for (const name of [...runtimePackages].sort()) {
   else if (name==='css-render' || name.startsWith('@css-render/')) content+='\n'+await readFile(resolve(frontend,'legal/css-render.txt'),'utf8');
   else if (name==='vdirs') content+='\n'+await readFile(resolve(frontend,'legal/vdirs.txt'),'utf8');
   else throw Error(`Missing license text for ${name}`);
-  const file=name.replaceAll('/','_')+'.txt'; await writeFile(resolve(shell,'licenses',file),content); licenseFiles.push(`licenses/${file}`); notices.push(content);
+  const file=licenseNames[name] ?? name.replaceAll('/','_')+'.txt';
+  if (!/^[@a-z0-9_.-]+\.txt$/.test(file) || licenseFiles.includes('licenses/'+file)) throw Error('Invalid notice path');
+  await writeFile(resolve(shell,'licenses',file),content); licenseFiles.push(`licenses/${file}`); notices.push(content);
 }
 await writeFile(resolve(shell,'THIRD_PARTY_NOTICES.txt'),notices.join('\n\n--------------------\n\n'));
 const auditDir=resolve(stageRoot,'.build/frontend'); await mkdir(auditDir,{recursive:true});

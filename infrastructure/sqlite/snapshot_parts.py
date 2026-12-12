@@ -6,13 +6,10 @@ import hashlib
 import re
 from collections.abc import Mapping
 
-from ...modules.snapshot_formats import record_array
-
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
 
-def pack_payload(unit, key, job_key, snapshot_id, payload, encode):
-    layout = record_array(key)
+def pack_payload(unit, layout, job_key, snapshot_id, payload, encode):
     if layout is None:
         return payload
     records = payload.get(layout.field)
@@ -74,8 +71,7 @@ def pack_payload(unit, key, job_key, snapshot_id, payload, encode):
     return {**payload, layout.field: inline}
 
 
-def unpack_payload(unit, key, job_key, snapshot_id, payload, decode):
-    layout = record_array(key)
+def unpack_payload(unit, layout, job_key, snapshot_id, payload, decode):
     if layout is None:
         raise ValueError("unregistered collection storage format")
     value = dict(payload)

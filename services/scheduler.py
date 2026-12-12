@@ -357,6 +357,23 @@ def _plain_json(value: object) -> object:
     return value
 
 
+def _background_digest_prefix(schedule):
+    # The receiving validator deeply freezes schedule.input_schema at registration.
+    fields = [
+        schedule.collector_id,
+        schedule.key_version,
+        schedule.source_id,
+        schedule.data_version,
+        _plain_json(schedule.input_schema),
+        schedule.minimum_interval_seconds,
+        schedule.default_interval_seconds,
+        schedule.interval_config_key,
+    ]
+    encoded = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+    # Continue the original JSON array with the freshly normalized key tokens.
+    return hashlib.sha256(encoded[:-1] + b",")
+
+
 def _key_token(key: CollectionKey) -> str:
     validate_contract(key)
     scope = key.scope
@@ -511,6 +528,8 @@ class SharedCollectionScheduler:
 
         self.collector_timeouts = freeze_execution_timeouts(collector_timeouts)
         self._background_registration_signature = None
+        self._declaration_revision = None
+        self._declaration_prefixes = {}
         self.registry = registry
         self.issuer = issuer
         self.lifecycle = lifecycle
@@ -549,7 +568,12 @@ class SharedCollectionScheduler:
             return
         jobs = []
         identities = []
-        for module in self.registry.snapshot().modules.values():
+        snapshot = self.registry.snapshot()
+        if self._declaration_revision != snapshot.revision:
+            self._declaration_prefixes = {}
+            self._declaration_revision = snapshot.revision
+        prefixes = self._declaration_prefixes
+        for module in snapshot.modules.values():
             schedules = tuple(
                 item
                 for item in module.manifest.schedules
@@ -613,33 +637,29 @@ class SharedCollectionScheduler:
                         )
                         for parameters in schedule.background_parameters
                     )
-                    if len({_key_token(key) for key in keys}) != len(keys):
+                    tokens = tuple(_key_token(key) for key in keys)
+                    if len(set(tokens)) != len(keys):
                         raise CandidateRejected(
                             "background parameters normalize to duplicate keys"
                         )
-                    declaration = [
-                        schedule.collector_id,
-                        schedule.key_version,
-                        schedule.source_id,
-                        schedule.data_version,
-                        _plain_json(schedule.input_schema),
-                        schedule.minimum_interval_seconds,
-                        schedule.default_interval_seconds,
-                        schedule.interval_config_key,
-                        [_key_token(key) for key in keys],
-                    ]
-                    digest = hashlib.sha256(
-                        json.dumps(
-                            declaration, sort_keys=True, separators=(",", ":")
-                        ).encode()
-                    ).hexdigest()
-                    for key in keys:
+                    declaration_id = (module.module_id, module.epoch, id(schedule))
+                    prefix = prefixes.get(declaration_id)
+                    if prefix is None:
+                        prefix = prefixes[declaration_id] = _background_digest_prefix(
+                            schedule
+                        )
+                    combined = prefix.copy()
+                    combined.update(
+                        json.dumps(tokens, separators=(",", ":")).encode() + b"]"
+                    )
+                    digest = combined.hexdigest()
+                    for key, token in zip(keys, tokens, strict=True):
                         candidate = DueCollectionJob(
                             key,
                             _utc_now(self.now()),
                             float(requested),
                             config.revision,
-                            _key_token(key),
+                            token,
                         )
                         cadence = self._cadence_seconds(
                             candidate, module, schedule, source

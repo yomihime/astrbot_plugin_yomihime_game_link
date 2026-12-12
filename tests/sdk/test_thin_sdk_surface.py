@@ -240,9 +240,7 @@ class CoreReceivingBoundaryTests(unittest.TestCase):
     def test_dynamic_storage_decoder_revalidates_nested_values(self):
         import json
 
-        from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-            _load,
-        )
+        from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
 
         for payload in (
             {

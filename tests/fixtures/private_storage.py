@@ -15,7 +15,7 @@ def fixture_private_storage(fixture_root: Path, data_root: Path):
         yield
         return
 
-    from ygl_test_subject.infrastructure.windows.private_storage import (
+    from ygl_test_subject.infrastructure.windows.private import (
         create_private_directory,
     )
 

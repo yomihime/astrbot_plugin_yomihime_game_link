@@ -89,7 +89,7 @@ class ManagedKeyFilesTests(unittest.TestCase):
             from uuid import uuid4
 
             from ygl_test_subject.infrastructure.windows.managed_key_io import _pin
-            from ygl_test_subject.infrastructure.windows.private_storage import (
+            from ygl_test_subject.infrastructure.windows.private import (
                 create_private_directory,
                 identity_private_base,
             )

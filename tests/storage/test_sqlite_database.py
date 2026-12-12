@@ -34,11 +34,7 @@ class SQLiteDatabaseTests(unittest.IsolatedAsyncioTestCase):
         migration_dir = self.root / "base-only-migrations"
         migration_dir.mkdir()
         source = (
-            Path(__file__).resolve().parents[2]
-            / "infrastructure"
-            / "sqlite"
-            / "migrations"
-            / "0000_schema_migrations.sql"
+            Path(__file__).resolve().parents[2] / "sql" / "0000_schema_migrations.sql"
         )
         shutil.copyfile(source, migration_dir / source.name)
         return migration_dir

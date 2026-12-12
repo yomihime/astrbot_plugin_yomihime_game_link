@@ -67,11 +67,11 @@ from ..infrastructure.private_storage import (
     resolve_private_storage,
 )
 from ..infrastructure.secret_codec import AESGCMSecretCodec
-from ..infrastructure.sqlite.database import SQLiteDatabase
-from ..infrastructure.sqlite.migrations import discover_migrations
-from ..infrastructure.sqlite.repositories_admin_credentials import (
+from ..infrastructure.sqlite.admin_creds import (
     AdminCredentialStatus,
 )
+from ..infrastructure.sqlite.database import SQLiteDatabase
+from ..infrastructure.sqlite.migrations import DEFAULT_MIGRATIONS, discover_migrations
 from ..presentation.rendering import GenericDisplayRenderer, RenderingBounds
 from ..services.admin_authorization import _matches
 from ..services.core_runtime import CoreRuntime, CoreRuntimeCleanupPending
@@ -213,9 +213,7 @@ def _require_existing_storage(layout: PrivateStorageLayout) -> None:
     try:
         expected = tuple(
             (migration.version, migration.name, migration.checksum)
-            for migration in discover_migrations(
-                _PLUGIN_ROOT / "infrastructure/sqlite/migrations"
-            )
+            for migration in discover_migrations(DEFAULT_MIGRATIONS)
         )
         actual = tuple(
             connection.execute(
