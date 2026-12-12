@@ -367,6 +367,8 @@ async def player_peer(
             "fixture.read",
             peer.key.public_key().public_bytes_raw(),
             client,
-            f"https://{policy.host}/delivery",
+            None
+            if getattr(policy.delivery, "role_exchange", None)
+            else f"https://{policy.host}/delivery",
         )
         yield peer

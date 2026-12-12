@@ -336,6 +336,13 @@ class PlayerReadPolicy:
                 return
             if type(self.delivery) is not PlayerDelivery:
                 raise TypeError("invalid player delivery policy")
+            if self.delivery.role_exchange and (
+                not self.role_query
+                or self.role_query.fields
+                or self.role_body
+                or self.additional_roles
+            ):
+                raise ValueError("role exchange excludes resource reads")
             if self.delivery.projection and (
                 not self.role_query
                 or (
@@ -399,7 +406,10 @@ class PlayerReadPolicy:
                 and capability.effect is not CapabilityEffect.WRITE
             )
             or (
-                getattr(self.delivery, "device_enrollment", False)
+                (
+                    getattr(self.delivery, "device_enrollment", False)
+                    or getattr(self.delivery, "role_exchange", None)
+                )
                 and capability.effect is not CapabilityEffect.WRITE
             )
             or self.source_id not in capability.required_sources
@@ -432,6 +442,8 @@ class PlayerReadPolicy:
         check_invocation=None,
         expected=None,
     ):
+        if getattr(self.delivery, "role_exchange", None):
+            raise SourceHttpError("request_rejected")
         role = self.role_at(request.path)
         role_json = role is not None and role.body is not None
         fixed_get = role_json and bool(role.body.get_flags)

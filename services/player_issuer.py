@@ -56,7 +56,10 @@ class PlayerTicketIssuer:
             not self.tls.check_hostname or self.tls.verify_mode != ssl.CERT_REQUIRED
         ):
             raise ValueError("issuer requires verified HTTPS")
-        if (self.delivery_endpoint is None) != (self.policy.delivery is None):
+        needs_server = self.policy.delivery is not None and not getattr(
+            self.policy.delivery, "role_exchange", None
+        )
+        if (self.delivery_endpoint is not None) != needs_server:
             raise ValueError("player delivery requires a configured resource server")
         if self.delivery_endpoint is not None:
             target = urlsplit(self.delivery_endpoint)
@@ -200,7 +203,10 @@ class BoundPlayerIssuer:
             if self.policy.delivery.session_path is not None:
                 granted_sessions(claims)
         if self.policy.role_query is not None and (
-            not self.policy.delivery or "role_id" in claims or "region" in claims
+            not self.policy.delivery
+            or self.policy.delivery.role_exchange
+            or "role_id" in claims
+            or "region" in claims
         ):
             self.policy.role_query.from_claims(claims)
         if getattr(self.policy.delivery, "issuer_references", False) is True:
@@ -210,7 +216,12 @@ class BoundPlayerIssuer:
         if getattr(self.policy.delivery, "exchange_path", None) is not None:
             from .player_live_exchange import permitted_inputs, verified_device_profile
 
-            permitted_inputs(claims)
+            inputs = permitted_inputs(claims)
+            kind = self.policy.delivery.role_exchange
+            if kind and (
+                len(inputs[kind]) != 1 or any(v for k, v in inputs.items() if k != kind)
+            ):
+                raise ValueError("role exchange requires one approved input")
             verified_device_profile(claims, self.policy.delivery)
             schema = self.policy.delivery.exchange_fields
             if schema is not None:

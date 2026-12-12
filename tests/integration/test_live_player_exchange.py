@@ -1,16 +1,19 @@
 import asyncio
+import json
 import secrets
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
+from ygl_test_subject.services.authorization import AuthorizationPermissionError
 from ygl_test_subject.services.player_delivery import PlayerDelivery
 from ygl_test_subject.services.player_live_exchange import digest, exchange
-from ygl_test_subject.services.player_source import PlayerReadPolicy
+from ygl_test_subject.services.player_source import PlayerReadPolicy, PlayerRoleQuery
 
 from tests.fixtures.b03_runtime import build_runtime
 from tests.fixtures.player_delivery import player_peer
@@ -18,7 +21,9 @@ from tests.fixtures.player_exchange import LiveIssuer
 from yomihime_game_link_sdk import SourceHttpError
 
 
-class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
+class ExchangeCase(unittest.IsolatedAsyncioTestCase):
+    role_bound = False
+
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         runtime = await build_runtime(root)
@@ -40,12 +45,25 @@ class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
             "private.read",
             delivery=PlayerDelivery("/items", exchange_path="/exchange"),
         )
+        if self.role_bound:
+            policy = replace(
+                policy,
+                role_query=PlayerRoleQuery("uid", "region", ("test",)),
+                delivery=PlayerDelivery(
+                    None, exchange_path="/exchange", role_exchange="cookie"
+                ),
+            )
         self.issued = 0
 
         def issue(kind, selector, claims):
             self.assertEqual((kind, selector), ("cookie", self.selector))
             self.issued += 1
-            return 0, self.reference, claims["exchange_inputs"], digest(self.reference)
+            credential = (
+                claims["credential_sha256"]
+                if self.role_bound
+                else digest(self.reference)
+            )
+            return 0, self.reference, claims["exchange_inputs"], credential
 
         self.live = LiveIssuer(root / "partner.sqlite", issue)
         peer = await self.enterAsyncContext(
@@ -58,7 +76,10 @@ class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
             principal_id="alice",
             session_id=secrets.token_hex(16),
         )
-        code = peer.confirm(session.session_id, "19", b"initial signed read")
+        identity = {"role": "27", "region": "test"} if self.role_bound else {}
+        code = peer.confirm(
+            session.session_id, "19", b"initial signed read", **identity
+        )
         peer.codes[code][1]["exchange_inputs"] = {
             "session": [],
             "cookie": [self.selector],
@@ -91,6 +112,72 @@ class LivePlayerExchangeTests(unittest.IsolatedAsyncioTestCase):
             input_sha256=self.selector,
         )
 
+
+class RoleExchangeTests(ExchangeCase):
+    role_bound = True
+
+    async def submit(
+        self, role="27", credential="initial signed read", kind="cookie", **options
+    ):
+        bound = [
+            "role-exchange-v1",
+            kind,
+            "19",
+            role,
+            "test",
+            digest(credential),
+            self.selector,
+        ]
+        return await exchange(
+            self.auth,
+            self.invocation,
+            "catalog",
+            account_id="19",
+            kind=kind,
+            input_sha256=digest(json.dumps(bound, separators=(",", ":"))),
+            **options,
+        )
+
+    async def test_exact_consent_only_and_confirmed_replay(self):
+        for invalid in (
+            {"role": "28"},
+            {"credential": "different"},
+            {"kind": "session"},
+            {"fields": True},
+        ):
+            with self.assertRaises(AuthorizationPermissionError):
+                await self.submit(**invalid)
+        with self.assertRaises(AuthorizationPermissionError):
+            await self.run_exchange()
+        self.assertFalse(self.live.actions)
+        for _ in range(2):
+            self.assertEqual((await self.submit()).reference, self.reference)
+        self.assertEqual(self.issued, 1)
+        with self.assertRaises(AuthorizationPermissionError):
+            await self.submit(role="28")
+
+    async def test_no_read_server_or_credential_rotation(self):
+        with self.assertRaises(ValueError):
+            replace(
+                self.issuer.config,
+                delivery_endpoint="https://record.example.test/material",
+            )
+        with self.assertRaises(ValueError):
+            replace(self.issuer.policy.delivery, account_path="/items")
+        with self.assertRaises(SourceHttpError):
+            await self.issuer.policy.acquire(None, None, None, None, owner_command=True)
+        self.live.receipt_mutator = lambda data: data.update(
+            credential_sha256=digest("other")
+        )
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.submit()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(
+            await self.grants.current_grant(self.grant.grant_id), self.grant
+        )
+
+
+class LivePlayerExchangeTests(ExchangeCase):
     async def test_cancel_before_business_transport_can_retry(self):
         accepted = self.grants.reserve_player_exchange
 

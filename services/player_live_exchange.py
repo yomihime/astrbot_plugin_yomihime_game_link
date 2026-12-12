@@ -279,6 +279,10 @@ async def exchange(
     ):
         raise AuthorizationPermissionError()
 
+    role_kind = policy.delivery.role_exchange
+    if role_kind and (role_kind != kind or fields or device or profile_id is not None):
+        raise AuthorizationPermissionError()
+
     projection = None
     if profile_id is not None:
         projection = policy.delivery.exchange_profile
@@ -338,6 +342,25 @@ async def exchange(
     except Exception:
         raise AuthorizationPermissionError() from None
 
+    # A role exchange never rotates the owner credential. Keep the outer
+    # binding in the operation id and submit only the approved inner selector.
+    approved = input_sha256
+    if role_kind:
+        (approved,) = claims["exchange_inputs"][kind]
+        bound = json.dumps(
+            [
+                "role-exchange-v1",
+                kind,
+                account_id,
+                claims["role_id"],
+                claims["region"],
+                claims["credential_sha256"],
+                approved,
+            ],
+            separators=(",", ":"),
+        )
+        if not hmac.compare_digest(digest(bound), input_sha256):
+            raise AuthorizationPermissionError()
     if projection:
         consent = projection.consent(claims)
         if consent is None or input_sha256 not in consent["inputs"]:
@@ -404,7 +427,7 @@ async def exchange(
             raise AuthorizationPermissionError()
     if type(previous) is dict and previous.get("operation") == operation:
         return project(outcome(claims, operation, kind, schema, projection))
-    selector = profile["session_sha256"] if device and profile else input_sha256
+    selector = profile["session_sha256"] if device and profile else approved
     if not projection and not any(
         hmac.compare_digest(selector, value)
         for value in claims["exchange_inputs"]["cookie" if device else kind]
@@ -414,7 +437,7 @@ async def exchange(
         "operation": operation,
         "account": account_id,
         "kind": kind,
-        "input_sha256": input_sha256,
+        "input_sha256": approved,
         "source": source_id,
         "module": policy.module_id,
         "capability": policy.capability_id,
@@ -464,13 +487,13 @@ async def exchange(
             or fresh["exp"] > claims["exp"]
             or fresh.get("device_profile") != profile
             or fresh.get("profile_consent") != claims.get("profile_consent")
-            or projection
+            or (projection or role_kind)
             and fresh["exchange_inputs"] != claims["exchange_inputs"]
             or any(fresh.get(k) != claims.get(k) for k in ("sub", "role_id", "region"))
             or policy.delivery.exchange_fields is not None
             and fresh.get("exchange_account_alias")
             != claims.get("exchange_account_alias")
-            or (kind != "cookie" or result.code != 0)
+            or (role_kind or kind != "cookie" or result.code != 0)
             and (
                 fresh["credential_sha256"] != claims["credential_sha256"]
                 or fresh.get("session_sha256") != claims.get("session_sha256")

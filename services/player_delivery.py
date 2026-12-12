@@ -112,6 +112,7 @@ class PlayerDelivery:
     forward_proof: bool = True
     exchange_profile: PlayerExchangeProfile | None = None
     role_prefix: tuple[str, ...] = ()
+    role_exchange: str | None = None
 
     @property
     def projection(self):
@@ -181,7 +182,21 @@ class PlayerDelivery:
             for p in (self.account_headers, self.role_headers)
         ):
             raise TypeError("invalid player application profile")
-        if self.account_path is None:
+        if self.role_exchange is not None:
+            if (
+                type(self.role_exchange) is not str
+                or self.role_exchange not in {"cookie", "session"}
+                or not self.exchange_path
+                or self.account_path is not None
+                or self.account_headers
+                or self.role_headers
+                or self.device_enrollment
+                or self.exchange_fields
+                or self.exchange_profile
+                or self.projection
+            ):
+                raise ValueError("role exchange requires a dedicated scalar source")
+        elif self.account_path is None:
             if self.account_headers or self.exchange_path or self.issuer_references:
                 raise ValueError("role-only delivery excludes account operations")
         elif type(self.account_path) is not str or not re.fullmatch(
@@ -246,7 +261,7 @@ class PlayerDelivery:
             policy.module_id,
             policy.source_id,
             policy.capability_id,
-            "GET",
+            ["role-exchange-v1", self.role_exchange] if self.role_exchange else "GET",
             policy.host,
             self.account_path,
             self.account_parameter,

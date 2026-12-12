@@ -78,6 +78,17 @@ when used, appends `["fixed-role-get-v1", [[name, value], ...]]` after any
 role projection and before any request identifier. A dedicated policy may
 omit the proof on the resource wire but must still include the role in JSON.
 
+A dedicated PlayerDelivery.role_exchange source has a write capability and
+a single cookie or session selector. Its registered host and path identify
+the upstream operation. It has no resource endpoint or account read rights.
+The issuer must sign the account, role, region, credential digest and exactly
+one allowed operation digest. The SDK input is the SHA-256 of compact ASCII
+JSON ["role-exchange-v1", kind, account, role, region, credential hash,
+operation digest]. Only the inner digest goes to the issuer after verification.
+The receipt cannot replace the original credential or change consent.
+A new exchange requires a new grant. Retrying a confirmed input reuses its
+receipt without repeating the issuer operation.
+
 An ordered role GET may declare a nonempty PlayerDelivery.role_prefix.
 These names must exactly match the first fixed query fields, in order.
 The host places them before the two verified role fields and appends the
