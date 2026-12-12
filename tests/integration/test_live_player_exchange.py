@@ -24,6 +24,7 @@ from yomihime_game_link_sdk import SourceHttpError
 class ExchangeCase(unittest.IsolatedAsyncioTestCase):
     role_bound = False
     standalone = False
+    bind_application = False
 
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
@@ -44,7 +45,11 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
             "record.example.test",
             "/items",
             "private.read",
-            delivery=PlayerDelivery("/items", exchange_path="/exchange"),
+            delivery=PlayerDelivery(
+                "/items",
+                exchange_path="/exchange",
+                bind_cookie_application=self.bind_application,
+            ),
         )
         if self.role_bound:
             policy = replace(
@@ -105,6 +110,10 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
             claims = peer.codes[code][1]
             claims["exchange_inputs"]["cookie"] = []
             claims["device_input_sha256"] = self.selector
+        if self.bind_application:
+            peer.codes[code][1]["cookie_application_sha256"] = digest(
+                "authorized application"
+            )
         initial = await self.issuer(session, code)
         self.grant = await self.grants.create_grant(initial, expected_revision=0)
 
@@ -132,6 +141,65 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
             kind="cookie",
             input_sha256=self.selector,
         )
+
+
+class CookieApplicationTests(ExchangeCase):
+    bind_application = True
+
+    async def submit(self, application="authorized application", selector=None):
+        bound = [
+            "cookie-application-v1",
+            "19",
+            selector or self.selector,
+            digest(application),
+        ]
+        return await exchange(
+            self.auth,
+            self.invocation,
+            "catalog",
+            account_id="19",
+            kind="cookie",
+            input_sha256=digest(json.dumps(bound, separators=(",", ":"))),
+        )
+
+    async def test_binding_checked_before_submission_and_on_replay(self):
+        for attempt in range(2):
+            with self.assertRaises(AuthorizationPermissionError):
+                await self.run_exchange()
+            with self.assertRaises(AuthorizationPermissionError):
+                await self.submit("other application")
+            with self.assertRaises(AuthorizationPermissionError):
+                await self.submit(selector=digest("other session"))
+            self.assertEqual(self.issued, attempt)
+            self.assertEqual((await self.submit()).reference, self.reference)
+        self.assertEqual(
+            self.live.actions, [("status", "cookie"), ("exchange", "cookie")]
+        )
+
+    async def test_cannot_rotate_application_with_cookie(self):
+        self.live.receipt_mutator = lambda data: data.update(
+            cookie_application_sha256=digest("replacement")
+        )
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.submit()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(
+            await self.grants.current_grant(self.grant.grant_id), self.grant
+        )
+
+    async def test_exclusive_policy_and_different_source_scope(self):
+        policy = self.issuer.policy
+        plain = replace(
+            policy, delivery=replace(policy.delivery, bind_cookie_application=False)
+        )
+        self.assertNotEqual(plain.scope, policy.scope)
+        for changes in (
+            {"exchange_path": None},
+            {"bind_cookie_application": 1},
+            {"account_path": None, "role_exchange": "cookie"},
+        ):
+            with self.assertRaises(ValueError):
+                replace(policy.delivery, **changes)
 
 
 class RoleExchangeTests(ExchangeCase):

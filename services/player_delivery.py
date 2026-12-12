@@ -179,6 +179,7 @@ class PlayerDelivery:
     role_prefix: tuple[str, ...] = ()
     role_exchange: str | None = None
     private_query: PlayerPrivateQuery | None = None
+    bind_cookie_application: bool = False
 
     @property
     def projection(self):
@@ -249,6 +250,13 @@ class PlayerDelivery:
             or self.exchange_path is None
         ):
             raise ValueError("missing live exchange policy")
+        if type(self.bind_cookie_application) is not bool or (
+            self.bind_cookie_application
+            and (not self.exchange_path or self.role_exchange or self.exchange_fields)
+        ):
+            raise ValueError(
+                "application binding requires scalar account cookie exchange"
+            )
         if type(self.issuer_references) is not bool:
             raise ValueError("invalid issuer reference policy")
         if self.exchange_path is not None and (
@@ -391,6 +399,8 @@ class PlayerDelivery:
             contract.append(self.exchange_fields.contract())
         if self.exchange_profile is not None:
             contract.append(self.exchange_profile.contract())
+        if self.bind_cookie_application:
+            contract.append("cookie-application-v1")
         if self.device_enrollment:
             contract.append("private-device-enrollment-v1")
         if self.stored_device_profiles:

@@ -368,7 +368,25 @@ async def exchange(
     # A role exchange never rotates the owner credential. Keep the outer
     # binding in the operation id and submit only the approved inner selector.
     approved = input_sha256
-    if standalone:
+    if policy.delivery.bind_cookie_application and kind == "cookie":
+        # Validate the application even for a cached receipt. The issuer and
+        # subsequent device operations use the original session selector.
+        for candidate in claims["exchange_inputs"]["cookie"]:
+            bound = json.dumps(
+                [
+                    "cookie-application-v1",
+                    account_id,
+                    candidate,
+                    claims["cookie_application_sha256"],
+                ],
+                separators=(",", ":"),
+            )
+            if hmac.compare_digest(digest(bound), input_sha256):
+                approved = input_sha256 = candidate
+                break
+        else:
+            raise AuthorizationPermissionError()
+    elif standalone:
         # The caller has no account credential yet. Only the issuer can
         # authorize the subject, exact role, region and application template.
         approved = claims["device_input_sha256"]
@@ -540,6 +558,8 @@ async def exchange(
         if (
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
+            or fresh.get("cookie_application_sha256")
+            != claims.get("cookie_application_sha256")
             or fresh.get("device_profile") != profile
             or fresh.get("device_input_sha256") != claims.get("device_input_sha256")
             or fresh.get("profile_consent") != claims.get("profile_consent")

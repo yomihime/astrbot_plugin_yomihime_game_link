@@ -1602,8 +1602,8 @@
     },
     {
       "path": "services/player_delivery.py",
-      "sha256": "f0c9c0aa2260016429d98a38a82c183997fedec23b19a24f50e4aabd636921c3",
-      "size": 30490
+      "sha256": "31e2b7ccc5cb99fa61d2a156a525619327322be93b809b7312a9c963e467ea1e",
+      "size": 30950
     },
     {
       "path": "services/player_fields.py",
@@ -1617,13 +1617,13 @@
     },
     {
       "path": "services/player_issuer.py",
-      "sha256": "6ec22be1f028e39f19bcf0f73dd8fa268375033f516593d7316840e0f0e91751",
-      "size": 14799
+      "sha256": "7b1af4e3ebb256a15c9f5394eb9ed3a994c8ecd83115ea4e24196ce50992d2e7",
+      "size": 15274
     },
     {
       "path": "services/player_live_exchange.py",
-      "sha256": "ec6d8c827ab4c90005c882d23007ea919fb2a0382f34d039938571593497173a",
-      "size": 23118
+      "sha256": "c6081dda76c85397b43053ad76c3cb939fd1cab3f5de076a4cd61fe6b47665db",
+      "size": 24000
     },
     {
       "path": "services/player_profile.py",
@@ -1787,7 +1787,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "d97a6f7905cd09a22e52a3831665b955374bec628db3837da7d36054002bf579",
+  "payload_digest": "a2613cd33f2cdf507eadbeabe0e3a6434b9916e079b885bf555a3f96891a896e",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"
