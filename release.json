@@ -387,8 +387,8 @@
     },
     {
       "path": "infrastructure/http.py",
-      "sha256": "cef0a4960475785821dadfc0631c5daafd779aca79f3a29f27484ff94c870c36",
-      "size": 47613
+      "sha256": "a8a7cb17b6298ea3c4ee98812b45277b460b20d2fc78de2ecea92557028da03a",
+      "size": 47917
     },
     {
       "path": "infrastructure/http_transport.py",
@@ -1787,7 +1787,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "c69d20cf7959f4817712f4b3bf04e0af12f4892c24398a51fd2237ad0d3c7898",
+  "payload_digest": "63f1e275714fcade06b29c7c181643a29f5ad1098d0532983b9ac20279124550",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

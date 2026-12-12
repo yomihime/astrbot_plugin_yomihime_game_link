@@ -673,7 +673,11 @@ class SourceHttpService(SourceHttp):
                 lease, still_granted, player_query = await self._wait_for_deadline(
                     _player(player_policy, checked), deadline
                 )
-                if player_query:
+                # The module's bounded logical arguments were already verified.
+                # A private lease supplies the whole wire query at send time.
+                # Explicitly clear the logical query even when the projection
+                # contains no public fields.
+                if player_query or lease.private_query:
                     if checked.method == "POST":
                         checked = self._validate_request(
                             replace(
