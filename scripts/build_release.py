@@ -112,8 +112,8 @@ def _copy_sdk_source(repository_root: Path, source_root: Path) -> None:
     source_root.mkdir(parents=True)
     for name in SDK_SOURCE_FILES:
         shutil.copy2(repository_root / name, source_root / name)
-    docs_source = repository_root / "docs" / "sdk-wheel-dev56.md"
-    docs_target = source_root / "docs" / "sdk-wheel-dev56.md"
+    docs_source = repository_root / "docs" / "sdk-wheel-dev57.md"
+    docs_target = source_root / "docs" / "sdk-wheel-dev57.md"
     docs_target.parent.mkdir(parents=True)
     shutil.copy2(docs_source, docs_target)
     shutil.copytree(

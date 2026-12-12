@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 
 import aiohttp
 
+from ..core.contracts.validation_boundary import validate_contract
 from ..core.ports import SecretOwner
 from ..yomihime_game_link_sdk.errors import SourceHttpError
 from ..yomihime_game_link_sdk.services import (
+    PlayerDeviceResult,
     PlayerExchangeFieldsResult,
     PlayerExchangeResult,
     PlayerReferenceField,
@@ -84,6 +86,39 @@ def outcome(claims, operation, kind, schema=None):
     return PlayerExchangeResult(0, value)
 
 
+DEVICE_STAGES = ("device_register", "device_login", "device_save")
+
+
+def device_chain(result, operation_for, previous=None):
+    """Only a signed extension of this session's cookie receipt can advance."""
+    if type(result) is not dict or set(result) != {
+        "operation",
+        "parent",
+        "reference",
+        "codes",
+        "metadata",
+    }:
+        raise ValueError("invalid device receipt")
+    codes, metadata = result["codes"], result["metadata"]
+    if (
+        type(codes) is not list
+        or not 1 <= len(codes) <= len(DEVICE_STAGES)
+        or result["operation"] != operation_for(DEVICE_STAGES[len(codes) - 1])
+        or type(result["reference"]) is not str
+        or not re.fullmatch("yglc1_[0-9a-f]{64}", result["reference"])
+        or type(metadata) is not dict
+        or set(metadata) != {"device_id", "fingerprint", "seed_id", "seed_time"}
+        or previous is not None
+        and (
+            result["reference"] != previous["reference"]
+            or codes[:-1] != previous.get("codes", [])
+            or metadata != previous.get("metadata", metadata)
+        )
+    ):
+        raise ValueError("invalid device chain")
+    return [validate_contract(PlayerDeviceResult(code, **metadata)) for code in codes]
+
+
 async def request_receipt(config, token, target, check, reserve):
     """Look up the operation, then fence any actual submission at the transport."""
     endpoint = config.issuer.rstrip("/") + config.policy.delivery.exchange_path
@@ -147,7 +182,15 @@ async def request_receipt(config, token, target, check, reserve):
 
 
 async def exchange(
-    auth, invocation, source_id, *, account_id, kind, input_sha256, fields=False
+    auth,
+    invocation,
+    source_id,
+    *,
+    account_id,
+    kind,
+    input_sha256,
+    fields=False,
+    device=False,
 ):
     from .authorization import AuthorizationPermissionError
     from .player_issuer import BoundPlayerIssuer
@@ -164,7 +207,9 @@ async def exchange(
         or type(account_id) is not str
         or not re.fullmatch("[0-9]{1,32}", account_id)
         or type(kind) is not str
-        or kind not in {"cookie", "session"}
+        or (kind not in DEVICE_STAGES if device else kind not in {"cookie", "session"})
+        or device
+        and (fields or not policy.delivery.device_enrollment)
         or type(input_sha256) is not str
         or not re.fullmatch("[0-9a-f]{64}", input_sha256)
     ):
@@ -210,28 +255,48 @@ async def exchange(
         claims = verifier.grant_claims(grant, token)
     except Exception:
         raise AuthorizationPermissionError() from None
+
     # One business exchange per login grant, operation and original input.
     # Covers concurrent commands, process restart and delivery lost after CAS.
-    operation = digest(
-        json.dumps(
-            [
-                grant.grant_id,
-                claims["nonce"],
-                policy.scope,
-                account_id,
-                kind,
-                input_sha256,
-            ],
-            ensure_ascii=True,
-            separators=(",", ":"),
+    def operation_for(action):
+        return digest(
+            json.dumps(
+                [
+                    grant.grant_id,
+                    claims["nonce"],
+                    policy.scope,
+                    account_id,
+                    action,
+                    input_sha256,
+                ],
+                ensure_ascii=True,
+                separators=(",", ":"),
+            )
         )
-    )
+
+    operation = operation_for(kind)
     previous = claims.get("exchange_result")
+    if policy.delivery.device_enrollment and type(previous) is dict:
+        if previous.get("operation") in {operation_for(k) for k in DEVICE_STAGES}:
+            chain = device_chain(previous, operation_for)
+            if kind == "cookie":
+                return PlayerExchangeResult(0, previous["reference"])
+            if device and DEVICE_STAGES.index(kind) < len(chain):
+                return chain[DEVICE_STAGES.index(kind)]
+    if device:
+        index = DEVICE_STAGES.index(kind)
+        predecessor = DEVICE_STAGES[index - 1] if index else "cookie"
+        if type(previous) is not dict or previous.get("operation") != operation_for(
+            predecessor
+        ):
+            raise AuthorizationPermissionError()
+        if not index and outcome(claims, operation_for("cookie"), "cookie").code != 0:
+            raise AuthorizationPermissionError()
     if type(previous) is dict and previous.get("operation") == operation:
         return project(outcome(claims, operation, kind, schema))
     if not any(
         hmac.compare_digest(input_sha256, value)
-        for value in claims["exchange_inputs"][kind]
+        for value in claims["exchange_inputs"]["cookie" if device else kind]
     ):
         raise AuthorizationPermissionError()
     target = {
@@ -269,7 +334,16 @@ async def exchange(
         receipt = await request_receipt(verifier.config, token, target, check, reserve)
         await check()
         fresh = verifier._verified_claims(receipt, claims["nonce"])
-        result = outcome(fresh, operation, kind, schema)
+        if device:
+            chain = device_chain(fresh["exchange_result"], operation_for, previous)
+            if (
+                len(chain) != index + 1
+                or fresh["exchange_inputs"] != claims["exchange_inputs"]
+            ):
+                raise ValueError("issuer changed the device operation")
+            result = chain[-1]
+        else:
+            result = outcome(fresh, operation, kind, schema)
         if (
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
@@ -294,7 +368,9 @@ async def exchange(
                     granted.add(digest(result.reference))
             if not set(values) <= granted:
                 raise ValueError("issuer changed the exchange authority")
-        if result.code != 0:
+        # A definite device refusal still advances the confirmed sequence.
+        # None of these receipts can change resource credentials or role scope.
+        if not device and result.code != 0:
             return project(result)
         staged = SecretOwner(
             grant.principal_id,

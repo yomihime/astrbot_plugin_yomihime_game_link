@@ -42,6 +42,8 @@ def plugin(source):
             elif action=='confirm': value=bool(await SERVICES.accounts.confirm_player_login(context,parameters['sid'],parameters['code']))
             elif action=='revoke':
                 await SERVICES.accounts.revoke(context,await SERVICES.accounts.status(context)); value=True
+            elif action.startswith('device_'):
+                value=await bound.http.exchange_player_device('catalog',stage=action[7:],account_id=parameters['sid'],input_sha256=parameters['code'])
             elif action=='read':
                 from yomihime_game_link_sdk import HttpRequest,PlayerReadExpectation
                 reply=await bound.http.fetch_player(HttpRequest('catalog','/cards'),expected=PlayerReadExpectation(parameters['sid'],parameters['code']))
@@ -61,7 +63,9 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
     prepare = ingress_tests.CoreIngress.prepare
     enable = ingress_tests.CoreIngress.enable
 
-    async def setup_issuer(self, *, legacy=False, code=0, extra_inputs=0):
+    async def setup_issuer(
+        self, *, legacy=False, code=0, extra_inputs=0, devices=False
+    ):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         schema = PlayerExchangeSchema(
             "os", "cookie", ("cookie",), ("session", "login"), True
@@ -76,6 +80,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 "/cards",
                 exchange_path="/exchange",
                 exchange_fields=None if legacy else schema,
+                device_enrollment=devices,
             ),
         )
         self.account = str(secrets.randbelow(10**6) + 1)
@@ -84,7 +89,23 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
         self.cookie = ("yglc1_" if legacy else "v2_yglc1_") + secrets.token_hex(32)
         self.issued = 0
 
+        self.metadata = dict(
+            fingerprint=secrets.token_hex(7)[:13],
+            device_id=secrets.token_hex(16),
+            seed_id=secrets.token_hex(16),
+            seed_time="1700000000000",
+        )
+
         def issue(kind, selector, claims):
+            if kind.startswith("device_"):
+                self.assertTrue(devices)
+                self.assertEqual(selector, self.selector)
+                return (
+                    -1,
+                    self.metadata,
+                    claims["exchange_inputs"],
+                    claims["credential_sha256"],
+                )
             self.assertEqual((kind, selector), ("cookie", self.selector))
             self.issued += 1
             fields = [
@@ -336,3 +357,60 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 exchange_path="/exchange",
                 exchange_fields=schema,
             )
+
+    async def test_device_chain_order_owner_recovery_and_revocation(self):
+        await self.setup_issuer(legacy=True, devices=True)
+        self.assertEqual(await self.send("device_register"), "credentials_unavailable")
+        self.assertFalse(self.live.actions)
+        self.assertEqual((await self.send("scalar")).reference, self.cookie)
+        for action, kwargs in [
+            ("device_login", {}),
+            ("device_register", {"who": "other"}),
+            ("device_register", {"code": digest("other")}),
+            ("device_register", {"group": True}),
+        ]:
+            self.assertIn(
+                await self.send(action, **kwargs), ("denied", "credentials_unavailable")
+            )
+        self.assertEqual(len(self.live.actions), 2)
+        self.live.disconnect = True
+        self.assertEqual(await self.send("device_register"), "outcome_unknown")
+        self.live.disconnect = False
+        for _ in range(2):
+            for stage in ("register", "login", "save"):
+                result = await self.send("device_" + stage)
+                self.assertEqual(result.code, -1)
+                for k, v in self.metadata.items():
+                    self.assertEqual(getattr(result, k), v)
+                    self.assertNotIn(v, repr(result))
+        self.assertEqual((await self.send("scalar")).reference, self.cookie)
+        self.assertEqual(
+            [k for a, k in self.live.actions if a == "exchange"],
+            ["cookie", "device_register", "device_login", "device_save"],
+        )
+        self.assertEqual(await self.send("read", code=digest(self.cookie)), 200)
+        self.assertTrue(await self.send("revoke"))
+        self.assertEqual(await self.send("device_save"), "credentials_unavailable")
+
+    async def test_device_unknown_cannot_replay_or_advance(self):
+        await self.setup_issuer(legacy=True, devices=True)
+        await self.send("scalar")
+        self.live.unconfirmed = True
+        for _ in range(2):
+            self.assertEqual(await self.send("device_register"), "outcome_unknown")
+        self.assertEqual(self.live.actions.count(("exchange", "device_register")), 1)
+        self.assertEqual(await self.send("device_login"), "credentials_unavailable")
+
+    async def test_device_chain_rejects_changed_metadata(self):
+        await self.setup_issuer(legacy=True, devices=True)
+        await self.send("scalar")
+        await self.send("device_register")
+        self.metadata["device_id"] = secrets.token_hex(16)
+        self.assertEqual(await self.send("device_login"), "outcome_unknown")
+        self.assertEqual(await self.send("device_save"), "credentials_unavailable")
+
+    async def test_scalar_policy_cannot_issue_device_metadata(self):
+        await self.setup_issuer(legacy=True)
+        await self.send("scalar")
+        self.assertEqual(await self.send("device_register"), "credentials_unavailable")
+        self.assertEqual(len(self.live.actions), 2)

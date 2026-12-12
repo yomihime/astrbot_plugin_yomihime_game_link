@@ -305,6 +305,10 @@ class PlayerReadPolicy:
                 and self.delivery.session_path is not None
                 and capability.effect is not CapabilityEffect.WRITE
             )
+            or (
+                getattr(self.delivery, "device_enrollment", False)
+                and capability.effect is not CapabilityEffect.WRITE
+            )
             or self.source_id not in capability.required_sources
             or capability.privacy_floor
             not in (PrivacyFloor.PRIVATE, PrivacyFloor.OWNER)
@@ -423,7 +427,9 @@ class PlayerReadPolicy:
                 grant.principal_id, self.module_id, self.field, ref.operation_id
             ),
         )
-        if getattr(self.delivery, "exchange_fields", None) is not None:
+        if getattr(self.delivery, "exchange_fields", None) is not None or getattr(
+            self.delivery, "device_enrollment", False
+        ):
             from .player_fields import MAX_SIGNED_RECEIPT_BYTES
 
             valid_material = (

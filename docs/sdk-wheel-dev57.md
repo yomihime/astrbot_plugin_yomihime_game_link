@@ -447,3 +447,14 @@ For a subsequent direct command from the same player, bind the invocation and ca
 ## Receiving bot identity on root chat commands
 
 A verified root chat command may carry `InvocationView.bot_self_id`. Core reads the adapter's receiving identity from that event and verifies it again at admission. It omits this value from representations, derived calls, tools and scheduled work. An adapter that does not provide an identity leaves the field empty. Modules can distinguish two receiving bots on the same adapter. Player, source and delivery permissions continue to depend on the issued invocation.
+
+## Issuer-confirmed device metadata
+
+A private write capability can use `http.exchange_player_device` when the host
+and signed login explicitly enable device enrollment. Supply the same account
+and session digest as the successful cookie exchange. Call stages `register`,
+`login`, `save` in order. Results are private metadata and a signed business
+code per stage. A negative code is a completed refusal. No code or metadata
+grants resource access. A missing or unverifiable outcome raises a service
+error. Issuers must bind all stages to the predecessor receipt, retain the
+cookie reference, append one outcome at a time and preserve device identity.

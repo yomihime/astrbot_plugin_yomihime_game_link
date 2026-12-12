@@ -50,6 +50,11 @@ class LiveIssuer:
                 "parent",
             }
             schema = policy.delivery.exchange_fields
+            device = policy.delivery.device_enrollment and body.get("kind") in (
+                "device_register",
+                "device_login",
+                "device_save",
+            )
             typed = schema is not None and schema.kind == body.get("kind")
             if typed:
                 keys |= {"territory", "result_format"}
@@ -69,8 +74,10 @@ class LiveIssuer:
                 or body["source"] != policy.source_id
                 or body["capability"] != policy.capability_id
                 or body["purpose"] != grant["scope"]
-                or body["kind"] not in ("cookie", "session")
-                or body["input_sha256"] not in grant["exchange_inputs"][body["kind"]]
+                or not device
+                and body["kind"] not in ("cookie", "session")
+                or body["input_sha256"]
+                not in grant["exchange_inputs"]["cookie" if device else body["kind"]]
                 or sha256(token.encode("ascii")).hexdigest() != body["parent"]
             ):
                 raise web.HTTPForbidden()
@@ -124,6 +131,15 @@ class LiveIssuer:
                         **details,
                     },
                 )
+                if device:
+                    previous = grant["exchange_result"]
+                    details = fresh["exchange_result"]
+                    del details["code"]
+                    details.update(
+                        reference=previous["reference"],
+                        metadata=reference,
+                        codes=[*previous.get("codes", []), code],
+                    )
                 if self.receipt_mutator:
                     self.receipt_mutator(fresh)
                 receipt = jwt.encode(fresh, peer.key, algorithm="EdDSA")

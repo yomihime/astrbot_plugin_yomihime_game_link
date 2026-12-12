@@ -92,8 +92,14 @@ class PlayerDelivery:
     issuer_references: bool = False
     exchange_path: str | None = None
     exchange_fields: PlayerExchangeSchema | None = None
+    device_enrollment: bool = False
 
     def __post_init__(self):
+        if type(self.device_enrollment) is not bool or (
+            self.device_enrollment
+            and (not self.exchange_path or self.exchange_fields is not None)
+        ):
+            raise ValueError("device operations require a scalar exchange policy")
         if self.exchange_fields is not None and (
             type(self.exchange_fields) is not PlayerExchangeSchema
             or self.exchange_path is None
@@ -181,6 +187,8 @@ class PlayerDelivery:
             contract.extend(("private-live-exchange-v1", self.exchange_path))
         if self.exchange_fields is not None:
             contract.append(self.exchange_fields.contract())
+        if self.device_enrollment:
+            contract.append("private-device-enrollment-v1")
         if self.account_headers or self.role_headers:
             contract.append(
                 [

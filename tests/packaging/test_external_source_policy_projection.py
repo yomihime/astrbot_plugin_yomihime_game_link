@@ -55,7 +55,7 @@ class ExternalSourcePolicyProjectionTests(unittest.TestCase):
             "name: synthetic_core\nversion: v0.1.2\n", encoding="utf-8"
         )
         self.wheel = (
-            self.root / "yomihime_game_link_sdk-0.1.0a25.dev56-py3-none-any.whl"
+            self.root / "yomihime_game_link_sdk-0.1.0a25.dev57-py3-none-any.whl"
         )
         self.wheel.write_bytes(b"wheel validation has independent pinned tests")
 
