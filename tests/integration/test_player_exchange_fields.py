@@ -64,7 +64,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
     enable = ingress_tests.CoreIngress.enable
 
     async def setup_issuer(
-        self, *, legacy=False, code=0, extra_inputs=0, devices=False
+        self, *, legacy=False, code=0, extra_inputs=0, devices=False, profile=None
     ):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         schema = PlayerExchangeSchema(
@@ -81,6 +81,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 exchange_path="/exchange",
                 exchange_fields=None if legacy else schema,
                 device_enrollment=devices,
+                stored_device_profiles=profile is not None,
             ),
         )
         self.account = str(secrets.randbelow(10**6) + 1)
@@ -96,10 +97,23 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             seed_time="1700000000000",
         )
 
+        self.device_selector = self.selector
+        if profile is not None:
+            self.profile = {
+                "session_sha256": self.selector,
+                "profile_sha256": digest("fixture"),
+                "fingerprint_sha256": digest(self.metadata["fingerprint"])
+                if profile
+                else None,
+            }
+            self.device_selector = digest(
+                "device-profile-v1:" + self.selector + ":" + digest("fixture")
+            )
+
         def issue(kind, selector, claims):
             if kind.startswith("device_"):
                 self.assertTrue(devices)
-                self.assertEqual(selector, self.selector)
+                self.assertEqual(selector, self.device_selector)
                 return (
                     -1,
                     self.metadata,
@@ -151,6 +165,8 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             "cookie": [self.selector]
             + [digest(secrets.token_hex(16)) for _ in range(extra_inputs)],
         }
+        if profile is not None:
+            claims["device_profile"] = self.profile
         if not legacy:
             claims["exchange_account_alias"] = self.alias
         self.assertIs(await self.send("confirm", sid=sid, code=one_time), True)
@@ -391,6 +407,118 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.send("read", code=digest(self.cookie)), 200)
         self.assertTrue(await self.send("revoke"))
         self.assertEqual(await self.send("device_save"), "credentials_unavailable")
+
+    def test_stored_profile_requires_policy_and_a_single_bound_session(self):
+        from ygl_test_subject.services.player_live_exchange import (
+            verified_device_profile,
+        )
+
+        with self.assertRaises(ValueError):
+            PlayerDelivery("/cards", stored_device_profiles=True)
+        legacy = PlayerDelivery(
+            "/cards", exchange_path="/exchange", device_enrollment=True
+        )
+        enabled = PlayerDelivery(
+            "/cards",
+            exchange_path="/exchange",
+            device_enrollment=True,
+            stored_device_profiles=True,
+        )
+        session = digest("fixture session")
+        profile = dict(
+            session_sha256=session,
+            profile_sha256=digest("fixture profile"),
+            fingerprint_sha256=None,
+        )
+        for delivery, inputs, value in (
+            (legacy, [session], profile),
+            (enabled, [session], None),
+            (enabled, [session], dict(profile, fingerprint_sha256="invalid")),
+            (enabled, [session], dict(profile, profile_sha256=None)),
+            (enabled, [session], dict(profile, extra=True)),
+            (enabled, [digest("other")], profile),
+            (enabled, [session, digest("other")], profile),
+        ):
+            with self.assertRaises(ValueError):
+                verified_device_profile(
+                    {"exchange_inputs": {"cookie": inputs}, "device_profile": value},
+                    delivery,
+                )
+
+    async def test_stored_profile_reuses_only_the_confirmed_fingerprint(self):
+        await self.setup_issuer(legacy=True, devices=True, profile=True)
+        selector = self.device_selector
+        self.assertEqual(
+            await self.send("device_login", code=selector), "credentials_unavailable"
+        )
+        self.assertEqual((await self.send("scalar")).reference, self.cookie)
+        for stage, code in (
+            ("register", selector),
+            ("save", selector),
+            ("login", self.selector),
+            ("login", digest("another profile")),
+        ):
+            self.assertEqual(
+                await self.send("device_" + stage, code=code), "credentials_unavailable"
+            )
+        for _ in range(2):
+            for stage in ("login", "save"):
+                result = await self.send("device_" + stage, code=selector)
+                self.assertEqual(result.fingerprint, self.metadata["fingerprint"])
+                self.assertEqual(result.code, -1)
+        self.assertEqual((await self.send("scalar")).reference, self.cookie)
+        self.assertEqual(
+            await self.send("scalar", code=selector), "credentials_unavailable"
+        )
+        self.assertEqual(
+            [k for a, k in self.live.actions if a == "exchange"],
+            ["cookie", "device_login", "device_save"],
+        )
+        self.assertTrue(await self.send("revoke"))
+        self.assertEqual(
+            await self.send("device_save", code=selector), "credentials_unavailable"
+        )
+
+    async def test_missing_stored_fingerprint_still_requires_registration(self):
+        await self.setup_issuer(legacy=True, devices=True, profile=False)
+        await self.send("scalar")
+        selector = self.device_selector
+        self.assertEqual(
+            await self.send("device_login", code=selector), "credentials_unavailable"
+        )
+        for stage in ("register", "login", "save"):
+            self.assertEqual(
+                (await self.send("device_" + stage, code=selector)).code, -1
+            )
+
+    async def test_unconfirmed_profile_login_cannot_switch_paths_or_replay(self):
+        await self.setup_issuer(legacy=True, devices=True, profile=True)
+        await self.send("scalar")
+        self.metadata["fingerprint"] = secrets.token_hex(8)
+        for _ in range(2):
+            self.assertEqual(
+                await self.send("device_login", code=self.device_selector),
+                "outcome_unknown",
+            )
+        self.assertEqual(await self.send("device_register"), "credentials_unavailable")
+        self.assertEqual(
+            await self.send("device_save", code=self.device_selector),
+            "credentials_unavailable",
+        )
+        self.assertEqual(self.live.actions.count(("exchange", "device_login")), 1)
+
+    async def test_profile_cannot_change_in_cookie_receipt(self):
+        await self.setup_issuer(legacy=True, devices=True, profile=True)
+
+        def change(claims):
+            claims["device_profile"]["profile_sha256"] = digest("changed")
+
+        self.live.receipt_mutator = change
+        self.assertEqual(await self.send("scalar"), "outcome_unknown")
+        self.assertEqual(
+            await self.send("device_login", code=self.device_selector),
+            "credentials_unavailable",
+        )
 
     async def test_device_unknown_cannot_replay_or_advance(self):
         await self.setup_issuer(legacy=True, devices=True)

@@ -55,6 +55,20 @@ class LiveIssuer:
                 "device_login",
                 "device_save",
             )
+            permitted = grant["exchange_inputs"].get(
+                "cookie" if device else body["kind"], []
+            )
+            if device and "device_profile" in grant:
+                profile = grant["device_profile"]
+                value = (
+                    "device-profile-v1:"
+                    + profile["session_sha256"]
+                    + ":"
+                    + profile["profile_sha256"]
+                )
+                permitted = [sha256(value.encode("ascii")).hexdigest()]
+                if profile["fingerprint_sha256"] and body["kind"] == "device_register":
+                    raise web.HTTPForbidden()
             typed = schema is not None and schema.kind == body.get("kind")
             if typed:
                 keys |= {"territory", "result_format"}
@@ -76,8 +90,7 @@ class LiveIssuer:
                 or body["purpose"] != grant["scope"]
                 or not device
                 and body["kind"] not in ("cookie", "session")
-                or body["input_sha256"]
-                not in grant["exchange_inputs"]["cookie" if device else body["kind"]]
+                or body["input_sha256"] not in permitted
                 or sha256(token.encode("ascii")).hexdigest() != body["parent"]
             ):
                 raise web.HTTPForbidden()

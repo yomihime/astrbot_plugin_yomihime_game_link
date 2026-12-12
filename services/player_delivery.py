@@ -94,8 +94,13 @@ class PlayerDelivery:
     exchange_path: str | None = None
     exchange_fields: PlayerExchangeSchema | None = None
     device_enrollment: bool = False
+    stored_device_profiles: bool = False
 
     def __post_init__(self):
+        if type(self.stored_device_profiles) is not bool or (
+            self.stored_device_profiles and not self.device_enrollment
+        ):
+            raise ValueError("stored device profiles require device enrollment")
         if type(self.device_enrollment) is not bool or (
             self.device_enrollment
             and (not self.exchange_path or self.exchange_fields is not None)
@@ -190,6 +195,8 @@ class PlayerDelivery:
             contract.append(self.exchange_fields.contract())
         if self.device_enrollment:
             contract.append("private-device-enrollment-v1")
+        if self.stored_device_profiles:
+            contract.append("private-stored-device-v1")
         if self.account_headers or self.role_headers:
             contract.append(
                 [

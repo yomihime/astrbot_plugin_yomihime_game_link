@@ -208,9 +208,10 @@ class BoundPlayerIssuer:
 
             issuer_references(claims)
         if getattr(self.policy.delivery, "exchange_path", None) is not None:
-            from .player_live_exchange import permitted_inputs
+            from .player_live_exchange import permitted_inputs, verified_device_profile
 
             permitted_inputs(claims)
+            verified_device_profile(claims, self.policy.delivery)
             schema = self.policy.delivery.exchange_fields
             if schema is not None:
                 schema.login_alias(claims)

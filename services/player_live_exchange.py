@@ -89,7 +89,36 @@ def outcome(claims, operation, kind, schema=None):
 DEVICE_STAGES = ("device_register", "device_login", "device_save")
 
 
-def device_chain(result, operation_for, previous=None):
+def verified_device_profile(claims, delivery):
+    """Require separate issuer approval for a single session and device profile."""
+    if "device_profile" not in claims:
+        return None
+    profile = claims["device_profile"]
+    if (
+        not delivery.stored_device_profiles
+        or type(profile) is not dict
+        or set(profile) != {"session_sha256", "profile_sha256", "fingerprint_sha256"}
+        or any(
+            type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value)
+            for key, value in profile.items()
+            if key != "fingerprint_sha256" or value is not None
+        )
+        or claims["exchange_inputs"]["cookie"] != [profile["session_sha256"]]
+    ):
+        raise ValueError("invalid stored device grant")
+    return profile
+
+
+def device_input(profile):
+    return digest(
+        "device-profile-v1:"
+        + profile["session_sha256"]
+        + ":"
+        + profile["profile_sha256"]
+    )
+
+
+def device_chain(result, operation_for, stages, fingerprint, previous=None):
     """Only a signed extension of this session's cookie receipt can advance."""
     if type(result) is not dict or set(result) != {
         "operation",
@@ -102,8 +131,8 @@ def device_chain(result, operation_for, previous=None):
     codes, metadata = result["codes"], result["metadata"]
     if (
         type(codes) is not list
-        or not 1 <= len(codes) <= len(DEVICE_STAGES)
-        or result["operation"] != operation_for(DEVICE_STAGES[len(codes) - 1])
+        or not 1 <= len(codes) <= len(stages)
+        or result["operation"] != operation_for(stages[len(codes) - 1])
         or type(result["reference"]) is not str
         or not re.fullmatch("yglc1_[0-9a-f]{64}", result["reference"])
         or type(metadata) is not dict
@@ -116,7 +145,14 @@ def device_chain(result, operation_for, previous=None):
         )
     ):
         raise ValueError("invalid device chain")
-    return [validate_contract(PlayerDeviceResult(code, **metadata)) for code in codes]
+    results = [
+        validate_contract(PlayerDeviceResult(code, **metadata)) for code in codes
+    ]
+    if fingerprint is not None and not hmac.compare_digest(
+        fingerprint, digest(results[0].fingerprint)
+    ):
+        raise ValueError("issuer changed the stored device fingerprint")
+    return results
 
 
 async def request_receipt(config, token, target, check, reserve):
@@ -256,9 +292,23 @@ async def exchange(
     except Exception:
         raise AuthorizationPermissionError() from None
 
+    profile = claims.get("device_profile")
+    fingerprint = profile["fingerprint_sha256"] if profile else None
+    stages = DEVICE_STAGES[1:] if fingerprint else DEVICE_STAGES
+    device_selector = device_input(profile) if profile else input_sha256
+    if device and (
+        kind not in stages or not hmac.compare_digest(device_selector, input_sha256)
+    ):
+        raise AuthorizationPermissionError()
+
     # One business exchange per login grant, operation and original input.
     # Covers concurrent commands, process restart and delivery lost after CAS.
     def operation_for(action):
+        selector = input_sha256
+        if action in stages:
+            selector = device_selector
+        elif device and action == "cookie" and profile:
+            selector = profile["session_sha256"]
         return digest(
             json.dumps(
                 [
@@ -267,7 +317,7 @@ async def exchange(
                     policy.scope,
                     account_id,
                     action,
-                    input_sha256,
+                    selector,
                 ],
                 ensure_ascii=True,
                 separators=(",", ":"),
@@ -277,15 +327,17 @@ async def exchange(
     operation = operation_for(kind)
     previous = claims.get("exchange_result")
     if policy.delivery.device_enrollment and type(previous) is dict:
-        if previous.get("operation") in {operation_for(k) for k in DEVICE_STAGES}:
-            chain = device_chain(previous, operation_for)
+        if kind == "cookie" and profile and input_sha256 != profile["session_sha256"]:
+            raise AuthorizationPermissionError()
+        if previous.get("operation") in {operation_for(k) for k in stages}:
+            chain = device_chain(previous, operation_for, stages, fingerprint)
             if kind == "cookie":
                 return PlayerExchangeResult(0, previous["reference"])
-            if device and DEVICE_STAGES.index(kind) < len(chain):
-                return chain[DEVICE_STAGES.index(kind)]
+            if device and stages.index(kind) < len(chain):
+                return chain[stages.index(kind)]
     if device:
-        index = DEVICE_STAGES.index(kind)
-        predecessor = DEVICE_STAGES[index - 1] if index else "cookie"
+        index = stages.index(kind)
+        predecessor = stages[index - 1] if index else "cookie"
         if type(previous) is not dict or previous.get("operation") != operation_for(
             predecessor
         ):
@@ -294,8 +346,9 @@ async def exchange(
             raise AuthorizationPermissionError()
     if type(previous) is dict and previous.get("operation") == operation:
         return project(outcome(claims, operation, kind, schema))
+    selector = profile["session_sha256"] if device and profile else input_sha256
     if not any(
-        hmac.compare_digest(input_sha256, value)
+        hmac.compare_digest(selector, value)
         for value in claims["exchange_inputs"]["cookie" if device else kind]
     ):
         raise AuthorizationPermissionError()
@@ -335,7 +388,9 @@ async def exchange(
         await check()
         fresh = verifier._verified_claims(receipt, claims["nonce"])
         if device:
-            chain = device_chain(fresh["exchange_result"], operation_for, previous)
+            chain = device_chain(
+                fresh["exchange_result"], operation_for, stages, fingerprint, previous
+            )
             if (
                 len(chain) != index + 1
                 or fresh["exchange_inputs"] != claims["exchange_inputs"]
@@ -347,6 +402,7 @@ async def exchange(
         if (
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
+            or fresh.get("device_profile") != profile
             or any(fresh.get(k) != claims.get(k) for k in ("sub", "role_id", "region"))
             or policy.delivery.exchange_fields is not None
             and fresh.get("exchange_account_alias")

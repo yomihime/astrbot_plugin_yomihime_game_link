@@ -464,6 +464,16 @@ grants resource access. A missing or unverifiable outcome raises a service
 error. Issuers must bind all stages to the predecessor receipt, retain the
 cookie reference, append one outcome at a time and preserve device identity.
 
+A host may explicitly enable `stored_device_profiles` together with enrollment.
+The signed `device_profile` must name the only allowed cookie input
+(`session_sha256`), the approved `profile_sha256`, and the existing
+`fingerprint_sha256` or null. For device operations pass the SHA-256 of
+`device-profile-v1:<session_sha256>:<profile_sha256>` as ASCII. Use lowercase
+hex throughout. The cookie exchange still takes the session digest. A pinned
+fingerprint requires login then save, while null requires register first.
+The signed profile cannot change on any exchange. Neither the profile digest
+nor the metadata is a resource read grant.
+
 A role resource can also pin a separate session profile and an ordered tuple
 of cookie field names. The caller uses the same fetch_player method with
 the declared query and both comparison hashes. The query must be empty or
