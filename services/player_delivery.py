@@ -23,6 +23,7 @@ _APPLICATION_FIELDS = {
     "X-App-Version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
     "x-rpc-app_version": r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}",
     "x-rpc-channel": r"[a-z][a-z0-9_-]{0,31}",
+    "x-rpc-signgame": r"[a-z][a-z0-9_]{0,15}",
     "x-rpc-client_type": r"[0-9]{1,3}",
     "x-rpc-language": r"[a-z]{2}(?:-[a-z]{2})?",
     "x-rpc-device_model": r"[A-Za-z0-9][ A-Za-z0-9_-]{0,47}",
@@ -106,8 +107,22 @@ class PlayerDelivery:
     stored_device_profiles: bool = False
     initialize_stored_fingerprint: bool = False
     additional_cookie_profiles: tuple[tuple[str, ...], ...] = ()
+    forward_role: bool = True
+    forward_proof: bool = True
+
+    @property
+    def projection(self):
+        if self.forward_role and self.forward_proof:
+            return None
+        return ["role-get-v1", self.forward_role, self.forward_proof]
 
     def __post_init__(self):
+        if type(self.forward_role) is not bool or type(self.forward_proof) is not bool:
+            raise ValueError("invalid role projection")
+        if self.projection and (
+            self.account_path is not None or self.role_headers is None
+        ):
+            raise ValueError("projection requires a dedicated role application")
         if type(self.initialize_stored_fingerprint) is not bool or (
             self.initialize_stored_fingerprint and not self.stored_device_profiles
         ):
@@ -177,7 +192,7 @@ class PlayerDelivery:
             seen.add(names)
 
     def cookie_profile(self, cookies, digest):
-        if not self.additional_cookie_profiles:
+        if not self.additional_cookie_profiles and not self.projection:
             return self.cookie_names
         # Field order is part of the signed credential. Never combine layouts
         # or let the issuer response pick the order by JSON insertion order.
@@ -208,6 +223,8 @@ class PlayerDelivery:
             self.cookie_names,
             self.proof_header,
         ]
+        if self.projection:
+            contract.append(self.projection)
         if self.additional_cookie_profiles:
             contract.append(["cookie-profiles-v1", self.additional_cookie_profiles])
         if policy.role_body:
@@ -274,7 +291,7 @@ class PlayerDelivery:
             or type(credential) is not str
             or not re.fullmatch("[0-9a-f]{64}", credential)
             or not hmac.compare_digest(credential, expected.credential_sha256)
-            or session
+            or (session or self.projection)
             and expected.application_sha256 is None
         ):
             raise ValueError("unverified player credential")
@@ -312,7 +329,7 @@ class PlayerDelivery:
                 and type(expected.region) is str
                 and (expected.role_id, expected.region) == (query[0][1], query[1][1])
             ):
-                return () if session else query
+                return () if session or not self.forward_role else query
         raise ValueError("unverified player role")
 
     @staticmethod
@@ -370,6 +387,8 @@ async def obtain_material(
             if path == policy.account_path
             else policy.role_headers
         )
+    if not form and policy.projection:
+        target["projection"] = policy.projection
     if application:
         target["application"] = application.contract()
         if application.request_id_header:
@@ -492,7 +511,12 @@ async def obtain_material(
             raise ValueError("session material changed")
     if len(names) > 8 and len(cookie_header) > 8192:
         raise ValueError("invalid player cookie header size")
-    headers = [("Cookie", cookie_header), (policy.proof_header, proof)]
+    # Always require and validate issuer proof above. Only an enrolled GET
+    # projection can keep the proof off the resource's wire.
+    headers = [("Cookie", cookie_header)]
+    if policy.forward_proof:
+        headers.append((policy.proof_header, proof))
+    application_start = len(headers)
     device_values = ()
     if application:
         headers.extend(application.constants)
@@ -513,8 +537,12 @@ async def obtain_material(
             device_values = (device["id"], device["fp"])
             headers.extend(zip((id_name, fp_name), device_values))
     if expected.application_sha256 is not None:
-        values = sorted((name.lower(), value) for name, value in headers[2:])
+        values = sorted(
+            (name.lower(), value) for name, value in headers[application_start:]
+        )
         comparison = [policy.proof_header.lower(), values]
+        if policy.projection:
+            comparison.append(policy.projection)
         if application and application.request_id_header:
             comparison.append(["request-id-v1", application.request_id_header.lower()])
         encoded = json.dumps(

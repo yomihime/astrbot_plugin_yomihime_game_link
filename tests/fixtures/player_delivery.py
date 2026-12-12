@@ -98,6 +98,10 @@ class PlayerPeer:
             pairs = [[self.policy.delivery.account_parameter, claims["sub"]]]
         elif role := self.policy.role_at(target["path"]):
             pairs = [list(pair) for pair in role.query.from_claims(claims)]
+            if target.get("projection") != self.policy.delivery.projection:
+                raise web.HTTPForbidden()
+            if not self.policy.delivery.forward_role:
+                pairs = []
             pairs.extend(list(pair) for pair in self.role_arguments)
             role_json = self.role_json
         else:
@@ -166,6 +170,17 @@ class PlayerPeer:
 
     async def resource(self, request):
         proof = request.headers.get(self.policy.delivery.proof_header)
+        if not self.policy.delivery.forward_proof:
+            if proof is not None:
+                raise web.HTTPForbidden()
+            matches = [
+                key
+                for key, (cookies, target, *_rest) in self.pending.items()
+                if target["path"] == request.path and cookies == dict(request.cookies)
+            ]
+            if len(matches) != 1:
+                raise web.HTTPForbidden()
+            proof = matches[0]
         material = self.pending.pop(proof, None)
         if not material:
             raise web.HTTPForbidden()

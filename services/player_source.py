@@ -308,6 +308,15 @@ class PlayerReadPolicy:
                 return
             if type(self.delivery) is not PlayerDelivery:
                 raise TypeError("invalid player delivery policy")
+            if self.delivery.projection and (
+                not self.role_query
+                or self.role_body
+                or self.additional_roles
+                or any(
+                    f.optional or len(f.choices) != 1 for f in self.role_query.fields
+                )
+            ):
+                raise ValueError("projection requires one fixed role GET")
             if (self.path == self.delivery.account_path) != (self.role_query is None):
                 raise ValueError("account and role reads require distinct paths")
             if self.delivery.role_headers is not None and self.role_query is None:

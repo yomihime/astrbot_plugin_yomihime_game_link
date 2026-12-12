@@ -570,3 +570,20 @@ An optional TextBlock with no fallback can contain an empty string or
 ASCII spaces to preserve one blank line in plain text. Each spacer consumes
 the usual block, line and character budgets. Required text still needs
 visible content. Embedded control characters still render as spaces.
+
+## Projecting a verified role read
+
+A dedicated role GET with a fixed application and fixed arguments may set
+PlayerDelivery.forward_role or forward_proof to false. Both default to true.
+The issuer still attests the account, role, region and ordered credential
+digest and must return valid short-lived material including proof. Core
+checks the exact ordered cookie digest and the application's comparison hash.
+Only the resource request omits the selected fields. This never enables
+account reads, redirects, mutation or arbitrary headers.
+
+For a non-default projection append ["role-get-v1", forward_role, forward_proof]
+to the application comparison before any request identifier marker. The
+issuer target includes the same projection and the resource's actual query.
+A change of projection requires a new grant. The optional x-rpc-signgame
+header is a fixed application identifier of up to 16 lowercase letters,
+digits and underscores beginning with a letter.

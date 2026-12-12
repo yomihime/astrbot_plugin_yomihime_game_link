@@ -26,6 +26,72 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             self.delivery,
         )
 
+    def test_projected_get_keeps_identity_and_ordered_cookie_checks(self):
+        from ygl_test_subject.services.player_source import (
+            PlayerQueryField,
+            PlayerRoleResource,
+        )
+
+        headers = PlayerApplicationHeaders((("x-rpc-signgame", "sample"),))
+        delivery = PlayerDelivery(
+            None, role_headers=headers, cookie_names=("id", "sid")
+        )
+        query = replace(
+            self.policy.role_query, fields=(PlayerQueryField("lang", ("fr",)),)
+        )
+        original = replace(self.policy, delivery=delivery, role_query=query)
+        credential = hashlib.sha256(b"id=19;sid=example").hexdigest()
+        claims = dict(
+            sub="19", credential_sha256=credential, role_id="12", region="asia"
+        )
+        expected = PlayerReadExpectation(
+            "19", credential, role_id="12", region="asia", application_sha256="3" * 64
+        )
+        scopes = {original.scope}
+        for role, proof in ((True, False), (False, True), (False, False)):
+            selected = replace(delivery, forward_role=role, forward_proof=proof)
+            policy = replace(original, delivery=selected)
+            self.assertNotIn(policy.scope, scopes)
+            scopes.add(policy.scope)
+            self.assertEqual(
+                selected.query(policy, policy.path, expected, claims),
+                query.from_claims(claims) if role else (),
+            )
+            for change in (
+                dict(role_id="13"),
+                dict(region="eur"),
+                dict(account_id="20"),
+                dict(application_sha256=None),
+                dict(credential_sha256="0" * 64),
+            ):
+                with self.assertRaises(ValueError):
+                    selected.query(
+                        policy, policy.path, replace(expected, **change), claims
+                    )
+            self.assertEqual(
+                selected.cookie_profile(dict(sid="example", id="19"), credential),
+                ("id", "sid"),
+            )
+            with self.assertRaises(ValueError):
+                selected.cookie_profile(dict(sid="different", id="19"), credential)
+            with self.assertRaises(ValueError):
+                replace(policy, additional_roles=(PlayerRoleResource("/other", query),))
+            with self.assertRaises(ValueError):
+                replace(
+                    policy,
+                    role_query=replace(
+                        query, fields=(PlayerQueryField("v", maximum=3),)
+                    ),
+                )
+            with self.assertRaises(ValueError):
+                replace(selected, account_path="/account")
+        with self.assertRaises(ValueError):
+            replace(delivery, forward_role=0)
+        with self.assertRaises(ValueError):
+            replace(delivery, forward_proof=False, role_headers=None)
+        with self.assertRaises(ValueError):
+            PlayerApplicationHeaders((("x-rpc-signgame", "bad value"),))
+
     def test_role_bound_session_has_no_query_and_requires_both_comparisons(self):
         from ygl_test_subject.services.player_source import PlayerRoleResource
 
