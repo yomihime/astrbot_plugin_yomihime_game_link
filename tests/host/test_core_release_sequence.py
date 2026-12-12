@@ -22,10 +22,14 @@ from unittest.mock import AsyncMock, Mock, patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from ygl_test_subject.bootstrap.loader import (
+    load_installed_core,
     validate_core_release,
 )
 from ygl_test_subject.bootstrap.release_heads import migrate_release_heads
-from ygl_test_subject.extensions.hot_update_protocol import payload_digest
+from ygl_test_subject.extensions.hot_update_protocol import (
+    parse_release,
+    payload_digest,
+)
 from ygl_test_subject.extensions.installed_release import InstalledRelease
 from ygl_test_subject.extensions.release_limits import RuntimeBundleError
 
@@ -163,6 +167,25 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
         if publish:
             cache.publish("ygl_core", cache.check_core_admission(bundle))
         return generation
+
+    def test_installed_startup_parses_each_manifest_once(self):
+        for ordinary in (True, False):
+            root = self.install(1, ordinary=ordinary)
+            with (
+                self.subTest(ordinary=ordinary),
+                patch(
+                    "ygl_test_subject.extensions.installed_release.parse_release",
+                    wraps=parse_release,
+                ) as first,
+                patch(
+                    "ygl_test_subject.bootstrap.loader.parse_release",
+                    wraps=parse_release,
+                ) as crosscheck,
+            ):
+                bundle = load_installed_core(root)
+                self.bundles.append(bundle)
+                first.assert_called_once_with(bundle.raw)
+                crosscheck.assert_not_called()
 
     async def test_ordinary_refreshes_same_version_preserving_legacy_pin_history(self):
         _, legacy_key = await self.capture(self.install(2))

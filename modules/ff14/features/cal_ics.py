@@ -10,7 +10,7 @@ from dateutil import rrule
 from dateutil.tz import datetime_ambiguous, datetime_exists
 from icalendar import Calendar
 
-from .calendar_models import (
+from .cal_models import (
     CalendarOccurrence,
     CalendarParseResult,
     CalendarWarning,

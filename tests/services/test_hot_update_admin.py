@@ -23,14 +23,14 @@ from ygl_test_subject.core.contracts.administration import (
 )
 from ygl_test_subject.extensions.hot_update_protocol import payload_digest
 from ygl_test_subject.extensions.release_limits import RuntimeBundleError
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
+    SQLiteAdminCredentialRepository,
+)
 from ygl_test_subject.infrastructure.sqlite.database import (
     SQLiteDatabase,
     SQLiteUnitOfWork,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
-    SQLiteAdminCredentialRepository,
-)
-from ygl_test_subject.infrastructure.sqlite.repositories_extension_policy import (
+from ygl_test_subject.infrastructure.sqlite.ext_policy import (
     ExtensionPolicyRepository,
 )
 from ygl_test_subject.services.admin_authorization import (
@@ -606,7 +606,7 @@ class HotUpdateAdminTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def untrusted(*args, **kwargs):
-            from ygl_test_subject.infrastructure.sqlite.repositories_extension_policy import (
+            from ygl_test_subject.infrastructure.sqlite.ext_policy import (
                 PolicyError,
             )
 

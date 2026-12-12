@@ -12,7 +12,7 @@
 - `/ygl ff14 status`：查看当前功能状态和上游限制。
 - `/ygl ff14 item <物品名称或 ID>`：查询公开物品资料与已验证的获取途径。
 - `/ygl ff14 market <物品名称或 ID> [region=cn|global] [server=服务器|dc=大区] [quality=all|nq|hq] [intent=overview|min|listings]`：手动查询 Universalis 行情。省略范围时使用 FF14 模块的默认区域；名称有歧义时选择候选后保留原范围、品质和意图。最低价仅指本次返回数据，挂牌明细最多 5 条样本，不保证全部服务器覆盖或实时可买。
-- `/ygl ff14 logs <国服|国际服> <服务器名> <角色名> [metric=rdps|ndps|cdps]`：查询公开角色战绩。服务器名或角色名含空格时可用双引号包起；也可用 `server_hint=...` 缩小重名服务器结果。
+- `/ygl ff14 logs <服务器名> <角色名> [metric=rdps|ndps|cdps]`：查询公开角色战绩，例如 `/ygl ff14 logs 紫水栈桥 "角色名"`。服务器名或角色名含空格时可用双引号包起；也可用 `server_hint=...` 缩小重名服务器结果。
 - `/ygl ff14 calendar <国服|国际服> [days=7] [timezone=Asia/Shanghai]`：查询从当前本地日期开始的日历活动，`days` 范围为 1 到 30。
 - `/ygl ff14 calendar subscribe <国服|国际服> [timezone=Asia/Shanghai] [time=08:00]`：主动订阅每日活动摘要，默认每天本地 08:00。首次完整采集在设定时刻或之后完成时，当天不发送，从次日开始发送。实际发送受同步结果与任务调度影响，不承诺精确准点。
 - `/ygl ff14 calendar subscriptions [page=1]`：查看本人订阅，每页最多 10 条；日历订阅管理需从本人私聊发出。
@@ -109,6 +109,7 @@ POSIX 入口保留交互终端和文件所有者检查；Windows 入口检查运
 
 在 AstrBot 的插件管理页任选一种方式安装 Core：
 
+- **插件市场**。上架后搜索游戏连结并核对作者和仓库地址。Steam DLC 需要单独安装，先确认 Core 已就绪。
 - **从链接安装**。粘贴仓库地址 `https://github.com/yomihime/astrbot_plugin_yomihime_game_link`。AstrBot 会下载默认分支中的插件和已构建页面。
 - **上传 ZIP**。从 [GitHub Releases](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/releases) 下载对应版本的 `astrbot_plugin_yomihime_game_link-v版本号.zip`，在插件管理页直接上传。
 

@@ -595,10 +595,11 @@ class ManagedResourceCache:
                         )
                         await check()
                     return current
+                content_sha256 = hashlib.sha256(content).hexdigest()
                 registered = await self.repository.register_managed(
                     metadata,
                     module_id=module_id,
-                    content_sha256=hashlib.sha256(content).hexdigest(),
+                    content_sha256=content_sha256,
                     now=now,
                     authorization_deadline=authorization_deadline,
                     cache_class=cache_class.value,
@@ -610,7 +611,7 @@ class ManagedResourceCache:
                         asset_id,
                         scope,
                         registered.revision,
-                        hashlib.sha256(content).hexdigest(),
+                        content_sha256,
                         identity,
                     )
                     await check()

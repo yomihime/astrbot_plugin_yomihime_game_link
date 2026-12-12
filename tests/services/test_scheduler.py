@@ -33,8 +33,8 @@ from ygl_test_subject.core.ports import (
 )
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteSchedulerRepository,
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
+from ygl_test_subject.infrastructure.sqlite.subscriptions import (
     SQLiteSubscriptionJobRepository,
     SQLiteSubscriptionLifecycleRepository,
     SQLiteSubscriptionStore,

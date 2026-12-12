@@ -5,9 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from ygl_test_subject.core.lifecycle import _ServiceLifetime
 from ygl_test_subject.core.ports import CollectionRunRequest
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteSchedulerRepository,
-)
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
 
 import yomihime_game_link_sdk as ygl
 from tests.fixtures.b04_runtime import (

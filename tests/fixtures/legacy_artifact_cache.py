@@ -270,7 +270,7 @@ class ArtifactCache(LegacyLedgerReader):
             sorted(
                 (row["path"], row["size"], row["sha256"])
                 for row in doc["files"]
-                if row["path"].startswith("infrastructure/sqlite/migrations/")
+                if row["path"].startswith(("sql/", "infrastructure/sqlite/migrations/"))
                 and row["path"].endswith(".sql")
             )
         )
@@ -636,7 +636,7 @@ def core_migration_inventory(bundle):
         sorted(
             (row["path"], row["size"], row["sha256"])
             for row in bundle.release_doc["files"]
-            if row["path"].startswith("infrastructure/sqlite/migrations/")
+            if row["path"].startswith(("sql/", "infrastructure/sqlite/migrations/"))
             and row["path"].endswith(".sql")
         )
     )

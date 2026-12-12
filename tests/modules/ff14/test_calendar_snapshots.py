@@ -6,18 +6,18 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from ygl_test_subject.modules.ff14.features.calendar import (
-    CalendarCollector,
-    CalendarQuery,
-)
-from ygl_test_subject.modules.ff14.features.calendar_evaluator import (
+from ygl_test_subject.modules.ff14.features.cal_eval import (
     calendar_source_spec,
 )
-from ygl_test_subject.modules.ff14.features.calendar_ics import MAX_BYTES
-from ygl_test_subject.modules.ff14.features.calendar_snapshots import (
+from ygl_test_subject.modules.ff14.features.cal_ics import MAX_BYTES
+from ygl_test_subject.modules.ff14.features.cal_snapshots import (
     MANUAL_COOLDOWN_SECONDS,
     CalendarSnapshots,
     source_key,
+)
+from ygl_test_subject.modules.ff14.features.calendar import (
+    CalendarCollector,
+    CalendarQuery,
 )
 
 from tests.modules.ff14.test_calendar import (
@@ -225,7 +225,7 @@ class CalendarSnapshotsTests(unittest.IsolatedAsyncioTestCase):
 
         self.http.fetch = slow_primary
         with mock.patch(
-            "ygl_test_subject.modules.ff14.features.calendar_snapshots.SOURCE_TIMEOUT_SECONDS",
+            "ygl_test_subject.modules.ff14.features.cal_snapshots.SOURCE_TIMEOUT_SECONDS",
             0.01,
         ):
             await self.sync()
@@ -261,7 +261,7 @@ class CalendarSnapshotsTests(unittest.IsolatedAsyncioTestCase):
             return replace(spec, url=spec.url + "?revision=2") if spec else None
 
         with mock.patch(
-            "ygl_test_subject.modules.ff14.features.calendar_snapshots.calendar_source_spec",
+            "ygl_test_subject.modules.ff14.features.cal_snapshots.calendar_source_spec",
             side_effect=changed,
         ):
             result = await self.query_cn()
@@ -329,7 +329,7 @@ class CalendarRealDiagnosticPortTests(unittest.IsolatedAsyncioTestCase):
         from ygl_test_subject.core.contracts.validation_boundary import (
             validate_contract,
         )
-        from ygl_test_subject.modules.ff14.features.calendar_diagnostics import (
+        from ygl_test_subject.modules.ff14.features.cal_diag import (
             DECLARATION,
         )
         from ygl_test_subject.services.diagnostics import (
@@ -374,7 +374,7 @@ class CalendarRealDiagnosticPortTests(unittest.IsolatedAsyncioTestCase):
         from ygl_test_subject.core.contracts.validation_boundary import (
             validate_contract,
         )
-        from ygl_test_subject.modules.ff14.features.calendar_diagnostics import (
+        from ygl_test_subject.modules.ff14.features.cal_diag import (
             DECLARATION,
         )
         from ygl_test_subject.services.diagnostics import (

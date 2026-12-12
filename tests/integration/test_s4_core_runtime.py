@@ -69,6 +69,8 @@ class CoreRuntimeIntegrationTests(unittest.TestCase):
             "core",
             "services",
             "infrastructure",
+            "sql",
+            "utils",
             "modules",
             "extensions",
             "presentation",

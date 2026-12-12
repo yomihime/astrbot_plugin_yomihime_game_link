@@ -18,7 +18,7 @@ from ..models import (
     ItemRecord,
     ItemSearchPage,
 )
-from .source_diagnostics import report_parse_failure
+from .source_diag import report_parse_failure
 
 XIVAPI_SOURCE = "xivapi_items"
 GARLAND_SOURCE = "garland_items"

@@ -22,7 +22,7 @@ from ygl_test_subject.modules.ff14.features.fflogs import (
 )
 from ygl_test_subject.modules.ff14.features.fflogs_chat import message_parameters
 from ygl_test_subject.modules.ff14.features.fflogs_evidence import RequestMetrics
-from ygl_test_subject.modules.ff14.features.fflogs_scope_contract import (
+from ygl_test_subject.modules.ff14.features.fflogs_scope import (
     SHAPE_QUERY,
     InvocationObservation,
 )

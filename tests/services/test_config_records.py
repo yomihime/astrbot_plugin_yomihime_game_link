@@ -32,14 +32,14 @@ from ygl_test_subject.infrastructure.secret_store import (
     SecretStoreUnavailable,
     SQLiteSecretStore,
 )
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     SQLiteAdminCredentialRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
     SQLiteRecordRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.admin_authorization import (
     AdminAuthorizationService,
     _digest,

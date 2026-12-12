@@ -17,14 +17,14 @@ from ygl_test_subject.core.contracts.services import (
 from ygl_test_subject.core.contracts.storage import SecretReceipt, SecretTarget
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.ports import RevisionConflict
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     SQLiteAdminCredentialRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_runtime import (
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.runtime import (
     RuntimeJournalPhase,
     SQLiteModuleRuntimeRepository,
 )

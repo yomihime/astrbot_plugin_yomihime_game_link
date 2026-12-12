@@ -31,10 +31,10 @@ from ..query_resolution import (
     QueryResolutionError,
     ScopeCatalog,
 )
-from .source_diagnostics import report_parse_failure
+from .source_diag import report_parse_failure
 
 if TYPE_CHECKING:
-    from .server_directory import ServerDirectory
+    from .worlds import ServerDirectory
 
 UNIVERSALIS_SOURCE = "universalis_market"
 SOURCE_ROOT = "https://universalis.app"

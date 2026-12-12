@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from functools import wraps
 
 from ....yomihime_game_link_sdk import DiagnosticDeclaration
-from .diagnostic_declarations import array, integer, obj, text
+from .diag_schema import array, integer, obj, text
 
 STAGES = "bind sync_start sync_end source_start records_read records_claim records_commit source_skip source_end decode parse".split()
 WARNINGS = "INPUT_TOO_LARGE INVALID_UTF8 LINE_LIMIT MALFORMED_SOURCE EVENT_LIMIT PROPERTY_LIMIT INVALID_EVENT INVALID_TIMEZONE FLOATING_TIME_UNSUPPORTED UNSUPPORTED_RECURRENCE RECURRENCE_BUDGET SOURCE_BUDGET OUTPUT_LIMIT CONFLICTING_REVISION ORPHAN_OVERRIDE".split()

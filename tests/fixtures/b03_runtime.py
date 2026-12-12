@@ -18,9 +18,7 @@ from ygl_test_subject.infrastructure.http import HttpTransport, TransportRequest
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteSchedulerRepository,
-)
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
 from ygl_test_subject.services.configuration.operations import ConfigurationService
 from ygl_test_subject.services.module_services import (
     ModuleServicesFactory,

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from ygl_test_subject.core.invocation_budget import InvocationBudgetPolicy
 from ygl_test_subject.extensions.disk_manifest import parse_manifest
 from ygl_test_subject.infrastructure.sync_diagnostics import SyncDiagnostics
-from ygl_test_subject.modules.ff14.features.calendar_snapshots import _diagnostic
+from ygl_test_subject.modules.ff14.features.cal_snapshots import _diagnostic
 from ygl_test_subject.services.core_runtime import CoreRuntime
 
 from tests.core import test_invocation as web_fixture

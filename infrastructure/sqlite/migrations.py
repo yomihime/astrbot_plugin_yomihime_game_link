@@ -83,8 +83,24 @@ class Migration:
         )
 
 
+SQL_DIR = "sql"
+DEFAULT_MIGRATIONS = Path(__file__).resolve().parents[2] / SQL_DIR
+_LEGACY_PREFIX = "infrastructure/sqlite/migrations/"
+
+
 def installed_migrations(release):
-    prefix = "infrastructure/sqlite/migrations/"
+    """Select one inventory layout. A newer loader can also read an older bundle."""
+    prefixes = {
+        prefix
+        for prefix in (SQL_DIR + "/", _LEGACY_PREFIX)
+        if any(
+            name.startswith(prefix) and name.endswith(".sql")
+            for name in release.inventory
+        )
+    }
+    if len(prefixes) != 1:
+        raise MigrationDiscoveryError("expected one SQL migration directory")
+    prefix = prefixes.pop()
     return tuple(
         Migration.from_bytes(release.resource_root / name, release.read_resource(name))
         for name in release.inventory
@@ -204,24 +220,11 @@ class MigrationRunner:
                     raise MigrationChecksumError("applied migration is missing")
                 if (applied[1], applied[2]) != expected:
                     raise MigrationChecksumError("applied migration checksum mismatch")
+            # The write transaction owns a consistent snapshot of the ledger.
+            # Registration already guarantees unique versions.
+            applied_versions = {int(row[0]) for row in applied_rows}
             for migration in self._migrations:
-                try:
-                    applied = connection.execute(
-                        "SELECT checksum, name FROM schema_migrations WHERE version = ?",
-                        (migration.version,),
-                    ).fetchone()
-                except sqlite3.OperationalError as exc:
-                    if migration.version == 0 and "no such table" in str(exc).lower():
-                        applied = None
-                    else:
-                        raise MigrationError(
-                            "schema migration metadata is unavailable"
-                        ) from exc
-                if applied is not None:
-                    if applied[0] != migration.checksum or applied[1] != migration.name:
-                        raise MigrationChecksumError(
-                            "applied migration checksum mismatch"
-                        )
+                if migration.version in applied_versions:
                     continue
                 for statement in _statements(migration.sql):
                     connection.execute(statement)

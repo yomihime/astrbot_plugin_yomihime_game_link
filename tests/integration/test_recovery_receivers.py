@@ -6,10 +6,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    _encode,
-    _load,
-)
+from ygl_test_subject.infrastructure.sqlite.sub_rows import _encode
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
 from ygl_test_subject.presentation.rendering import RenderingFailure
 
 import tests.core.test_invocation as invocation_fixtures

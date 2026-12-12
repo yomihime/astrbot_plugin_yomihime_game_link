@@ -8,6 +8,7 @@ from ...core.contracts.validation_boundary import validate_contract
 from ...core.ports import UniqueConstraintViolation
 from ...yomihime_game_link_sdk.subscriptions import Observation, ObservationCompleteness
 from . import snapshot_parts
+from .snap_layout import record_array
 
 
 def save_snapshot(unit, observation, job_key, encode, *, source_id=None):
@@ -24,7 +25,12 @@ def save_snapshot(unit, observation, job_key, encode, *, source_id=None):
         if payload.pop("source_observation_id") != source_id:
             raise ValueError("projection source mismatch")
     packed = snapshot_parts.pack_payload(
-        unit, observation.key, job_key, observation.observation_id, payload, encode
+        unit,
+        record_array(observation.key),
+        job_key,
+        observation.observation_id,
+        payload,
+        encode,
     )
     serialized = encode(packed)
     unit.execute(
@@ -71,7 +77,7 @@ def read_snapshot(unit, key, job_key, snapshot_id, legacy_id, decode):
     payload = decode(row["payload_json"])
     if row["shared_records"]:
         payload = snapshot_parts.unpack_payload(
-            unit, key, job_key, snapshot_id, payload, decode
+            unit, record_array(key), job_key, snapshot_id, payload, decode
         )
     if row["source_snapshot_id"] is not None:
         payload["source_observation_id"] = row["source_snapshot_id"]

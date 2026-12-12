@@ -54,7 +54,7 @@ from ..extensions.hot_update_protocol import (
 )
 from ..extensions.installed_release import InstalledRelease, release_metadata
 from ..extensions.release_limits import RuntimeBundleError
-from ..infrastructure.sqlite.repositories_extension_policy import (
+from ..infrastructure.sqlite.ext_policy import (
     PolicyError,
     _digest,
     _identity,

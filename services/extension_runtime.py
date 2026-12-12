@@ -41,7 +41,7 @@ from ..extensions.discovery import (
     discover_packages,
 )
 from ..extensions.loader import CandidateState, ExtensionCandidate
-from ..infrastructure.sqlite.repositories_runtime import (
+from ..infrastructure.sqlite.runtime import (
     ModuleRuntimeIntent,
     RuntimeJournalPhase,
     SQLiteModuleRuntimeRepository,

@@ -50,7 +50,7 @@ class _CalendarTransport:
         self.fallback_unavailable = False
         self.requests: list[TransportRequest] = []
         event_day = event_local_date.strftime("%Y%m%d")
-        self.calendar_ics = (
+        self.cal_ics = (
             "BEGIN:VCALENDAR\r\n"
             "VERSION:2.0\r\n"
             "PRODID:-//Yomihime Tests//FF14 Calendar//EN\r\n"
@@ -74,7 +74,7 @@ class _CalendarTransport:
                     HttpResponse(503, {"content-type": "text/plain"}, b"offline")
                 )
             return validate_contract(
-                HttpResponse(200, {"content-type": "text/calendar"}, self.calendar_ics)
+                HttpResponse(200, {"content-type": "text/calendar"}, self.cal_ics)
             )
         if request.source_id == "ff14_calendar_fallback":
             if self.fallback_unavailable:
@@ -82,7 +82,7 @@ class _CalendarTransport:
                     HttpResponse(503, {"content-type": "text/plain"}, b"offline")
                 )
             return validate_contract(
-                HttpResponse(200, {"content-type": "text/calendar"}, self.calendar_ics)
+                HttpResponse(200, {"content-type": "text/calendar"}, self.cal_ics)
             )
         return validate_contract(HttpResponse(404, {}, b""))
 
@@ -614,13 +614,11 @@ class FF14CalendarRuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(good_ids))
         self.assertEqual(count, 2)
         self.assertEqual(failures, ((0, None, None),) * 2)
-        original_feed = self.transport.calendar_ics
+        original_feed = self.transport.cal_ics
         self.transport.fallback_unavailable = True
         for attempt, partial in enumerate((True, False), start=1):
             self.clock.advance(timedelta(hours=6))
-            self.transport.calendar_ics = original_feed.replace(
-                b"END:VCALENDAR\r\n", b""
-            )
+            self.transport.cal_ics = original_feed.replace(b"END:VCALENDAR\r\n", b"")
             self.transport.primary_unavailable = not partial
             jobs = await self.runtime.b04_repositories.scheduler.list_due_jobs(
                 now=self.clock(), limit=10

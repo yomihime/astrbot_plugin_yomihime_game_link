@@ -9,7 +9,6 @@ import re
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
-from decimal import Decimal
 from html.parser import HTMLParser
 from time import monotonic, perf_counter_ns, time
 from urllib.parse import quote
@@ -34,7 +33,6 @@ from ....yomihime_game_link_sdk.errors import (
 from ....yomihime_game_link_sdk.results import (
     CapabilityResult,
     ErrorCode,
-    ErrorDetail,
     ResultStatus,
 )
 from ....yomihime_game_link_sdk.services import (
@@ -48,11 +46,11 @@ from ....yomihime_game_link_sdk.storage import (
     JsonObject,
     SecretMetadataState,
 )
+from ..result import error_result
 from .fflogs_cards import (
     CATALOG_KILL_LIMITATION,
     CATALOG_LIMITATION,
     DETAIL_LIMITATION,
-    HISTORY_INCOMPLETE,
     PROVIDER_CATALOG_SCOPE,
     character_card,
     percentile_text,
@@ -67,26 +65,32 @@ from .fflogs_catalog import (
     FFLogsGraphQLError,
     FFLogsResponseTooLarge,
     match_servers,
-    normalized_encounter_name,
     parse_graphql_envelope,
     resolve_output_metadata,
-    savage_expansion,
     select_character_zones,
-    ultimate_catalog_order,
     ultimate_group_key,
     ultimate_group_name,
 )
 from .fflogs_failures import STAGE_MESSAGES, LookupFailures
+from .fflogs_fetch import catalog_query
+from .fflogs_jobs import job_display
+from .fflogs_models import HISTORY_INCOMPLETE as HISTORY_INCOMPLETE
 from .fflogs_models import (
-    CharacterRanking,
-    CharacterRankingGroup,
     FFLogsPayloadError,
     OutputMetadata,
     PublicCharacter,
-    RankingOrigin,
     parse_public_character,
     parse_rankings,
 )
+from .fflogs_pick import _assemble_catalog_rankings, _public_kill_batch
+from .fflogs_plan import (
+    _bounded_catalog_targets,
+    _catalog_query_targets,
+    _selection_membership_matches,
+    _selection_scope_matches,
+    _target_key,
+)
+from .fflogs_rows import select_groups
 
 SUPPORTED_METRICS = ("rdps", "ndps", "cdps")
 STAT_PERCENTILES = (10, 25, 50, 75, 95, 99, 100)
@@ -102,7 +106,6 @@ CATALOG_BATCH_SIZE = 24
 SMALL_CATALOG_BATCH_SIZE = 12
 HISTORY_CACHE_READERS = 3
 MAX_CHARACTER_ROWS = 40
-PUBLIC_KILL_BATCH_SIZE = 32
 PUBLIC_KILL_CACHE_ENTRIES = 64
 CATALOG_DIAGNOSTIC_BYTES = 16_384
 _NUMBER = re.compile(r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?\Z", re.ASCII)
@@ -360,7 +363,7 @@ class FFLogsCharacterLookup:
         failures=None,
         public_kill_details=False,
     ):
-        from .fflogs_history_cache import history_identity
+        from .fflogs_cache import history_identity
 
         started = monotonic()
         stop_at = deadline if deadline is not None else started + 30
@@ -427,7 +430,7 @@ class FFLogsCharacterLookup:
         failures,
         public_kill_details,
     ):
-        from .fflogs_history_cache import (
+        from .fflogs_cache import (
             HISTORY_CACHE_TTL,
             cache_pack_key,
             cache_packs,
@@ -951,8 +954,8 @@ class FFLogsCharacterLookup:
         reusable,
         metrics=None,
     ):
-        from .fflogs_history_cache import HISTORY_CACHE_TTL
-        from .fflogs_kill_counts import KillCountCharacterHidden, fetch_kill_counts
+        from .fflogs_cache import HISTORY_CACHE_TTL
+        from .fflogs_kills import KillCountCharacterHidden, fetch_kill_counts
 
         batch, row_keys, exact_eligible = _public_kill_batch(
             character, targets, outcomes
@@ -1057,6 +1060,11 @@ class FFLogsCharacterLookup:
         stop_at = deadline if deadline is not None else monotonic() + 30
         hidden = False
         limited = False
+        savage_keys = {
+            _target_key(target, character.metric)
+            for target in targets
+            if target[2] == "savage"
+        }
 
         async def batch(keys):
             nonlocal limited
@@ -1066,52 +1074,7 @@ class FFLogsCharacterLookup:
                 raise ServiceUnavailable()
             if monotonic() >= stop_at:
                 return {key: "not_queried" for key in keys}
-            variables = {
-                key: identity_variables[key]
-                for key in ("name", "serverSlug", "serverRegion", "metric")
-            }
-            # Source and character/server identity are fixed by this invocation.
-            # Every alias retains its full requested scope, not its actual echo.
-            arguments, aliases = [], []
-            if any(key[4] == "Historical" for key in keys):
-                variables["historicalTimeframe"] = "Historical"
-                arguments.append("$historicalTimeframe: RankingTimeframeType!")
-            for index, (
-                zone_id,
-                difficulty_id,
-                partition_id,
-                _,
-                timeframe,
-                spec_name,
-            ) in enumerate(keys):
-                variables[f"z{index}"] = zone_id
-                variables[f"d{index}"] = difficulty_id
-                arguments.extend((f"$z{index}: Int!", f"$d{index}: Int!"))
-                if partition_id is not None:
-                    variables[f"p{index}"] = partition_id
-                    arguments.append(f"$p{index}: Int!")
-                partition_argument = (
-                    f", partition: $p{index}" if partition_id is not None else ""
-                )
-                timeframe_argument = (
-                    ", timeframe: $historicalTimeframe"
-                    if timeframe == "Historical"
-                    else ""
-                )
-                # None means the job argument is omitted, not guessed from rows.
-                assert spec_name is None
-                aliases.append(
-                    f"z{index}: zoneRankings(zoneID: $z{index}, difficulty: $d{index}, metric: $metric{partition_argument}{timeframe_argument})"
-                )
-            query = (
-                "query FF14CatalogCharacter($name: String!, $serverSlug: String!, "
-                "$serverRegion: String!, $metric: CharacterPageRankingMetricType!, "
-                + ", ".join(arguments)
-                + ") { characterData { character(name: $name, serverSlug: $serverSlug, "
-                "serverRegion: $serverRegion) { id name hidden server { name } "
-                + " ".join(aliases)
-                + " } } }"
-            )
+            query, variables = catalog_query(keys, identity_variables)
             try:
                 async with asyncio.timeout(max(0, stop_at - monotonic())):
                     if on_attempt is not None:
@@ -1210,13 +1173,7 @@ class FFLogsCharacterLookup:
                         result[key] = "missing_alias"
                         continue
                     selection = parse_rankings(value[f"z{index}"])
-                    categories = {
-                        category
-                        for target in targets
-                        for category in (target[2],)
-                        if _target_key(target, character.metric) == key
-                    }
-                    if "savage" in categories and (
+                    if key in savage_keys and (
                         selection.size != 8 or selection.difficulty_id != key[1]
                     ):
                         result[key] = (
@@ -1335,7 +1292,7 @@ class FFLogsCharacterLookup:
             and any(key in parameters for key in ("timeframe", "spec_name"))
             and not isinstance(_character_inputs(parameters), CapabilityResult)
         ):
-            from .fflogs_scope_contract import InvocationObservation
+            from .fflogs_scope import InvocationObservation
 
             observation = InvocationObservation(parameters, metrics)
         started = monotonic()
@@ -1527,7 +1484,7 @@ class FFLogsCharacterLookup:
             return source_error(SourceHttpError("credentials_unavailable"))
         try:
             if advanced_filters:
-                from .fflogs_scope_contract import fetch_contract
+                from .fflogs_scope import fetch_contract
 
                 if failures is not None:
                     failures.begin(source_id, "ranking_schema")
@@ -1824,7 +1781,7 @@ class FFLogsCharacterLookup:
                     filters=variables,
                 )
             if advanced_filters:
-                from .fflogs_scope_contract import scoped_facts
+                from .fflogs_scope import scoped_facts
 
                 if observation is not None:
                     observation.stage = "row-fields"
@@ -1988,506 +1945,6 @@ class FFLogsCharacterLookup:
                 ),
             )
         return result
-
-
-def _catalog_query_targets(targets):
-    """Plan explicit non-Echo Savage and unchanged standard Ultimate ranges."""
-    from .fflogs_catalog import savage_partition_qualification
-
-    result = []
-    for zone, difficulty, category in targets:
-        unknown = not zone.partitions
-        for period in zone.partitions:
-            if category == "savage":
-                qualification = savage_partition_qualification(period)
-                if qualification in {"standard", "nonstandard"}:
-                    result.append((zone, difficulty, category, period.partition_id))
-                elif qualification == "unknown":
-                    unknown = True
-                continue
-            name = period.name.casefold().strip()
-            if name.startswith(
-                (
-                    "非标准阵容构成",
-                    "non-standard composition",
-                    "non standard composition",
-                )
-            ):
-                continue
-            if period.partition_id > 0 and name.startswith(
-                ("标准阵容构成", "standard composition")
-            ):
-                result.append((zone, difficulty, category, period.partition_id))
-            else:
-                unknown = True
-        if unknown or not any(
-            target[:3] == (zone, difficulty, category) for target in result
-        ):
-            result.append((zone, difficulty, category, None))
-    return tuple(result)
-
-
-def _target_key(target, metric="rdps"):
-    # These keys never leave one source/character/server invocation. None, -1
-    # and positive partition requests are distinct regardless of response echo.
-    return (
-        target[0].zone_id,
-        target[1].difficulty_id,
-        target[3] if len(target) > 3 else None,
-        metric,
-        "Historical" if target[2] == "ultimate" else None,
-        None,  # specName is deliberately omitted for all jobs.
-    )
-
-
-def _selection_scope_matches(selection, requested):
-    partition = requested[2]
-    return (
-        selection.zone_id == requested[0]
-        and selection.difficulty_id == requested[1]
-        and selection.metric == requested[3]
-        and (
-            partition is None
-            or selection.partition == partition
-            or (partition == -1 and selection.partition > 0)
-        )
-    )
-
-
-def _bounded_catalog_targets(targets, *, limit=None):
-    """Cover distinct names/tiers before spending the budget on historical IDs."""
-    buckets = {}
-    for index, target in enumerate(targets):
-        zone, _, category = target[:3]
-        keys = (
-            tuple(
-                (category, ultimate_group_key(zone.name, item.name))
-                for item in zone.encounters
-            )
-            if category == "ultimate"
-            else ((category, zone.zone_id),)
-        )
-        for key in keys:
-            buckets.setdefault(key, []).append(index)
-    selected = {}
-    categories = {
-        kind: [
-            indexes for (category, _), indexes in buckets.items() if category == kind
-        ]
-        for kind in ("ultimate", "savage")
-    }
-    fair_buckets = [
-        categories[kind][index]
-        for index in range(max(map(len, categories.values()), default=0))
-        for kind in ("ultimate", "savage")
-        if index < len(categories[kind])
-    ]
-    for depth in range(max((len(items) for items in fair_buckets), default=0)):
-        for indexes in fair_buckets:
-            if depth < len(indexes) and (limit is None or len(selected) < limit):
-                selected.setdefault(_target_key(targets[indexes[depth]]), None)
-    # Query order must retain this fair round-robin, not the original catalog
-    # order. Assembly separately iterates `targets` for source display order.
-    by_key = {}
-    for target in targets:
-        by_key.setdefault(_target_key(target), []).append(target)
-    return tuple(target for key in selected for target in by_key[key])
-
-
-def _selection_membership_matches(metadata, zone_id, selection):
-    owners = {
-        item.encounter_id
-        for zone in metadata.zones
-        if zone.zone_id == zone_id
-        for item in zone.encounters
-        if item.zone_id == zone_id
-    }
-    return all(row.encounter_id in owners for row in selection.rows)
-
-
-def _assemble_catalog_rankings(character, metadata, targets, outcomes):
-    """Select entire rows and estimate a separate lower bound for public kills."""
-    warnings = []
-    groups = []
-    savage = {}
-    ultimate = {}
-    selected_expansion, expansion_known = savage_expansion(metadata, character.zone_id)
-    if not expansion_known:
-        warnings.append("部分零式目录人数或目标资料片未知，未据此猜测或回退。")
-    anchor = next(
-        (zone for zone in metadata.zones if zone.zone_id == character.zone_id), None
-    )
-    if (
-        anchor is not None
-        and selected_expansion is not None
-        and selected_expansion != anchor.expansion_id
-    ):
-        warnings.append(
-            "默认副本所属资料片目录无合格八人零式，已按来源资料片列表顺序回退。"
-        )
-    membership_names = []
-    failed_names = []
-    states = {"failed": 0, "not_queried": 0}
-    excluded = []
-    for zone, difficulty, category, requested_partition in targets:
-        requested = _target_key(
-            (zone, difficulty, category, requested_partition), character.metric
-        )
-        selection = outcomes.get(requested, "not_queried")
-        if requested_partition is None:
-            selection = "not_queried"
-            if category == "savage" and zone.partitions:
-                from .fflogs_catalog import savage_partition_qualification
-
-                if all(
-                    savage_partition_qualification(period) == "echo"
-                    for period in zone.partitions
-                ):
-                    selection = "excluded_echo"
-        scope_failed = not isinstance(selection, str) and not _selection_scope_matches(
-            selection, requested
-        )
-        if scope_failed:
-            selection = "failed"
-        state = selection if isinstance(selection, str) else "record"
-        if state in {"missing_alias", "invalid", "request_failed"}:
-            state = "failed"
-        membership_failed = state == "failed_membership" or (
-            not isinstance(selection, str)
-            and not _selection_membership_matches(metadata, zone.zone_id, selection)
-        )
-        if membership_failed:
-            selection, state = "failed", "failed"
-            membership_names.append(zone.name)
-        if state in {"excluded_size", "excluded_difficulty"}:
-            excluded.append((zone.name, state))
-            continue
-        if state in states:
-            states[state] += 1
-            if state == "failed":
-                failed_names.append(zone.name)
-        rows = (
-            {}
-            if isinstance(selection, str)
-            else {row.encounter_id: row for row in selection.rows}
-        )
-        partition = (
-            (requested_partition if requested_partition is not None else -1)
-            if isinstance(selection, str)
-            else selection.partition
-        )
-        partition_name = next(
-            (item.name for item in zone.partitions if item.partition_id == partition),
-            None,
-        )
-        origin = RankingOrigin(
-            zone.zone_id,
-            difficulty.difficulty_id,
-            partition,
-            zone.expansion_name,
-            partition_name,
-            requested_partition=requested_partition,
-            requested_timeframe=requested[4],
-            requested_spec_name=requested[5],
-            composition=(
-                _savage_composition(zone, partition) if category == "savage" else None
-            ),
-        )
-        values = []
-        for encounter in zone.encounters:
-            row = rows.get(encounter.encounter_id)
-            if row is not None and normalized_encounter_name(
-                row.encounter_name
-            ) != normalized_encounter_name(encounter.name):
-                row = None
-                row_state = "failed"
-                states["failed"] += 1
-            else:
-                row_state = (
-                    state
-                    if state != "record"
-                    else "record"
-                    if row is not None
-                    else "no_records"
-                )
-            if row is None:
-                row = CharacterRanking(
-                    encounter.encounter_id,
-                    encounter.name,
-                    None,
-                    None,
-                    None,
-                    source_error=row_state == "failed",
-                    query_state=row_state,
-                )
-            row = replace(
-                row,
-                encounter_name=encounter.name,
-                origin=origin if row_state == "record" else None,
-                query_state=row_state,
-            )
-            values.append(row)
-            if category == "ultimate":
-                key = ultimate_group_key(zone.name, encounter.name)
-                ultimate.setdefault(key, []).append((zone, difficulty, row))
-        if category == "savage":
-            for row in values:
-                savage.setdefault(
-                    (zone.zone_id, difficulty.difficulty_id, row.encounter_id), []
-                ).append((zone, difficulty, row))
-    ultimate_groups = []
-    catalog_order = ultimate_catalog_order(metadata, character.zone_id)
-    for key in sorted(ultimate, key=lambda key: catalog_order.get(key, (1, 0, 0))):
-        entries = ultimate[key]
-        records = [entry for entry in entries if entry[2].query_state == "record"]
-        complete = all(
-            entry[2].query_state in {"record", "no_records"} for entry in entries
-        )
-
-        if records:
-            chosen = min(records, key=_ranking_order)
-        else:
-            # A failed/unqueried historical ID prevents a no-records claim.
-            priority = {"failed": 0, "not_queried": 1, "no_records": 2}
-            chosen = min(
-                entries,
-                key=lambda entry: (
-                    priority.get(entry[2].query_state, 3),
-                    _ranking_order(entry),
-                ),
-            )
-        zone, difficulty, row = chosen
-        row = replace(
-            row,
-            encounter_name=ultimate_group_name(zone.name, row.encounter_name),
-            history_complete=complete,
-            public_kills_lower_bound=_public_kills_lower_bound(
-                entries, zone, difficulty, row
-            ),
-        )
-        ultimate_groups.append(
-            CharacterRankingGroup(
-                zone.zone_id,
-                zone.name,
-                difficulty.difficulty_id,
-                row.origin.partition if row.origin is not None else -1,
-                "ultimate",
-                zone.expansion_name or "—",
-                (row,),
-            )
-        )
-    # Same encounter IDs within the same explicit zone/difficulty only. Names
-    # never merge unrelated targets; the winning performance fields stay intact.
-    grouped = {}
-    for entries in savage.values():
-        records = [entry for entry in entries if entry[2].query_state == "record"]
-        complete = all(
-            entry[2].query_state in {"record", "no_records", "excluded_echo"}
-            for entry in entries
-        )
-        priority = {"failed": 0, "not_queried": 1, "no_records": 2}
-        zone, difficulty, row = (
-            min(records, key=_ranking_order)
-            if records
-            else min(
-                entries,
-                key=lambda entry: (
-                    priority.get(entry[2].query_state, 3),
-                    _ranking_order(entry),
-                ),
-            )
-        )
-        grouped.setdefault(
-            (zone.zone_id, difficulty.difficulty_id), (zone, difficulty, [])
-        )[2].append(
-            replace(
-                row,
-                history_complete=complete,
-                public_kills_lower_bound=_public_kills_lower_bound(
-                    entries, zone, difficulty, row
-                ),
-            )
-        )
-    for zone, difficulty, rows in grouped.values():
-        groups.append(
-            CharacterRankingGroup(
-                zone.zone_id,
-                zone.name,
-                difficulty.difficulty_id,
-                -1,
-                "savage",
-                zone.expansion_name or "—",
-                tuple(rows),
-            )
-        )
-    if not ultimate_groups:
-        warnings.append("未取得符合来源完整命名约定及归属校验的绝境战目录。")
-    if not ultimate_groups or any(
-        not row.history_complete for group in ultimate_groups for row in group.rankings
-    ):
-        warnings.append(HISTORY_INCOMPLETE)
-    if not groups:
-        warnings.append("未取得可核验的八人零式目录；未以角色成绩决定回退。")
-    if states["failed"]:
-        labels = "、".join(dict.fromkeys(failed_names))[:160]
-        warnings.append(
-            f"{labels}：{states['failed']} 个副本范围查询失败；保留已取得记录，历史最佳可能不完整。"
-        )
-    if states["not_queried"]:
-        warnings.append(
-            f"{states['not_queried']} 个副本范围受目标或时间上限限制未查询；结果不完整。"
-        )
-    if membership_names:
-        labels = "、".join(dict.fromkeys(membership_names))[:160]
-        warnings.append(f"{labels}：来源记录的副本归属不一致，该范围未展示成绩。")
-    if excluded:
-        labels = "、".join(dict.fromkeys(name for name, _ in excluded))[:160]
-        warnings.append(f"{labels}：返回人数或难度不符合八人零式范围，已排除该副本。")
-    all_groups = tuple(ultimate_groups + groups)
-    return replace(
-        character,
-        groups=all_groups,
-        rankings=tuple(row for group in all_groups for row in group.rankings),
-        catalog_warnings=tuple(warnings),
-        catalog_complete=not warnings and bool(all_groups),
-        catalog_evaluated=True,
-    )
-
-
-def _public_kill_batch(character, targets, outcomes):
-    """Select whole displayed duty groups, preferring evidence of overlap."""
-    aliases, positives, identities = {}, {}, {}
-    exact_eligible = set()
-    for target in targets:
-        zone, difficulty, category, partition = target
-        if partition is None:
-            continue
-        selection = outcomes.get(_target_key(target, character.metric))
-        if selection is not None and not isinstance(selection, str):
-            if selection.size != 8:
-                continue
-            source_rows = {row.encounter_id: row for row in selection.rows}
-        elif difficulty.sizes == (8,):
-            source_rows = {}
-        else:
-            continue
-        for encounter in zone.encounters:
-            identity = (
-                category,
-                zone.zone_id,
-                difficulty.difficulty_id,
-                encounter.encounter_id,
-            )
-            duty = (
-                (
-                    category,
-                    difficulty.difficulty_id,
-                    difficulty.name,
-                    *ultimate_group_key(zone.name, encounter.name),
-                )
-                if category == "ultimate"
-                else identity
-            )
-            alias = identity[1:]
-            identities[identity] = duty
-            aliases.setdefault(duty, set()).add(alias)
-            if category == "savage" and difficulty.sizes == (8,):
-                exact_eligible.add(duty)
-            record = source_rows.get(encounter.encounter_id)
-            if (
-                record is not None
-                and record.total_kills
-                and normalized_encounter_name(record.encounter_name)
-                == normalized_encounter_name(encounter.name)
-            ):
-                positives.setdefault(duty, set()).add((*alias, partition))
-
-    row_keys, candidates = {}, {}
-    for group in character.groups:
-        for row in group.rankings:
-            if row.query_state not in {"record", "no_records"}:
-                continue
-            identity = (
-                group.category,
-                group.zone_id,
-                group.difficulty_id,
-                row.encounter_id,
-            )
-            duty = identities.get(identity)
-            if duty is None:
-                continue
-            scoped_aliases = aliases[duty]
-            positive_scopes = positives.get(duty, set())
-            if len({alias[0] for alias in scoped_aliases}) != len(scoped_aliases):
-                # The same zone lists multiple same-named encounters. Update
-                # only from the exact encounter selected for this display row.
-                duty = identity
-                scoped_aliases = {identity[1:]}
-                positive_scopes = {
-                    scope for scope in positive_scopes if scope[:3] == identity[1:]
-                }
-            row_keys[identity] = duty
-            candidates[duty] = (scoped_aliases, positive_scopes)
-
-    batch = []
-    for duty, (scopes, _) in sorted(
-        candidates.items(),
-        key=lambda item: (-len({scope[:3] for scope in item[1][1]}), -len(item[1][1])),
-    ):
-        if len(batch) + len(scopes) > PUBLIC_KILL_BATCH_SIZE:
-            continue
-        batch.extend((*scope, duty) for scope in sorted(scopes))
-    return tuple(batch), row_keys, exact_eligible
-
-
-def _public_kills_lower_bound(entries, zone, difficulty, chosen):
-    # Source counts can overlap between periods and across Ultimate reissues.
-    # Without fight identities the largest verified scope is safe to report.
-    name = normalized_encounter_name(difficulty.name)
-    compatible = [
-        (origin.zone_id, row)
-        for origin, scope, row in entries
-        if scope.difficulty_id == difficulty.difficulty_id
-        and normalized_encounter_name(scope.name) == name
-    ]
-    if len({(zone_id, row.encounter_id) for zone_id, row in compatible}) > len(
-        {zone_id for zone_id, _ in compatible}
-    ):
-        compatible = [
-            (zone_id, row)
-            for zone_id, row in compatible
-            if (zone_id, row.encounter_id) == (zone.zone_id, chosen.encounter_id)
-        ]
-    bound = max((row.total_kills or 0 for _, row in compatible), default=0)
-    return bound or None
-
-
-def _savage_composition(zone, partition):
-    from .fflogs_catalog import savage_partition_qualification
-
-    period = next(
-        (item for item in zone.partitions if item.partition_id == partition), None
-    )
-    return savage_partition_qualification(period) if period is not None else None
-
-
-def _ranking_order(entry):
-    """Exact raw descending, then the existing stable numeric identity order."""
-    zone, difficulty, row = entry
-    raw = (
-        row.rank_percent_exact
-        if row.rank_percent_exact is not None
-        else Decimal(str(row.rank_percent))
-        if row.rank_percent is not None
-        else Decimal(-1)
-    )
-    return (
-        raw.copy_negate(),
-        zone.zone_id,
-        row.encounter_id,
-        difficulty.difficulty_id,
-        row.origin.partition if row.origin is not None else -1,
-    )
 
 
 def _catalog_diagnostic(metadata, state, character):
@@ -2791,7 +2248,7 @@ def _character_inputs(parameters: JsonObject):
             ErrorCode.PARAMETER_ERROR,
             "zone_id、difficulty 必须为正整数，partition 必须为 -1 或正整数，且三者同时提供。",
         )
-    from .fflogs_scope_contract import TOKEN
+    from .fflogs_scope import TOKEN
 
     advanced = {
         key: parameters[key] for key in ("timeframe", "spec_name") if key in parameters
@@ -2887,7 +2344,8 @@ def _character_result(
     elif character.partition == -1:
         blocks.append(TextBlock("分区范围：全部分区。"))
 
-    visible = character.rankings[:limit]
+    selected = select_groups(character, limit)
+    visible = selected.rows
     if character.history_fetched_at is not None:
         from datetime import UTC, datetime
 
@@ -2901,7 +2359,7 @@ def _character_result(
         )
     row_lines = []
     for ranking in visible:
-        parts = [ranking.encounter_name]
+        parts = [ranking.encounter_name, f"职业：{job_display(ranking.spec)}"]
         if ranking.query_state == "not_queried":
             parts.append("未查询")
         elif ranking.query_state == "no_records":
@@ -2964,7 +2422,7 @@ def _character_result(
             else DETAIL_LIMITATION
         )
     )
-    if len(character.rankings) > len(visible):
+    if selected.omitted:
         warnings.append(f"战绩较多，结果仅显示前 {limit} 项。")
     url = (
         f"{host}/character/{quote(server_region, safe='')}/"
@@ -2984,6 +2442,7 @@ def _character_result(
             limit=limit,
             explicit_selection=zone is not None,
             metadata=metadata,
+            selected=selected,
         ),
     )
     return CapabilityResult(
@@ -2991,7 +2450,7 @@ def _character_result(
         status=ResultStatus.SUCCESS
         if verified
         and (not catalog_requested or character.catalog_complete)
-        and (not partial_on_truncation or len(visible) == len(character.rankings))
+        and (not partial_on_truncation or not selected.omitted)
         else ResultStatus.PARTIAL_SUCCESS,
         document=document,
         privacy=Privacy.PUBLIC,
@@ -3125,12 +2584,7 @@ def _http_error(
 
 
 def _error(code: ErrorCode, message: str) -> CapabilityResult:
-    return CapabilityResult(
-        result_id="ff14-fflogs-error",
-        status=ResultStatus.ERROR,
-        privacy=Privacy.PUBLIC,
-        error=ErrorDetail(code, message),
-    )
+    return error_result("ff14-fflogs-error", code, message, privacy=Privacy.PUBLIC)
 
 
 def _selection(

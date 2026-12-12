@@ -11,8 +11,8 @@ from unittest.mock import patch
 from ygl_test_subject.core.contracts.services import CommandOutput
 from ygl_test_subject.infrastructure.managed_key_manager import ManagedKeyManager
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
+from ygl_test_subject.infrastructure.sqlite.auth import SQLiteGrantStore
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_auth import SQLiteGrantStore
 
 from tests.services import test_output as output_fixture
 from tests.storage.test_managed_key_manager import _Files, _Key

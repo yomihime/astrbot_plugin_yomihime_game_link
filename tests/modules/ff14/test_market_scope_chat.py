@@ -11,7 +11,7 @@ from ygl_test_subject.modules.ff14.features.chat_context import chat_owner
 from ygl_test_subject.modules.ff14.features.item_chat import ItemChat
 from ygl_test_subject.modules.ff14.features.item_sources import ItemSourceClient
 from ygl_test_subject.modules.ff14.features.market_handler import MarketQueryHandler
-from ygl_test_subject.modules.ff14.features.market_scope_chat import MarketScopeChoices
+from ygl_test_subject.modules.ff14.features.market_scope import MarketScopeChoices
 from ygl_test_subject.modules.ff14.features.market_sources import (
     CatalogSnapshot,
     MarketSourceClient,

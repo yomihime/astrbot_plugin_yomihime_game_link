@@ -13,10 +13,10 @@ from ..infrastructure.sqlite.database import (
     SQLiteDatabaseError,
     SQLiteUnitOfWork,
 )
-from ..infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteDigestWindowRepository,
-    SQLiteSchedulerRepository,
+from ..infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ..infrastructure.sqlite.digest import SQLiteDigestWindowRepository
+from ..infrastructure.sqlite.schedule import SQLiteSchedulerRepository
+from ..infrastructure.sqlite.subscriptions import (
     SQLiteSubscriptionJobRepository,
     SQLiteSubscriptionLifecycleRepository,
     SQLiteSubscriptionStore,
