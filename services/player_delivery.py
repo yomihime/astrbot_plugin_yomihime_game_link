@@ -96,6 +96,7 @@ class PlayerDelivery:
     device_enrollment: bool = False
     stored_device_profiles: bool = False
     initialize_stored_fingerprint: bool = False
+    additional_cookie_profiles: tuple[tuple[str, ...], ...] = ()
 
     def __post_init__(self):
         if type(self.initialize_stored_fingerprint) is not bool or (
@@ -135,13 +136,9 @@ class PlayerDelivery:
         ) or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.account_parameter):
             raise ValueError("invalid player account endpoint")
         if (
-            type(self.cookie_names) is not tuple
-            or not 1 <= len(self.cookie_names) <= (10 if self.exchange_fields else 8)
-            or not all(
-                type(n) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,47}", n)
-                for n in self.cookie_names
-            )
-            or len(set(self.cookie_names)) != len(self.cookie_names)
+            type(self.additional_cookie_profiles) is not tuple
+            or len(self.additional_cookie_profiles) > 7
+            or (self.additional_cookie_profiles and self.exchange_fields is None)
             or type(self.proof_header) is not str
             or not re.fullmatch(
                 r"(?:DS|Signature|X-(?:[A-Za-z0-9]+-){0,5}(?:Proof|Signature))",
@@ -149,6 +146,36 @@ class PlayerDelivery:
             )
         ):
             raise ValueError("invalid credential field policy")
+
+        seen = set()
+        for names in (self.cookie_names, *self.additional_cookie_profiles):
+            if (
+                type(names) is not tuple
+                or not 1 <= len(names) <= (10 if self.exchange_fields else 8)
+                or not all(
+                    type(n) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,47}", n)
+                    for n in names
+                )
+                or len(set(names)) != len(names)
+                or names in seen
+            ):
+                raise ValueError("invalid credential field policy")
+            seen.add(names)
+
+    def cookie_profile(self, cookies, digest):
+        if not self.additional_cookie_profiles:
+            return self.cookie_names
+        # Field order is part of the signed credential. Never combine layouts
+        # or let the issuer response pick the order by JSON insertion order.
+        for names in (self.cookie_names, *self.additional_cookie_profiles):
+            if cookies.keys() != set(names):
+                continue
+            bundle = ";".join(f"{name}={cookies[name]}" for name in names)
+            if hmac.compare_digest(
+                hashlib.sha256(bundle.encode("ascii")).hexdigest(), digest
+            ):
+                return names
+        raise ValueError("unverified credential profile")
 
     def scope(self, policy):
         role = policy.role_query
@@ -167,6 +194,8 @@ class PlayerDelivery:
             self.cookie_names,
             self.proof_header,
         ]
+        if self.additional_cookie_profiles:
+            contract.append(["cookie-profiles-v1", self.additional_cookie_profiles])
         if policy.role_body:
             contract.append(
                 [
@@ -399,10 +428,9 @@ async def obtain_material(
         ), expiry
     cookies, proof = body["cookies"], body["proof"]
     session_read = role is not None and role.session_headers is not None
-    names = role.session_fields if session_read else policy.cookie_names
     if (
         type(cookies) is not dict
-        or set(cookies) != set(names)
+        or not 1 <= len(cookies) <= 10
         or not all(
             type(v) is str and re.fullmatch(r"[A-Za-z0-9_./+=~-]{1,1024}", v)
             for v in cookies.values()
@@ -410,6 +438,13 @@ async def obtain_material(
         or type(proof) is not str
         or not re.fullmatch(r"[A-Za-z0-9_.,/+=:~-]{16,1024}", proof)
     ):
+        raise ValueError("invalid player material")
+    names = (
+        role.session_fields
+        if session_read
+        else policy.cookie_profile(cookies, expected.credential_sha256)
+    )
+    if cookies.keys() != set(names):
         raise ValueError("invalid player material")
     # The compare-only account ID may itself be a public cookie field. Other
     # cookie fields are secrets; redact each separately as well as the bundle.

@@ -242,6 +242,53 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replace(flag, name=name)
 
+    def test_rotated_profiles_bind_the_entire_ordered_bundle_and_scope(self):
+        from ygl_test_subject.services.player_fields import PlayerExchangeSchema
+        from ygl_test_subject.services.player_live_exchange import digest
+
+        base = replace(
+            self.delivery,
+            exchange_path="/exchange",
+            exchange_fields=PlayerExchangeSchema(
+                "os", "cookie", ("cookie",), ("session", "login"), True
+            ),
+        )
+        extra = (("owner", "refresh"), ("refresh", "owner"))
+        policy = replace(base, additional_cookie_profiles=extra)
+        self.assertNotEqual(
+            replace(self.policy, delivery=base).scope,
+            replace(self.policy, delivery=policy).scope,
+        )
+        self.assertEqual(
+            policy.cookie_profile({"session": "a"}, digest("session=a")), ("session",)
+        )
+        cookies = {"refresh": "a", "owner": "b"}
+        self.assertEqual(
+            policy.cookie_profile(cookies, digest("owner=b;refresh=a")), extra[0]
+        )
+        self.assertEqual(
+            policy.cookie_profile(cookies, digest("refresh=a;owner=b")), extra[1]
+        )
+        for bad in (
+            {"refresh": "a"},
+            {**cookies, "session": "a"},
+            {**cookies, "owner": "c"},
+        ):
+            with self.assertRaises(ValueError):
+                policy.cookie_profile(bad, digest("owner=b;refresh=a"))
+        with self.assertRaises(ValueError):
+            replace(self.delivery, additional_cookie_profiles=extra)
+        for profiles in (
+            [("a",)],
+            (("session",),),
+            (("a", "a"),),
+            ((),),
+            (("invalid=",),),
+            (("a",),) * 8,
+        ):
+            with self.assertRaises(ValueError):
+                replace(base, additional_cookie_profiles=profiles)
+
     def test_input_credential_is_required_for_account_read_without_role(self):
         digest = hashlib.sha256(b"one synthetic value").hexdigest()
         claims = {"sub": "19", "credential_sha256": digest}

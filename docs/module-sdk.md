@@ -462,6 +462,16 @@ add its bare digest to the cookie inputs. Authorize the complete next input in
 the signed login grant. Private static references and scalar cookie results
 retain their original format.
 
+## Cookie fields after rotation
+
+With structured exchange a host may declare up to seven
+`additional_cookie_profiles` beside the primary ordered `cookie_names`.
+All participate in the grant scope. Enabling this requires the issuer to
+provide cookies whose complete ordered serialization (`name=value` pairs
+joined by semicolons without spaces) matches the signed credential digest
+and the caller's comparison digest. Missing, mixed or extra fields fail.
+Separate session reads still use only their dedicated session layout.
+
 ## Issuer-confirmed device metadata
 
 A private write capability can use `http.exchange_player_device` when the host
