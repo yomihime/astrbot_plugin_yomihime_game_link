@@ -41,8 +41,15 @@ class PlayerApplicationHeaders:
     constants: tuple[tuple[str, str], ...] = ()
     issuer_device: bool = False
     device_format: str = "rpc"
+    request_id_header: str | None = None
 
     def __post_init__(self):
+        if self.request_id_header is not None and (
+            type(self.request_id_header) is not str
+            or self.request_id_header not in ("X-Request-Id", "x-rpc-device_id")
+            or self.issuer_device
+        ):
+            raise ValueError("invalid per-request identifier policy")
         if (
             type(self.constants) is not tuple
             or len(self.constants) > len(_APPLICATION_FIELDS)
@@ -77,6 +84,8 @@ class PlayerApplicationHeaders:
         }
         if self.issuer_device:
             contract["device_format"] = self.device_format
+        if self.request_id_header:
+            contract["request_id_header"] = self.request_id_header
         return contract
 
 
@@ -269,14 +278,20 @@ class PlayerDelivery:
             and expected.application_sha256 is None
         ):
             raise ValueError("unverified player credential")
+        application = (
+            role.session_headers
+            if session
+            else self.account_headers
+            if path == self.account_path
+            else self.role_headers
+        )
+        if (
+            application
+            and application.request_id_header
+            and expected.application_sha256 is None
+        ):
+            raise ValueError("request identifier requires an application comparison")
         if expected.application_sha256 is not None:
-            application = (
-                role.session_headers
-                if session
-                else self.account_headers
-                if path == self.account_path
-                else self.role_headers
-            )
             if (
                 application is None
                 or type(expected.application_sha256) is not str
@@ -357,6 +372,10 @@ async def obtain_material(
         )
     if application:
         target["application"] = application.contract()
+        if application.request_id_header:
+            # Bind the same host-generated value to the issuer's target and
+            # the resource. The module never supplies an identifier or header.
+            target["request_id"] = secrets.token_hex(16).upper()
     # The connector may queue after the grant was checked. Recheck immediately
     # before aiohttp writes the request carrying the encrypted-store ticket.
     trace = aiohttp.TraceConfig()
@@ -495,8 +514,11 @@ async def obtain_material(
             headers.extend(zip((id_name, fp_name), device_values))
     if expected.application_sha256 is not None:
         values = sorted((name.lower(), value) for name, value in headers[2:])
+        comparison = [policy.proof_header.lower(), values]
+        if application and application.request_id_header:
+            comparison.append(["request-id-v1", application.request_id_header.lower()])
         encoded = json.dumps(
-            [policy.proof_header.lower(), values],
+            comparison,
             ensure_ascii=True,
             separators=(",", ":"),
         ).encode("ascii")
@@ -504,6 +526,9 @@ async def obtain_material(
             hashlib.sha256(encoded).hexdigest(), expected.application_sha256
         ):
             raise ValueError("unverified application profile")
+    if application and application.request_id_header:
+        headers.append((application.request_id_header, target["request_id"]))
+        device_values = (target["request_id"],)
     if role_json:
         headers.append(("Content-Type", "application/json"))
     result = CredentialLease(

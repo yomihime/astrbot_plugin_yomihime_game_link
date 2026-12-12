@@ -151,6 +151,35 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(detail, body=PlayerRoleBody("role_id"))
 
+    def test_per_request_identifier_requires_explicit_host_policy_and_comparison(self):
+        fixed = PlayerApplicationHeaders((("x-rpc-channel", "test"),))
+        ephemeral = replace(fixed, request_id_header="x-rpc-device_id")
+        self.assertNotIn("request_id_header", fixed.contract())
+        self.assertEqual(ephemeral.contract()["request_id_header"], "x-rpc-device_id")
+        for name in ("Cookie", "DS", "Host", "x-rpc-device_fp", "", 1):
+            with self.assertRaises(ValueError):
+                replace(fixed, request_id_header=name)
+        with self.assertRaises(ValueError):
+            replace(ephemeral, issuer_device=True)
+        policy = replace(
+            self.policy, delivery=replace(self.delivery, role_headers=ephemeral)
+        )
+        for headers in (fixed, replace(fixed, request_id_header="X-Request-Id")):
+            self.assertNotEqual(
+                policy.scope,
+                replace(
+                    self.policy, delivery=replace(self.delivery, role_headers=headers)
+                ).scope,
+            )
+        claims = dict(sub="19", credential_sha256="1" * 64, role_id="12", region="asia")
+        expected = PlayerReadExpectation("19", "1" * 64, "12", "asia")
+        with self.assertRaises(ValueError):
+            policy.delivery.query(policy, policy.path, expected, claims)
+        result = policy.delivery.query(
+            policy, policy.path, replace(expected, application_sha256="2" * 64), claims
+        )
+        self.assertEqual(result, (("role_id", "12"), ("server", "asia")))
+
     def test_role_only_delivery_has_no_account_or_exchange_authority(self):
         bare = PlayerDelivery(None)
         policy = replace(self.policy, delivery=bare)

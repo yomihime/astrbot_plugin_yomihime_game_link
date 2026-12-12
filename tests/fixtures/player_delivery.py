@@ -190,6 +190,14 @@ class PlayerPeer:
             raise web.HTTPForbidden()
         if application:
             wanted = dict(application.constants)
+            if application.request_id_header:
+                request_id = target["request_id"]
+                if (
+                    len(request_id) != 32
+                    or bytes.fromhex(request_id).hex().upper() != request_id
+                ):
+                    raise web.HTTPForbidden()
+                wanted[application.request_id_header] = request_id
             if device:
                 names = (
                     ("x-rpc-device_id", "x-rpc-device_fp")

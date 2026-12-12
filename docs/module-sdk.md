@@ -472,6 +472,20 @@ joined by semicolons without spaces) matches the signed credential digest
 and the caller's comparison digest. Missing, mixed or extra fields fail.
 Separate session reads still use only their dedicated session layout.
 
+## Per-request identifiers on private reads
+
+A host application profile can opt into a fresh request identifier through
+`request_id_header`. The two supported names are `X-Request-Id` and
+`x-rpc-device_id`. This option excludes issuer-provided device pairs. Core
+creates 16 random bytes, encodes them as uppercase hex and binds the value
+to the issuer target and the resource request. The issuer must echo the
+complete target. The module supplies no identifier value.
+
+The profile changes the grant scope. The application comparison is required
+and appends `["request-id-v1", lower_case_header_name]` to the array of
+proof name and sorted constant header pairs before hashing. Existing
+profiles retain their previous comparison and grant formats.
+
 ## Role-only delivery and typed list inputs
 
 A host can register a private role source with PlayerDelivery(None) and
