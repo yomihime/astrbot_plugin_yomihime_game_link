@@ -31,6 +31,7 @@ class PlayerPeer:
         self.ticket_ttl = 300
         self.pending = {}
         self.role_arguments = ()
+        self.role_prefix = ()
         self.role_json = None
         self.role_json_method = "POST"
         self.receipts = []
@@ -103,6 +104,7 @@ class PlayerPeer:
                 raise web.HTTPForbidden()
             if not self.policy.delivery.forward_role:
                 pairs = []
+            pairs = [list(pair) for pair in self.role_prefix] + pairs
             pairs.extend(list(pair) for pair in self.role_arguments)
             role_json = self.role_json
         else:

@@ -78,6 +78,18 @@ when used, appends `["fixed-role-get-v1", [[name, value], ...]]` after any
 role projection and before any request identifier. A dedicated policy may
 omit the proof on the resource wire but must still include the role in JSON.
 
+An ordered role GET may declare a nonempty PlayerDelivery.role_prefix.
+These names must exactly match the first fixed query fields, in order.
+The host places them before the two verified role fields and appends the
+remaining fixed fields. This requires a dedicated role GET with no body,
+no account path and no additional resources. The projection in the signed
+scope, issuer target and application comparison is
+`["ordered-role-get-v1", [prefix names], forward_proof]`. The comparison
+and exact cookie bundle digest remain mandatory even for a cookie-only
+profile. Such a profile explicitly disables proof forwarding and omits
+application headers, so its compared application list is empty. Issuer
+confirmation of the precise target and proof is still required.
+
 A module uses the private generation's public SDK:
 
 ```python

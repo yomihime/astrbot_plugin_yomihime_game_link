@@ -343,6 +343,11 @@ class PlayerReadPolicy:
                     and (not self.role_body.get_flags or not self.delivery.forward_role)
                 )
                 or self.additional_roles
+                or self.delivery.role_prefix
+                != tuple(
+                    f.name
+                    for f in self.role_query.fields[: len(self.delivery.role_prefix)]
+                )
                 or any(
                     f.optional or len(f.choices) != 1 for f in self.role_query.fields
                 )
@@ -547,6 +552,8 @@ class PlayerReadPolicy:
                     )
                     + arguments
                 )
+                if type(self.delivery) is PlayerDelivery and self.delivery.role_prefix:
+                    return self.delivery.order_role_fields(pairs)
                 if role_json:
                     return json.dumps(dict(pairs), separators=(",", ":")).encode(
                         "ascii"

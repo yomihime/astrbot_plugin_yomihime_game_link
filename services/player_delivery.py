@@ -111,9 +111,12 @@ class PlayerDelivery:
     forward_role: bool = True
     forward_proof: bool = True
     exchange_profile: PlayerExchangeProfile | None = None
+    role_prefix: tuple[str, ...] = ()
 
     @property
     def projection(self):
+        if self.role_prefix:
+            return ["ordered-role-get-v1", list(self.role_prefix), self.forward_proof]
         if self.forward_role and self.forward_proof:
             return None
         return ["role-get-v1", self.forward_role, self.forward_proof]
@@ -121,8 +124,23 @@ class PlayerDelivery:
     def __post_init__(self):
         if type(self.forward_role) is not bool or type(self.forward_proof) is not bool:
             raise ValueError("invalid role projection")
+        if type(self.role_prefix) is not tuple or (
+            self.role_prefix
+            and (
+                not self.forward_role
+                or len(self.role_prefix) > 8
+                or any(
+                    type(k) is not str or not re.fullmatch("[a-z][a-z0-9_]{0,31}", k)
+                    for k in self.role_prefix
+                )
+                or len(set(self.role_prefix)) != len(self.role_prefix)
+            )
+        ):
+            raise ValueError("invalid fixed role query prefix")
         if self.projection and (
-            self.account_path is not None or self.role_headers is None
+            self.account_path is not None
+            or self.role_headers is None
+            and (not self.role_prefix or self.forward_proof)
         ):
             raise ValueError("projection requires a dedicated role application")
         if type(self.initialize_stored_fingerprint) is not bool or (
@@ -198,6 +216,14 @@ class PlayerDelivery:
             ):
                 raise ValueError("invalid credential field policy")
             seen.add(names)
+
+    def order_role_fields(self, pairs):
+        # Input is the two verified claims followed by policy-validated
+        # arguments. No module-supplied ordering participates in the proof.
+        end = 2 + len(self.role_prefix)
+        if tuple(k for k, _ in pairs[2:end]) != self.role_prefix:
+            raise ValueError("missing fixed role prefix")
+        return pairs[2:end] + pairs[:2] + pairs[end:]
 
     def cookie_profile(self, cookies, digest):
         if not self.additional_cookie_profiles and not self.projection:
@@ -322,7 +348,7 @@ class PlayerDelivery:
             raise ValueError("request identifier requires an application comparison")
         if expected.application_sha256 is not None:
             if (
-                application is None
+                (application is None and not self.role_prefix)
                 or type(expected.application_sha256) is not str
                 or not re.fullmatch(r"[0-9a-f]{64}", expected.application_sha256)
             ):

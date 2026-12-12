@@ -92,6 +92,55 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PlayerApplicationHeaders((("x-rpc-signgame", "bad value"),))
 
+    def test_ordered_get_binds_fixed_prefix_role_and_cookie_profile(self):
+        from ygl_test_subject.services.player_source import PlayerQueryField
+
+        fields = (
+            PlayerQueryField("lang", ("fr",)),
+            PlayerQueryField("view", ("basic",)),
+        )
+        query = replace(self.policy.role_query, fields=fields)
+        delivery = PlayerDelivery(
+            None, cookie_names=("id", "sid"), forward_proof=False, role_prefix=("lang",)
+        )
+        policy = replace(self.policy, role_query=query, delivery=delivery)
+        credential = hashlib.sha256(b"id=19;sid=example").hexdigest()
+        claims = dict(
+            sub="19", credential_sha256=credential, role_id="12", region="asia"
+        )
+        expected = PlayerReadExpectation(
+            "19", credential, role_id="12", region="asia", application_sha256="3" * 64
+        )
+        role = delivery.query(policy, policy.path, expected, claims)
+        extra = query.arguments((("view", "basic"), ("lang", "fr")))
+        self.assertEqual(
+            delivery.order_role_fields(role + extra),
+            (("lang", "fr"), *role, ("view", "basic")),
+        )
+        changed = replace(delivery, role_prefix=("lang", "view"))
+        self.assertNotEqual(policy.scope, replace(policy, delivery=changed).scope)
+        with self.assertRaises(ValueError):
+            delivery.query(
+                policy, policy.path, replace(expected, application_sha256=None), claims
+            )
+        with self.assertRaises(ValueError):
+            delivery.order_role_fields(role)
+        with self.assertRaises(ValueError):
+            delivery.cookie_profile(dict(id="19", sid="another"), credential)
+        with self.assertRaises(ValueError):
+            replace(delivery, forward_role=False)
+        with self.assertRaises(ValueError):
+            replace(delivery, forward_proof=True)
+        for names in (
+            ("view",),
+            ("lang", "lang"),
+            ("role_id",),
+            ("lang", "view", "extra"),
+            ["lang"],
+        ):
+            with self.assertRaises(ValueError):
+                replace(policy, delivery=replace(delivery, role_prefix=names))
+
     def test_role_bound_session_has_no_query_and_requires_both_comparisons(self):
         from ygl_test_subject.services.player_source import PlayerRoleResource
 
