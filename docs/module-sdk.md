@@ -221,6 +221,31 @@ The earlier private binding has been removed from active Host/FF14 code; no
 legacy raw-event fallback or second message channel is supported. Item,
 quality, region and candidate-confirmation rules remain FF14 business rules.
 
+## Completing a command without a reply
+
+A root command handler that finishes its work and deliberately sends nothing
+can return a payload-free result, using its declared privacy:
+
+```python
+return ygl.CapabilityResult("ack", ygl.ResultStatus.HANDLED_NO_OUTPUT, privacy=privacy)
+```
+
+Core checks the invocation and its current authority, records the disposition
+for retries of this invocation, and returns an output status of `no_output`.
+The result carries no document, facts, warnings, timestamps, provenance, analysis
+request or error. It creates no chat message or platform receipt. A private
+command exposes only the routing disposition to its caller.
+
+Use the ordinary error path for a missing match, failed handler or denied
+request. Tools, nested capabilities and public Web queries retain their data
+contracts. Extensions supporting older Core builds can check for
+`ResultStatus.HANDLED_NO_OUTPUT` on the host-provided SDK.
+
+Core migration 0340 preserves existing output claims and adds the completed
+`no_output` disposition. Older Core builds refuse a database with this migration
+at startup, including databases that have only historical message receipts. To
+roll back binaries, restore the corresponding pre-upgrade database backup.
+
 ## Public ERROR facts
 
 An ERROR result may omit model facts. When it supplies facts, Core accepts only
@@ -448,3 +473,117 @@ A host that works with a compatible ticket issuer can bind one private capabilit
 During a direct command, `services.accounts.begin_login(context)` returns a login session. The external issuer supplies a short-lived confirmation code for that session. The module passes both values to `services.accounts.confirm_player_login(context, session_id, code)`. Core verifies the exchange, stores the player's credential and returns a grant reference. The confirmation code belongs in the private exchange and must be kept out of logs and result documents.
 
 For a subsequent direct command from the same player, bind the invocation and call `scope.http.fetch_player(HttpRequest(source_id, path))`. Core selects the current player's unique live grant, checks the request purpose, and supplies the Bearer header. Revocation applies while a request waits for the connection and before Core returns a response. Ambiguous grants, other routes, request parameters and caller-chosen headers are rejected. A host with no configured issuer rejects confirmation. The initial contract covers a fixed GET and a cooperating issuer. Cookie exchange, role selection and game-specific request signing require further provider support.
+
+## Receiving bot identity on root chat commands
+
+A verified root chat command may carry `InvocationView.bot_self_id`. Core reads the adapter's receiving identity from that event and verifies it again at admission. It omits this value from representations, derived calls, tools and scheduled work. An adapter that does not provide an identity leaves the field empty. Modules can distinguish two receiving bots on the same adapter. Player, source and delivery permissions continue to depend on the issued invocation.
+
+## Versioned live session references
+
+A live ticket exchange may return a version 2 session reference with the
+`v2_ygls1_` prefix and 64 lowercase hex digits. The scalar call preserves the
+prefix and the field projection reports version 2. A versioned result cannot
+add its bare digest to the cookie inputs. Authorize the complete next input in
+the signed login grant. Private static references and scalar cookie results
+retain their original format.
+
+## Cookie fields after rotation
+
+With structured exchange a host may declare up to seven
+`additional_cookie_profiles` beside the primary ordered `cookie_names`.
+All participate in the grant scope. Enabling this requires the issuer to
+provide cookies whose complete ordered serialization (`name=value` pairs
+joined by semicolons without spaces) matches the signed credential digest
+and the caller's comparison digest. Missing, mixed or extra fields fail.
+Separate session reads still use only their dedicated session layout.
+
+## Per-request identifiers on private reads
+
+A host application profile can opt into a fresh request identifier through
+`request_id_header`. The two supported names are `X-Request-Id` and
+`x-rpc-device_id`. This option excludes issuer-provided device pairs. Core
+creates 16 random bytes, encodes them as uppercase hex and binds the value
+to the issuer target and the resource request. The issuer must echo the
+complete target. The module supplies no identifier value.
+
+The profile changes the grant scope. The application comparison is required
+and appends `["request-id-v1", lower_case_header_name]` to the array of
+proof name and sorted constant header pairs before hashing. Existing
+profiles retain their previous comparison and grant formats.
+
+## Role-only delivery and typed list inputs
+
+A host can register a private role source with PlayerDelivery(None) and
+a verified role query. This grants no account path, credential exchange
+or reference operations. Use a separate source and grant for each host.
+
+PlayerRoleBody accepts an optional immutable PlayerRecord for list elements
+alongside numeric IDs. Declare required and optional field pairs explicitly.
+Scalar rules are id, uint, flag and label. Nested records and bounded
+(minimum, maximum, element) lists are supported. The schema, including
+bounds and optional fields, participates in the grant scope. Typed requests
+allow up to 512 KiB before issuer fields are added. The original ID-only
+limit stays at 16 KiB. Only the issuer supplies top-level role and region.
+The module still uses fetch_player with its comparison-only expectation.
+
+## Issuer-confirmed device metadata
+
+A private write capability can use `http.exchange_player_device` when the host
+and signed login explicitly enable device enrollment. Supply the same account
+and session digest as the successful cookie exchange. Call stages `register`,
+`login`, `save` in order. Results are private metadata and a signed business
+code per stage. A negative code is a completed refusal. No code or metadata
+grants resource access. A missing or unverifiable outcome raises a service
+error. Issuers must bind all stages to the predecessor receipt, retain the
+cookie reference, append one outcome at a time and preserve device identity.
+
+A host may explicitly enable `stored_device_profiles` together with enrollment.
+The signed `device_profile` must name the only allowed cookie input
+(`session_sha256`), the approved `profile_sha256`, and the existing
+`fingerprint_sha256` or null. For device operations pass the SHA-256 of
+`device-profile-v1:<session_sha256>:<profile_sha256>` as ASCII. Use lowercase
+hex throughout. The cookie exchange still takes the session digest. A pinned
+fingerprint requires login then save, while null requires register first.
+The signed profile cannot change on any exchange. Neither the profile digest
+nor the metadata is a resource read grant.
+
+A separate `initialize_stored_fingerprint` policy and signed
+`device_profile.initialize_sha256` allow stage `initialize` with that input
+digest. Only a profile with no stored fingerprint and three successful
+enrollment receipts qualifies. The issuer returns independent metadata for the
+same device in `initialization`. Earlier receipts retain the enrollment values.
+A missing grant, identity change or uncertain submission never permits a retry
+through a different stage.
+
+A role resource can also pin a separate session profile and an ordered tuple
+of cookie field names. The caller uses the same fetch_player method with
+the declared query and both comparison hashes. The query must be empty or
+consist of required fields with exactly one host-approved value each. The host checks the signed role
+and region without putting them on the wire. The issuer must authorize a
+separate session_sha256 for the semicolon-joined session fields (no spaces).
+The application and any required registered device must match the actual delivery. No
+device enrollment result is itself a session grant.
+
+## Explicit text spacing
+
+An optional TextBlock with no fallback can contain an empty string or
+ASCII spaces to preserve one blank line in plain text. Each spacer consumes
+the usual block, line and character budgets. Required text still needs
+visible content. Embedded control characters still render as spaces.
+
+## Projecting a verified role read
+
+A dedicated role GET with a fixed application and fixed arguments may set
+PlayerDelivery.forward_role or forward_proof to false. Both default to true.
+The issuer still attests the account, role, region and ordered credential
+digest and must return valid short-lived material including proof. Core
+checks the exact ordered cookie digest and the application's comparison hash.
+Only the resource request omits the selected fields. This never enables
+account reads, redirects, mutation or arbitrary headers.
+
+For a non-default projection append ["role-get-v1", forward_role, forward_proof]
+to the application comparison before any request identifier marker. The
+issuer target includes the same projection and the resource's actual query.
+A change of projection requires a new grant. The optional x-rpc-signgame
+header is a fixed application identifier of up to 16 lowercase letters,
+digits and underscores beginning with a letter.

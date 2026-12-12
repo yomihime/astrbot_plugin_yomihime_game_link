@@ -22,6 +22,7 @@ from ...core.contracts.administration import (
     AdminOperation,
     ManagementRecoveryProjection,
 )
+from ...core.contracts.contexts import valid_bot_self_id
 from ...core.contracts.validation_boundary import validate_contract
 from ...core.help_catalog import HelpCatalog
 from ...core.ports import MessageTarget, RenderedMessage
@@ -360,6 +361,7 @@ class _IngressEvidence:
     receipt: _MessageReceipt | None = field(default=None, repr=False)
     tool_handle: object | None = field(default=None, repr=False)
     command_text: str | None = field(default=None, repr=False)
+    bot_self_id: str | None = field(default=None, repr=False)
 
 
 class _AstrBotMessageIngress:
@@ -396,6 +398,9 @@ class _AstrBotMessageIngress:
         else:
             facts = self._read_event_facts(event)
         adapter, sender, conversation, kind = facts
+        bot_self_id = (
+            self._receiver(event) if origin is InvocationOrigin.COMMAND else None
+        )
         evidence = _IngressEvidence(
             self._evidence_seal,
             receipt.event if receipt else event,
@@ -409,6 +414,7 @@ class _AstrBotMessageIngress:
             self._message_receipts._text(event)
             if origin is InvocationOrigin.COMMAND
             else None,
+            bot_self_id,
         )
         return HostIngress(
             adapter_id=adapter,
@@ -419,6 +425,7 @@ class _AstrBotMessageIngress:
             evidence=evidence,
             message_text=receipt.text if receipt else None,
             message_correlation=receipt.correlation if receipt else None,
+            bot_self_id=bot_self_id,
         )
 
     def validate(self, origin: InvocationOrigin, ingress: HostIngress) -> bool:
@@ -441,6 +448,8 @@ class _AstrBotMessageIngress:
             facts = self._read_event_facts(evidence.event)
             if self._message_receipts._text(evidence.event) != evidence.command_text:
                 return False
+            if self._receiver(evidence.event) != evidence.bot_self_id:
+                return False
         except Exception:
             return False
         return self._identity_current(ingress, evidence, facts)
@@ -461,7 +470,19 @@ class _AstrBotMessageIngress:
             and ingress.conversation_id == conversation
             and ingress.delivery_route == adapter
             and ingress.conversation_kind is kind
+            and ingress.bot_self_id == evidence.bot_self_id
         )
+
+    @staticmethod
+    def _receiver(event):
+        # Only an adapter accessor on the very same event may supply this
+        # optional fact. Old adapters and unavailable identities remain usable.
+        try:
+            getter = getattr(event, "get_self_id", None)
+            value = getter() if callable(getter) else None
+        except Exception:
+            return None
+        return value if valid_bot_self_id(value) else None
 
     def _owned(self, receipt, handle):
         failed = False

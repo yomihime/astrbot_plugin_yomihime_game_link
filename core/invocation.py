@@ -916,7 +916,14 @@ class Gateway:
         try:
             diagnostic("validate")
             privacy = Privacy.PRIVATE if private else Privacy.PUBLIC
-            return finish(self._valid_result(result, expected_privacy=privacy))
+            return finish(
+                self._valid_result(
+                    result,
+                    expected_privacy=privacy,
+                    root_command=trusted.origin is InvocationOrigin.COMMAND
+                    and trusted.parent_id is None,
+                )
+            )
         except Exception:
             diagnostic("core_failure", code="validation_error")
             return finish(denied(ErrorCode.UNKNOWN), "error")
@@ -982,7 +989,9 @@ class Gateway:
         return checked
 
     @staticmethod
-    def _valid_result(result: object, *, expected_privacy: Privacy) -> CapabilityResult:
+    def _valid_result(
+        result: object, *, expected_privacy: Privacy, root_command: bool = False
+    ) -> CapabilityResult:
         """Rebuild and re-run result invariants at the handler boundary."""
 
         validate_contract(expected_privacy)
@@ -991,6 +1000,8 @@ class Gateway:
             raise TypeError("expected capability result")
         if not isinstance(result.status, ResultStatus):
             raise TypeError("malformed result status")
+        if result.status is ResultStatus.HANDLED_NO_OUTPUT and not root_command:
+            raise ValueError("handled_no_output requires a root command")
         if not isinstance(result.privacy, Privacy):
             raise TypeError("malformed result privacy")
         if result.privacy is not expected_privacy:

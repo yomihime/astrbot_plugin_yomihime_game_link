@@ -457,6 +457,25 @@ class GenericDisplayRendererTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             _bounds(max_asset_reads=0)
 
+    async def test_explicit_spacers_preserve_lines_without_embedded_controls(self):
+        blocks = tuple(
+            validate_contract(TextBlock(text, required=False))
+            for text in ("", "  ", "first\nsecond", "")
+        )
+        result = await _renderer().render(
+            validate_contract(DisplayDocument("Title", "s", blocks)), limits=_limits()
+        )
+        self.assertEqual(result.text, "Title\ns\n\n  \nfirst second\n")
+        for invalid in (
+            TextBlock(""),
+            TextBlock(" "),
+            TextBlock("\n", required=False),
+            TextBlock("\t", required=False),
+            TextBlock("", fallback_text="hidden", required=False),
+        ):
+            with self.assertRaises(ValueError):
+                validate_contract(invalid)
+
     async def test_p07_truncated_image_lines_do_not_return_media_references(self):
         reader = _Reader({"img:one": b"one", "img:two": b"two"})
         backend = _ImageBackend()

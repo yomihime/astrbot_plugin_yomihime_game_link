@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 
 import aiohttp
 
+from ..core.contracts.validation_boundary import validate_contract
 from ..core.ports import SecretOwner
 from ..yomihime_game_link_sdk.errors import SourceHttpError
 from ..yomihime_game_link_sdk.services import (
+    PlayerDeviceResult,
     PlayerExchangeFieldsResult,
     PlayerExchangeResult,
     PlayerReferenceField,
@@ -73,7 +75,7 @@ def outcome(claims, operation, kind, schema=None):
     code, value = result["code"], result["reference"]
     if type(code) is int and -(2**31) <= code < 0 and value is None:
         return PlayerExchangeResult(code)
-    prefix = "ygls1_" if kind == "session" else "yglc1_"
+    prefix = "(?:v2_)?ygls1_" if kind == "session" else "yglc1_"
     if (
         type(code) is not int
         or code != 0
@@ -82,6 +84,97 @@ def outcome(claims, operation, kind, schema=None):
     ):
         raise ValueError("unverified exchange result")
     return PlayerExchangeResult(0, value)
+
+
+DEVICE_STAGES = ("device_register", "device_login", "device_save")
+
+
+def verified_device_profile(claims, delivery):
+    """Require separate issuer approval for a single session and device profile."""
+    if "device_profile" not in claims:
+        return None
+    profile = claims["device_profile"]
+    if (
+        not delivery.stored_device_profiles
+        or type(profile) is not dict
+        or set(profile) - {"initialize_sha256"}
+        != {"session_sha256", "profile_sha256", "fingerprint_sha256"}
+        or "initialize_sha256" in profile
+        and (
+            not delivery.initialize_stored_fingerprint
+            or profile["fingerprint_sha256"] is not None
+        )
+        or any(
+            type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value)
+            for key, value in profile.items()
+            if key != "fingerprint_sha256" or value is not None
+        )
+        or claims["exchange_inputs"]["cookie"] != [profile["session_sha256"]]
+    ):
+        raise ValueError("invalid stored device grant")
+    return profile
+
+
+def device_input(profile):
+    return digest(
+        "device-profile-v1:"
+        + profile["session_sha256"]
+        + ":"
+        + profile["profile_sha256"]
+    )
+
+
+def device_chain(result, operation_for, stages, fingerprint, previous=None):
+    """Only a signed extension of this session's cookie receipt can advance."""
+    if type(result) is not dict:
+        raise ValueError("invalid device receipt")
+    initialized = "initialization" in result
+    if set(result) - {"initialization"} != {
+        "operation",
+        "parent",
+        "reference",
+        "codes",
+        "metadata",
+    }:
+        raise ValueError("invalid device receipt")
+    codes, metadata = result["codes"], result["metadata"]
+    if (
+        type(codes) is not list
+        or not 1 <= len(codes) <= len(stages)
+        or initialized != (stages[len(codes) - 1] == "device_initialize")
+        or result["operation"] != operation_for(stages[len(codes) - 1])
+        or type(result["reference"]) is not str
+        or not re.fullmatch("yglc1_[0-9a-f]{64}", result["reference"])
+        or type(metadata) is not dict
+        or set(metadata) != {"device_id", "fingerprint", "seed_id", "seed_time"}
+        or previous is not None
+        and (
+            result["reference"] != previous["reference"]
+            or codes[:-1] != previous.get("codes", [])
+            or metadata != previous.get("metadata", metadata)
+        )
+    ):
+        raise ValueError("invalid device chain")
+    fresh = metadata
+    if initialized:
+        fresh = result["initialization"]
+        if (
+            type(fresh) is not dict
+            or set(fresh) != set(metadata)
+            or fresh["device_id"] != metadata["device_id"]
+        ):
+            raise ValueError("initialization changed the enrolled device")
+    results = [
+        validate_contract(
+            PlayerDeviceResult(code, **(fresh if i == len(codes) - 1 else metadata))
+        )
+        for i, code in enumerate(codes)
+    ]
+    if fingerprint is not None and not hmac.compare_digest(
+        fingerprint, digest(results[0].fingerprint)
+    ):
+        raise ValueError("issuer changed the stored device fingerprint")
+    return results
 
 
 async def request_receipt(config, token, target, check, reserve):
@@ -147,7 +240,15 @@ async def request_receipt(config, token, target, check, reserve):
 
 
 async def exchange(
-    auth, invocation, source_id, *, account_id, kind, input_sha256, fields=False
+    auth,
+    invocation,
+    source_id,
+    *,
+    account_id,
+    kind,
+    input_sha256,
+    fields=False,
+    device=False,
 ):
     from .authorization import AuthorizationPermissionError
     from .player_issuer import BoundPlayerIssuer
@@ -164,7 +265,13 @@ async def exchange(
         or type(account_id) is not str
         or not re.fullmatch("[0-9]{1,32}", account_id)
         or type(kind) is not str
-        or kind not in {"cookie", "session"}
+        or (
+            kind not in (*DEVICE_STAGES, "device_initialize")
+            if device
+            else kind not in {"cookie", "session"}
+        )
+        or device
+        and (fields or not policy.delivery.device_enrollment)
         or type(input_sha256) is not str
         or not re.fullmatch("[0-9a-f]{64}", input_sha256)
     ):
@@ -180,7 +287,13 @@ async def exchange(
         if not fields or schema is not None:
             return result
         items = (
-            (PlayerReferenceField(kind, 1, result.reference),)
+            (
+                PlayerReferenceField(
+                    kind,
+                    2 if result.reference.startswith("v2_") else 1,
+                    result.reference,
+                ),
+            )
             if result.code == 0
             else ()
         )
@@ -210,28 +323,71 @@ async def exchange(
         claims = verifier.grant_claims(grant, token)
     except Exception:
         raise AuthorizationPermissionError() from None
+
+    profile = claims.get("device_profile")
+    fingerprint = profile["fingerprint_sha256"] if profile else None
+    stages = DEVICE_STAGES[1:] if fingerprint else DEVICE_STAGES
+    device_selector = device_input(profile) if profile else input_sha256
+    selectors = dict.fromkeys(stages, device_selector)
+    if profile and "initialize_sha256" in profile:
+        stages = (*stages, "device_initialize")
+        selectors["device_initialize"] = profile["initialize_sha256"]
+    if device and (
+        kind not in stages or not hmac.compare_digest(selectors[kind], input_sha256)
+    ):
+        raise AuthorizationPermissionError()
+
     # One business exchange per login grant, operation and original input.
     # Covers concurrent commands, process restart and delivery lost after CAS.
-    operation = digest(
-        json.dumps(
-            [
-                grant.grant_id,
-                claims["nonce"],
-                policy.scope,
-                account_id,
-                kind,
-                input_sha256,
-            ],
-            ensure_ascii=True,
-            separators=(",", ":"),
+    def operation_for(action):
+        selector = input_sha256
+        if action in stages:
+            selector = selectors[action]
+        elif device and action == "cookie" and profile:
+            selector = profile["session_sha256"]
+        return digest(
+            json.dumps(
+                [
+                    grant.grant_id,
+                    claims["nonce"],
+                    policy.scope,
+                    account_id,
+                    action,
+                    selector,
+                ],
+                ensure_ascii=True,
+                separators=(",", ":"),
+            )
         )
-    )
+
+    operation = operation_for(kind)
     previous = claims.get("exchange_result")
+    if policy.delivery.device_enrollment and type(previous) is dict:
+        if kind == "cookie" and profile and input_sha256 != profile["session_sha256"]:
+            raise AuthorizationPermissionError()
+        if previous.get("operation") in {operation_for(k) for k in stages}:
+            chain = device_chain(previous, operation_for, stages, fingerprint)
+            if kind == "cookie":
+                return PlayerExchangeResult(0, previous["reference"])
+            if device and stages.index(kind) < len(chain):
+                return chain[stages.index(kind)]
+    if device:
+        index = stages.index(kind)
+        predecessor = stages[index - 1] if index else "cookie"
+        if type(previous) is not dict or previous.get("operation") != operation_for(
+            predecessor
+        ):
+            raise AuthorizationPermissionError()
+        if kind == "device_initialize" and any(previous["codes"]):
+            raise AuthorizationPermissionError()
+        if not index and outcome(claims, operation_for("cookie"), "cookie").code != 0:
+            raise AuthorizationPermissionError()
     if type(previous) is dict and previous.get("operation") == operation:
         return project(outcome(claims, operation, kind, schema))
+    selector = profile["session_sha256"] if device and profile else input_sha256
     if not any(
-        hmac.compare_digest(input_sha256, value)
-        for value in claims["exchange_inputs"][kind]
+        hmac.compare_digest(selector, value)
+        for value in claims["exchange_inputs"]["cookie" if device else kind]
     ):
         raise AuthorizationPermissionError()
     target = {
@@ -269,16 +425,31 @@ async def exchange(
         receipt = await request_receipt(verifier.config, token, target, check, reserve)
         await check()
         fresh = verifier._verified_claims(receipt, claims["nonce"])
-        result = outcome(fresh, operation, kind, schema)
+        if device:
+            chain = device_chain(
+                fresh["exchange_result"], operation_for, stages, fingerprint, previous
+            )
+            if (
+                len(chain) != index + 1
+                or fresh["exchange_inputs"] != claims["exchange_inputs"]
+            ):
+                raise ValueError("issuer changed the device operation")
+            result = chain[-1]
+        else:
+            result = outcome(fresh, operation, kind, schema)
         if (
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
+            or fresh.get("device_profile") != profile
             or any(fresh.get(k) != claims.get(k) for k in ("sub", "role_id", "region"))
             or policy.delivery.exchange_fields is not None
             and fresh.get("exchange_account_alias")
             != claims.get("exchange_account_alias")
             or (kind != "cookie" or result.code != 0)
-            and fresh["credential_sha256"] != claims["credential_sha256"]
+            and (
+                fresh["credential_sha256"] != claims["credential_sha256"]
+                or fresh.get("session_sha256") != claims.get("session_sha256")
+            )
         ):
             raise ValueError("issuer changed the exchange authority")
         for next_kind, values in fresh["exchange_inputs"].items():
@@ -290,11 +461,15 @@ async def exchange(
                         for item in result.fields
                         if item.purpose == "session"
                     )
-                elif kind == "session":
+                elif kind == "session" and not result.reference.startswith("v2_"):
+                    # A versioned session requires a pre-authorized, complete
+                    # selector. Its bare reference cannot expand cookie access.
                     granted.add(digest(result.reference))
             if not set(values) <= granted:
                 raise ValueError("issuer changed the exchange authority")
-        if result.code != 0:
+        # A definite device refusal still advances the confirmed sequence.
+        # None of these receipts can change resource credentials or role scope.
+        if not device and result.code != 0:
             return project(result)
         staged = SecretOwner(
             grant.principal_id,

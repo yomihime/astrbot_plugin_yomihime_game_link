@@ -96,6 +96,17 @@ class PlayerReferenceField:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerDeviceResult:
+    """Private metadata from one issuer-confirmed device operation."""
+
+    code: int
+    fingerprint: str = field(repr=False)
+    device_id: str = field(repr=False)
+    seed_id: str = field(repr=False)
+    seed_time: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerExchangeFieldsResult:
     """One confirmed, atomic set of issuer-private references."""
 
@@ -286,6 +297,12 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def exchange_player_device(
+        self, source_id: str, *, account_id: str, stage: str, input_sha256: str
+    ) -> PlayerDeviceResult:
+        """Request one authorized register, login or save operation."""
+        ...
+
     async def exchange_player_fields(
         self, source_id: str, *, account_id: str, kind: str, input_sha256: str
     ) -> PlayerExchangeFieldsResult:

@@ -51,6 +51,15 @@ def _require_optional_adapter_id(value: str | None) -> None:
         _require_opaque_id(value, "adapter_id")
 
 
+def valid_bot_self_id(value: object) -> bool:
+    return (
+        type(value) is str
+        and 0 < len(value) <= 256
+        and value.isprintable()
+        and bool(value.strip())
+    )
+
+
 def _require_optional_capability_id(value: str | None) -> None:
     if value is not None and (
         type(value) is not str or not _IDENTIFIER.fullmatch(value)
@@ -80,6 +89,16 @@ def check_InvocationView(self) -> None:
     _require_optional_opaque_id(self.grant_id, "grant_id")
     _require_optional_opaque_id(self.subscription_id, "subscription_id")
     _require_optional_adapter_id(self.adapter_id)
+    if self.bot_self_id is not None and (
+        not valid_bot_self_id(self.bot_self_id)
+        or self.origin is not InvocationOrigin.COMMAND
+        or self.parent_id is not None
+        or self.adapter_id is None
+        or self.actor_id is None
+        or self.conversation_id is None
+        or self.conversation_kind is None
+    ):
+        raise ValueError("bot_self_id requires a verified root chat command")
     _require_optional_opaque_id(self.delivery_route, "delivery_route")
     if self.conversation_kind is not None and (
         not isinstance(self.conversation_kind, InvocationConversationKind)

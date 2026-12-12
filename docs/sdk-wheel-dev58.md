@@ -443,3 +443,23 @@ A host that works with a compatible ticket issuer can bind one private capabilit
 During a direct command, `services.accounts.begin_login(context)` returns a login session. The external issuer supplies a short-lived confirmation code for that session. The module passes both values to `services.accounts.confirm_player_login(context, session_id, code)`. Core verifies the exchange, stores the player's credential and returns a grant reference. The confirmation code belongs in the private exchange and must be kept out of logs and result documents.
 
 For a subsequent direct command from the same player, bind the invocation and call `scope.http.fetch_player(HttpRequest(source_id, path))`. Core selects the current player's unique live grant, checks the request purpose, and supplies the Bearer header. Revocation applies while a request waits for the connection and before Core returns a response. Ambiguous grants, other routes, request parameters and caller-chosen headers are rejected. A host with no configured issuer rejects confirmation. The initial contract covers a fixed GET and a cooperating issuer. Cookie exchange, role selection and game-specific request signing require further provider support.
+
+## Receiving bot identity on root chat commands
+
+A verified root chat command may carry `InvocationView.bot_self_id`. Core reads the adapter's receiving identity from that event and verifies it again at admission. It omits this value from representations, derived calls, tools and scheduled work. An adapter that does not provide an identity leaves the field empty. Modules can distinguish two receiving bots on the same adapter. Player, source and delivery permissions continue to depend on the issued invocation.
+
+## Issuer-confirmed device metadata
+
+A private write capability can use `http.exchange_player_device` when the host
+and signed login explicitly enable device enrollment. Supply the same account
+and session digest as the successful cookie exchange. Call stages `register`,
+`login`, `save` in order. Results are private metadata and a signed business
+code per stage. A negative code is a completed refusal. No code or metadata
+grants resource access. A missing or unverifiable outcome raises a service
+error. Issuers must bind all stages to the predecessor receipt, retain the
+cookie reference, append one outcome at a time and preserve device identity.
+
+## Command disposition
+
+Only a root command may finish with a payload-free HANDLED_NO_OUTPUT result.
+It creates no message or platform receipt. Existing privacy checks apply.

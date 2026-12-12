@@ -135,6 +135,16 @@ def check_CapabilityResult(self) -> None:
         raise ValueError("result and document privacy must match")
     if self.model_facts is not None and self.privacy is Privacy.PRIVATE:
         raise ValueError("private results cannot contain model facts")
+    if self.status is ResultStatus.HANDLED_NO_OUTPUT and (
+        self.document is not None
+        or self.model_facts is not None
+        or self.analysis_request is not None
+        or self.error is not None
+        or self.warnings
+        or self.provenance
+        or self.timestamps
+    ):
+        raise ValueError("handled_no_output cannot carry a payload")
     if (
         self.status in (ResultStatus.SUCCESS, ResultStatus.PARTIAL_SUCCESS)
         and self.document is None

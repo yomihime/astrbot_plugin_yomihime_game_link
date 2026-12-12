@@ -676,7 +676,10 @@ class SourceHttpService(SourceHttp):
                     if checked.method == "POST":
                         checked = self._validate_request(
                             replace(
-                                checked, body=urlencode(player_query).encode("ascii")
+                                checked,
+                                body=player_query
+                                if type(player_query) is bytes
+                                else urlencode(player_query).encode("ascii"),
                             )
                         )
                     else:

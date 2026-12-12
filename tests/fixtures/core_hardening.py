@@ -91,7 +91,7 @@ def _isolated_probe_main() -> None:
     sdk = importlib.import_module("yomihime_game_link_sdk")
     if not Path(sdk.__file__).resolve().is_relative_to(site_root.resolve()):
         raise AssertionError("canonical SDK did not load from the installed site")
-    if importlib.metadata.version("yomihime-game-link-sdk") != "0.1.0a25.dev55":
+    if importlib.metadata.version("yomihime-game-link-sdk") != "0.1.0a25.dev58":
         raise AssertionError("installed SDK version changed")
 
     sys.path.insert(1, str(repository_root))

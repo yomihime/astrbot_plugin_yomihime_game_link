@@ -49,6 +49,9 @@ from ...yomihime_game_link_sdk.services import ModuleInstance as ModuleInstance
 from ...yomihime_game_link_sdk.services import ModuleRecords as ModuleRecords
 from ...yomihime_game_link_sdk.services import ModuleServices as ModuleServices
 from ...yomihime_game_link_sdk.services import (
+    PlayerDeviceResult as PlayerDeviceResult,
+)
+from ...yomihime_game_link_sdk.services import (
     PlayerExchangeFieldsResult as PlayerExchangeFieldsResult,
 )
 from ...yomihime_game_link_sdk.services import (
@@ -287,6 +290,19 @@ def check_PlayerReferenceField(self) -> None:
         raise ValueError("invalid issuer field")
 
 
+def check_PlayerDeviceResult(self) -> None:
+    if type(self.code) is not int or not -(2**31) <= self.code < 2**31:
+        raise ValueError("invalid device outcome")
+    for value, pattern in (
+        (self.fingerprint, "[a-zA-Z0-9_-]{8,64}"),
+        (self.device_id, "[a-zA-Z0-9_-]{8,64}"),
+        (self.seed_id, "[a-zA-Z0-9_-]{8,64}"),
+        (self.seed_time, "[0-9]{13}"),
+    ):
+        if type(value) is not str or not re.fullmatch(pattern, value):
+            raise ValueError("invalid private device metadata")
+
+
 def check_PlayerExchangeFieldsResult(self) -> None:
     if (
         type(self.code) is not int
@@ -323,7 +339,7 @@ def check_PlayerExchangeResult(self) -> None:
     if (
         self.code
         or type(self.reference) is not str
-        or not re.fullmatch("ygl[sc]1_[0-9a-f]{64}", self.reference)
+        or not re.fullmatch("(?:ygl[sc]1_|v2_ygls1_)[0-9a-f]{64}", self.reference)
     ):
         raise ValueError("invalid issuer outcome")
 

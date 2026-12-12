@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import secrets
 import socket
 import ssl
@@ -29,6 +30,8 @@ class PlayerPeer:
         self.login_attempts = []
         self.ticket_ttl = 300
         self.pending = {}
+        self.role_arguments = ()
+        self.role_json = None
         self.receipts = []
         self.key = ed25519.Ed25519PrivateKey.generate()
         self.mutate_material = None
@@ -86,23 +89,40 @@ class PlayerPeer:
             issuer=self.config.issuer,
             audience="https://" + self.policy.host,
         )
-        if target["path"] == self.policy.delivery.account_path:
+        role_json = None
+        role = self.policy.role_at(target["path"])
+        session_read = role is not None and role.session_headers is not None
+        if session_read:
+            pairs = [[f.name, f.choices[0]] for f in role.query.fields]
+        elif target["path"] == self.policy.delivery.account_path:
             pairs = [[self.policy.delivery.account_parameter, claims["sub"]]]
-        elif target["path"] == self.policy.path:
-            pairs = [list(pair) for pair in self.policy.role_query.from_claims(claims)]
+        elif role := self.policy.role_at(target["path"]):
+            pairs = [list(pair) for pair in role.query.from_claims(claims)]
+            if target.get("projection") != self.policy.delivery.projection:
+                raise web.HTTPForbidden()
+            if not self.policy.delivery.forward_role:
+                pairs = []
+            pairs.extend(list(pair) for pair in self.role_arguments)
+            role_json = self.role_json
         else:
             raise web.HTTPForbidden()
+        if role_json is not None:
+            if target.get("json") != {**dict(pairs), **role_json}:
+                raise web.HTTPForbidden()
+            pairs = []
         fields = {
             "scope": "purpose",
             "sub": "account",
-            "credential_sha256": "credential_sha256",
+            (
+                "session_sha256" if session_read else "credential_sha256"
+            ): "credential_sha256",
             "client_id": "client_id",
         }
         if (
             any(claims[k] != target[v] for k, v in fields.items())
             or target["query"] != pairs
             or target["origin"] != "https://" + self.policy.host
-            or target["method"] != "GET"
+            or target["method"] != ("POST" if role_json is not None else "GET")
             or target["contract"] != self.policy.scope
             or target["module"] != self.policy.module_id
             or target["source"] != self.policy.source_id
@@ -118,7 +138,9 @@ class PlayerPeer:
             cookies, proof = self.material(target)
         expiry = int(time.time()) + 30
         application = (
-            self.policy.delivery.account_headers
+            role.session_headers
+            if session_read
+            else self.policy.delivery.account_headers
             if target["path"] == self.policy.delivery.account_path
             else self.policy.delivery.role_headers
         )
@@ -148,10 +170,30 @@ class PlayerPeer:
 
     async def resource(self, request):
         proof = request.headers.get(self.policy.delivery.proof_header)
+        if not self.policy.delivery.forward_proof:
+            if proof is not None:
+                raise web.HTTPForbidden()
+            matches = [
+                key
+                for key, (cookies, target, *_rest) in self.pending.items()
+                if target["path"] == request.path and cookies == dict(request.cookies)
+            ]
+            if len(matches) != 1:
+                raise web.HTTPForbidden()
+            proof = matches[0]
         material = self.pending.pop(proof, None)
         if not material:
             raise web.HTTPForbidden()
         cookies, target, expiry, application, device = material
+        if request.method != target["method"]:
+            raise web.HTTPForbidden()
+        if "json" in target:
+            if (
+                request.content_type != "application/json"
+                or await request.read()
+                != json.dumps(target["json"], separators=(",", ":")).encode("ascii")
+            ):
+                raise web.HTTPForbidden()
         pairs = tuple(request.query.items())
         if (
             dict(request.cookies) != cookies
@@ -163,6 +205,14 @@ class PlayerPeer:
             raise web.HTTPForbidden()
         if application:
             wanted = dict(application.constants)
+            if application.request_id_header:
+                request_id = target["request_id"]
+                if (
+                    len(request_id) != 32
+                    or bytes.fromhex(request_id).hex().upper() != request_id
+                ):
+                    raise web.HTTPForbidden()
+                wanted[application.request_id_header] = request_id
             if device:
                 names = (
                     ("x-rpc-device_id", "x-rpc-device_fp")
@@ -182,6 +232,9 @@ class PlayerPeer:
                             "x-rpc-app_version",
                             "x-rpc-client_type",
                             "x-rpc-language",
+                            "X-Requested-With",
+                            "Referer",
+                            "Origin",
                             "x-rpc-device_id",
                             "x-rpc-device_fp",
                             "User-Agent",
@@ -250,6 +303,11 @@ async def player_peer(
         app.router.add_post("/delivery", peer.issue)
         if peer_class is PlayerPeer:
             app.router.add_get("/{route:.*}", peer.resource)
+            if policy.role_body:
+                app.router.add_post(policy.path, peer.resource)
+            for resource in policy.additional_roles:
+                if resource.body:
+                    app.router.add_post(resource.path, peer.resource)
         else:
             app.router.add_post(policy.path, peer.resource)
             if policy.path != policy.delivery.account_path:
