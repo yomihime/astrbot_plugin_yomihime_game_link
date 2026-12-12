@@ -45,6 +45,43 @@ def permitted_inputs(claims):
     return data
 
 
+def verify_cookie_applications(claims, delivery, inputs):
+    """A grant binds all inputs to one template, or explicitly binds each input."""
+    single = "cookie_application_sha256" in claims
+    multiple = "cookie_applications" in claims
+    if not delivery.bind_cookie_application:
+        if single or multiple:
+            raise ValueError("unregistered application binding")
+        return
+    if single == multiple:
+        raise ValueError("expected exactly one application binding")
+    if single:
+        application = claims["cookie_application_sha256"]
+        if type(application) is not str or not re.fullmatch(
+            "[a-f0-9]{64}", application
+        ):
+            raise ValueError("invalid application binding")
+        return
+    entries = claims["cookie_applications"]
+    if (
+        type(entries) is not dict
+        or not entries
+        or set(entries) != set(inputs["cookie"])
+    ):
+        raise ValueError("application bindings must cover precisely the cookie inputs")
+    for entry in entries.values():
+        if (
+            type(entry) is not dict
+            or set(entry) != {"sha256", "device_enrollment"}
+            or type(entry["sha256"]) is not str
+            or not re.fullmatch("[a-f0-9]{64}", entry["sha256"])
+            or type(entry["device_enrollment"]) is not bool
+            or entry["device_enrollment"]
+            and not delivery.device_enrollment
+        ):
+            raise ValueError("invalid per-input application binding")
+
+
 def outcome(claims, operation, kind, schema=None, projection=None):
     result = claims.get("exchange_result")
     if (
@@ -368,6 +405,7 @@ async def exchange(
     # A role exchange never rotates the owner credential. Keep the outer
     # binding in the operation id and submit only the approved inner selector.
     approved = input_sha256
+    applications = claims.get("cookie_applications")
     if policy.delivery.bind_cookie_application and kind == "cookie":
         # Validate the application even for a cached receipt. The issuer and
         # subsequent device operations use the original session selector.
@@ -377,7 +415,9 @@ async def exchange(
                     "cookie-application-v1",
                     account_id,
                     candidate,
-                    claims["cookie_application_sha256"],
+                    applications[candidate]["sha256"]
+                    if applications is not None
+                    else claims["cookie_application_sha256"],
                 ],
                 separators=(",", ":"),
             )
@@ -428,6 +468,10 @@ async def exchange(
             raise AuthorizationPermissionError()
 
     profile = claims.get("device_profile")
+    if device and applications is not None:
+        source = profile["session_sha256"] if profile else input_sha256
+        if source not in applications or not applications[source]["device_enrollment"]:
+            raise AuthorizationPermissionError()
     fingerprint = profile["fingerprint_sha256"] if profile else None
     stages = DEVICE_STAGES[1:] if fingerprint else DEVICE_STAGES
     device_selector = device_input(profile) if profile else input_sha256
@@ -560,6 +604,7 @@ async def exchange(
             or fresh["exp"] > claims["exp"]
             or fresh.get("cookie_application_sha256")
             != claims.get("cookie_application_sha256")
+            or fresh.get("cookie_applications") != applications
             or fresh.get("device_profile") != profile
             or fresh.get("device_input_sha256") != claims.get("device_input_sha256")
             or fresh.get("profile_consent") != claims.get("profile_consent")

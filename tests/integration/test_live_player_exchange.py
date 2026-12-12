@@ -12,7 +12,11 @@ from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
 from ygl_test_subject.services.authorization import AuthorizationPermissionError
 from ygl_test_subject.services.player_delivery import PlayerDelivery
-from ygl_test_subject.services.player_live_exchange import digest, exchange
+from ygl_test_subject.services.player_live_exchange import (
+    digest,
+    exchange,
+    verify_cookie_applications,
+)
 from ygl_test_subject.services.player_source import PlayerReadPolicy, PlayerRoleQuery
 
 from tests.fixtures.b03_runtime import build_runtime
@@ -25,6 +29,7 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
     role_bound = False
     standalone = False
     bind_application = False
+    distinct_applications = False
 
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
@@ -49,6 +54,7 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
                 "/items",
                 exchange_path="/exchange",
                 bind_cookie_application=self.bind_application,
+                device_enrollment=self.distinct_applications,
             ),
         )
         if self.role_bound:
@@ -110,7 +116,17 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
             claims = peer.codes[code][1]
             claims["exchange_inputs"]["cookie"] = []
             claims["device_input_sha256"] = self.selector
-        if self.bind_application:
+        if self.distinct_applications:
+            claims = peer.codes[code][1]
+            self.other = digest("independent input")
+            claims["exchange_inputs"]["cookie"].append(self.other)
+            claims["cookie_applications"] = {
+                self.selector: dict(
+                    sha256=digest("authorized application"), device_enrollment=False
+                ),
+                self.other: dict(sha256=digest("second"), device_enrollment=True),
+            }
+        elif self.bind_application:
             peer.codes[code][1]["cookie_application_sha256"] = digest(
                 "authorized application"
             )
@@ -143,7 +159,7 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
-class CookieApplicationTests(ExchangeCase):
+class ApplicationCase(ExchangeCase):
     bind_application = True
 
     async def submit(self, application="authorized application", selector=None):
@@ -162,6 +178,84 @@ class CookieApplicationTests(ExchangeCase):
             input_sha256=digest(json.dumps(bound, separators=(",", ":"))),
         )
 
+
+class DistinctApplicationsTests(ApplicationCase):
+    distinct_applications = True
+
+    async def test_swapped_templates_denied_before_and_after_receipt(self):
+        for count in range(2):
+            for selector, template in (
+                (self.other, "authorized application"),
+                (self.selector, "second"),
+            ):
+                with self.assertRaises(AuthorizationPermissionError):
+                    await self.submit(template, selector)
+            self.assertEqual(self.issued, count)
+            self.assertEqual((await self.submit()).reference, self.reference)
+            with self.assertRaises(AuthorizationPermissionError):
+                await exchange(
+                    self.auth,
+                    self.invocation,
+                    "catalog",
+                    account_id="19",
+                    kind="device_register",
+                    device=True,
+                    input_sha256=self.selector,
+                )
+        self.assertEqual(
+            self.live.actions, [("status", "cookie"), ("exchange", "cookie")]
+        )
+
+    async def test_cannot_change_another_binding_in_receipt(self):
+        def alter(data):
+            data["cookie_applications"][self.other]["device_enrollment"] = False
+
+        self.live.receipt_mutator = alter
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.submit()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(
+            await self.grants.current_grant(self.grant.grant_id), self.grant
+        )
+
+    async def test_exact_binding_set_and_policy(self):
+        policy = self.issuer.policy.delivery
+        inputs = {"cookie": [self.selector]}
+        entry = dict(sha256=digest("first"), device_enrollment=False)
+        valid = {"cookie_applications": {self.selector: entry}}
+        verify_cookie_applications(valid, policy, inputs)
+        for bad in (
+            None,
+            {},
+            {self.other: entry},
+            {self.selector: entry, self.other: entry},
+            {self.selector: dict(entry, device_enrollment=1)},
+            {self.selector: dict(entry, sha256="invalid")},
+            {self.selector: {}},
+        ):
+            with self.assertRaises(ValueError):
+                verify_cookie_applications({"cookie_applications": bad}, policy, inputs)
+        with self.assertRaises(ValueError):
+            verify_cookie_applications(
+                dict(valid, cookie_application_sha256=digest("second")), policy, inputs
+            )
+        with self.assertRaises(ValueError):
+            verify_cookie_applications(
+                valid, replace(policy, bind_cookie_application=False), inputs
+            )
+        with self.assertRaises(ValueError):
+            verify_cookie_applications(
+                {
+                    "cookie_applications": {
+                        self.selector: dict(entry, device_enrollment=True)
+                    }
+                },
+                replace(policy, device_enrollment=False),
+                inputs,
+            )
+
+
+class CookieApplicationTests(ApplicationCase):
     async def test_binding_checked_before_submission_and_on_replay(self):
         for attempt in range(2):
             with self.assertRaises(AuthorizationPermissionError):

@@ -214,17 +214,14 @@ class BoundPlayerIssuer:
 
             issuer_references(claims)
         if getattr(self.policy.delivery, "exchange_path", None) is not None:
-            from .player_live_exchange import permitted_inputs, verified_device_profile
+            from .player_live_exchange import (
+                permitted_inputs,
+                verified_device_profile,
+                verify_cookie_applications,
+            )
 
             inputs = permitted_inputs(claims)
-            if self.policy.delivery.bind_cookie_application:
-                application = claims.get("cookie_application_sha256")
-                if type(application) is not str or not re.fullmatch(
-                    "[a-f0-9]{64}", application
-                ):
-                    raise ValueError("missing signed application binding")
-            elif "cookie_application_sha256" in claims:
-                raise ValueError("unregistered application binding")
+            verify_cookie_applications(claims, self.policy.delivery, inputs)
             kind = self.policy.delivery.role_exchange
             profile = self.policy.delivery.exchange_profile
             if kind == "device_initialize":

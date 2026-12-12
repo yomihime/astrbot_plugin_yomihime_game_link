@@ -4,7 +4,9 @@
 
 ## 账号 Cookie 交换的应用参数绑定
 
-当凭据还需绑定指定应用参数时，在独立的标量账号交换来源上声明 PlayerDelivery.bind_cookie_application。来源合同随之变化。签发方须事先签署 cookie_application_sha256，且同一授权内不得轮换该值。此策略不能用于角色专用来源或多字段交换。
+当凭据还需绑定指定应用参数时，在独立的标量账号交换来源上声明 PlayerDelivery.bind_cookie_application。来源合同随之变化。签发方须事先签署应用参数绑定，同一授权内不得轮换。此策略不能用于角色专用来源或多字段交换。
+
+单模板签署 `cookie_application_sha256`。同一来源需要多种模板时，改为签署非空对象 `cookie_applications`，键必须精确覆盖 `exchange_inputs.cookie`，每个值仅含 `sha256` 和布尔值 `device_enrollment`。两种格式不能并存。逐项绑定不能授予来源策略以外的设备权限，也不能通过更新回执更改其他输入的模板或权限。此格式需预先知道全部输入摘要，增加或替换输入须重新授权。既有存量设备资料仍须限定单个会话。
 
 调用方通过现有 exchange_player_reference 提交紧凑 ASCII JSON 数组 ["cookie-application-v1", 账号主体, 已授权输入摘要, 应用参数摘要] 的 SHA-256。Core 先验证完整绑定，再以原始输入摘要匹配签发服务和后续设备步骤。已确认的重复请求也须通过相同校验。只提交内部输入、替换应用或切换账号不能复用回执。具体请求模板、设备资料和协议由受信服务审核，Core 不接收应用头或游戏凭据原文。已有调度与取消语义不变。
 
