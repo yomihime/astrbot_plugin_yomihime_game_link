@@ -13,7 +13,6 @@ from ....yomihime_game_link_sdk.errors import SourceHttpError
 from ....yomihime_game_link_sdk.results import (
     CapabilityResult,
     ErrorCode,
-    ErrorDetail,
     ResultStatus,
 )
 from ....yomihime_game_link_sdk.services import HttpRequest, ModuleServices, SourceHttp
@@ -25,16 +24,17 @@ from ....yomihime_game_link_sdk.subscriptions import (
     ObservationCompleteness,
 )
 from ..config import FF14ConfigSnapshot
-from .calendar_evaluator import (
+from ..result import error_result
+from .cal_eval import (
     CalendarSourceSpec,
     build_calendar_document,
     calendar_source_spec,
     calendar_warning_messages,
     load_timezone,
 )
-from .calendar_ics import MAX_WINDOW, parse_ics
-from .calendar_models import CalendarOccurrence, CalendarParseResult, Completeness
-from .calendar_snapshots import CalendarSnapshots, CalendarSourceSnapshot
+from .cal_ics import MAX_WINDOW, parse_ics
+from .cal_models import CalendarOccurrence, CalendarParseResult, Completeness
+from .cal_snapshots import CalendarSnapshots, CalendarSourceSnapshot
 
 MODULE_ID = "ff14"
 COLLECTOR_ID = "ff14.calendar.collect"
@@ -502,12 +502,7 @@ def _occurrence_id(source_id: str, occurrence: CalendarOccurrence) -> str:
 
 
 def _error(code: ErrorCode, message: str) -> CapabilityResult:
-    return CapabilityResult(
-        result_id="ff14-calendar-error",
-        status=ResultStatus.ERROR,
-        privacy=Privacy.PUBLIC,
-        error=ErrorDetail(code, message),
-    )
+    return error_result("ff14-calendar-error", code, message, privacy=Privacy.PUBLIC)
 
 
 def _source_error(error: SourceHttpError) -> CapabilityResult:

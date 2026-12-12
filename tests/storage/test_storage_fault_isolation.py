@@ -161,11 +161,11 @@ class SelectorFailureTests(unittest.TestCase):
                 SimpleNamespace(name="nt", path=os.path),
             ),
             patch(
-                "ygl_test_subject.infrastructure.windows.private_storage.identity_private_base",
+                "ygl_test_subject.infrastructure.windows.private.identity_private_base",
                 return_value=fixture_root / "synthetic-only",
             ),
             patch(
-                "ygl_test_subject.infrastructure.windows.private_storage.create_private_directory",
+                "ygl_test_subject.infrastructure.windows.private.create_private_directory",
                 side_effect=lambda root, child: root / child,
             ),
             patch(
@@ -189,7 +189,7 @@ class SelectorFailureTests(unittest.TestCase):
 class LegacyLayoutWithoutPrivateBaseTests(unittest.TestCase):
     def setUp(self):
         from ygl_test_subject.infrastructure import private_storage
-        from ygl_test_subject.infrastructure.windows import private_storage as windows
+        from ygl_test_subject.infrastructure.windows import private as windows
 
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.local = root / "local"
@@ -326,7 +326,7 @@ class LegacyLayoutWithoutPrivateBaseTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "Windows native storage boundary")
 class WindowsStorageFaultIsolationTests(unittest.TestCase):
     def setUp(self):
-        from ygl_test_subject.infrastructure.windows.private_storage import (
+        from ygl_test_subject.infrastructure.windows.private import (
             create_private_directory,
             identity_private_base,
         )

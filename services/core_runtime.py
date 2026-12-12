@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import inspect
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from time import monotonic
 from types import MappingProxyType
-from typing import Protocol
 from uuid import uuid4
 
 from ..core.admission import CapabilityUnavailable
@@ -32,12 +30,10 @@ from ..core.invocation import Gateway
 from ..core.lifecycle import LifecycleController
 from ..core.policy import supports_public_read_only, tool_allowed
 from ..core.ports import (
-    AdmissionLease,
     PublicWebProofValidator,
     SubscriptionGateBinding,
     SubscriptionGateState,
 )
-from ..core.public_errors import public_boundary
 from ..core.registry import RegisteredModule, Registry
 from ..extensions.discovery import DiscoveredPackage
 from ..extensions.loader import ExtensionCandidate
@@ -47,20 +43,19 @@ from ..infrastructure.key_provider import SecretKeyUnavailable
 from ..infrastructure.managed_key_file import ManagedKeyFileError
 from ..infrastructure.managed_key_manager import ManagedKeyConflict, ManagedKeyManager
 from ..infrastructure.secret_store import SecretCodec, SQLiteSecretStore
-from ..infrastructure.sqlite.database import SQLiteDatabase
-from ..infrastructure.sqlite.repositories import SQLiteRepositories
-from ..infrastructure.sqlite.repositories_admin_credentials import (
+from ..infrastructure.sqlite.admin_creds import (
     SQLiteAdminCredentialRepository,
 )
-from ..infrastructure.sqlite.repositories_config import SQLiteConfigRepository
-from ..infrastructure.sqlite.repositories_output import SQLiteRootOutputRepository
-from ..infrastructure.sqlite.repositories_runtime import SQLiteModuleRuntimeRepository
+from ..infrastructure.sqlite.config import SQLiteConfigRepository
+from ..infrastructure.sqlite.database import SQLiteDatabase
+from ..infrastructure.sqlite.output import SQLiteRootOutputRepository
+from ..infrastructure.sqlite.repositories import SQLiteRepositories
+from ..infrastructure.sqlite.runtime import SQLiteModuleRuntimeRepository
 from ..infrastructure.sync_diagnostics import SyncDiagnostics
 from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.contexts import (
     InvocationOrigin,
     InvocationView,
-    MessageContext,
 )
 from ..yomihime_game_link_sdk.declarations import (
     CapabilityEffect,
@@ -70,10 +65,10 @@ from ..yomihime_game_link_sdk.declarations import (
     ToolDescriptor,
 )
 from ..yomihime_game_link_sdk.display import DisplayLimits, DisplayRenderer, Privacy
-from ..yomihime_game_link_sdk.errors import AccessDenied, InvalidInvocation
+from ..yomihime_game_link_sdk.errors import InvalidInvocation
 from ..yomihime_game_link_sdk.results import CapabilityResult, ResultStatus
 from ..yomihime_game_link_sdk.services import CapabilityHealth, ConfigTarget
-from ..yomihime_game_link_sdk.storage import GrantReference, OwnershipKind
+from ..yomihime_game_link_sdk.storage import OwnershipKind
 from ..yomihime_game_link_sdk.subscriptions import (
     ConversationKind,
     ConversationRef,
@@ -99,6 +94,19 @@ from .identity import (
     TrustedIngressPrincipalProvisioner,
     TrustedRoutePublisher,
 )
+from .ingress import (
+    HostIngress as HostIngress,
+)
+from .ingress import (
+    HostIngressUnavailable as HostIngressUnavailable,
+)
+from .ingress import (
+    HostIngressValidator as HostIngressValidator,
+)
+from .ingress import (
+    _HostIngressAuthority,
+    _ValidatedHostIngress,
+)
 from .module_catalog import project_module_catalog
 from .module_services import (
     ModuleServicesFactory,
@@ -106,7 +114,6 @@ from .module_services import (
     _freeze_host_config_snapshots,
 )
 from .module_storage import ModuleStorageRouter
-from .nightly_gc import MaintenanceFailureLog, NightlyGC
 from .output import (
     CommandHeadingProjector,
     LifecycleApprovedSendScheduler,
@@ -116,6 +123,7 @@ from .output import (
     _require_public_fact_resources,
 )
 from .owner_authority import OwnerRouteProofAuthority
+from .pump import BackgroundPump
 from .runtime_effect_gate import EffectRejected
 from .scheduler import (
     ExecutionClaimProofRegistry,
@@ -127,7 +135,6 @@ from .source_credentials import SourceCredentialPolicy
 from .subscriptions import SubscriptionOperationsService
 
 _LOG = logging.getLogger(__name__)
-_CACHE_MAINTENANCE_INTERVAL = 60
 
 DEFAULT_CADENCE_CONFIGURATION = CadenceConfiguration(
     (60.0, 300.0, 900.0, 3600.0, 21600.0, 43200.0, 86400.0)
@@ -161,12 +168,6 @@ class RuntimeStorageLease:
         raise TypeError("runtime authority cannot be serialized")
 
 
-class HostIngressValidator(Protocol):
-    def __call__(
-        self, origin: InvocationOrigin, ingress: "HostIngress"
-    ) -> bool | Awaitable[bool]: ...
-
-
 @dataclass(frozen=True, slots=True)
 class TrustedSubscriptionGate:
     """Immutable host-composition declaration from one sealed bundle scan."""
@@ -177,190 +178,9 @@ class TrustedSubscriptionGate:
 
 
 @dataclass(frozen=True, slots=True)
-class HostIngress:
-    """Explicit host request facts plus opaque evidence checked by the host."""
-
-    adapter_id: str
-    actor_id: str
-    conversation_id: str
-    delivery_route: str
-    conversation_kind: ConversationKind
-    evidence: object
-    grant_reference: GrantReference | None = None
-    message_text: str | None = field(default=None, repr=False)
-    message_correlation: str | None = field(default=None, repr=False)
-
-    def __post_init__(self) -> None:
-        validate_contract(
-            ConversationRef(
-                self.adapter_id,
-                self.conversation_kind,
-                self.conversation_id,
-                self.delivery_route,
-            )
-        )
-        if type(self.actor_id) is not str or not self.actor_id.strip():
-            raise ValueError("host actor identity is required")
-        if self.evidence is None:
-            raise ValueError("host ingress evidence is required")
-        if self.grant_reference is not None and not isinstance(
-            self.grant_reference, GrantReference
-        ):
-            raise TypeError("grant_reference must be a GrantReference")
-
-
-@dataclass(frozen=True, slots=True)
-class _ValidatedHostIngress:
-    authority: object
-    ingress: HostIngress
-    origin: InvocationOrigin
-    facts: tuple = field(repr=False)
-
-
-class _HostIngressAuthority:
-    """Trusted composition's shared receiver, also used by CoreRuntime.
-
-    No SDK service can validate/register ingress. The owned acceptance object
-    binds one exact ingress to its receiving authority; message DTOs grant
-    nothing, and every use still checks the live synchronous source predicate.
-    """
-
-    def __init__(self, validator, message_current_validator, require_accepting):
-        self.__validator = validator
-        self.__current = message_current_validator
-        self.__accepting = require_accepting
-        self.__seal = object()
-
-    @staticmethod
-    def _facts(ingress):
-        if type(ingress) is not HostIngress:
-            raise InvalidInvocation()
-        # Re-run the receiving contract even for objects mutated after init.
-        HostIngress.__post_init__(ingress)
-        validate_contract(ingress.grant_reference)
-        return (
-            ingress.adapter_id,
-            ingress.actor_id,
-            ingress.conversation_id,
-            ingress.delivery_route,
-            ingress.conversation_kind,
-            ingress.message_text,
-            ingress.message_correlation,
-        )
-
-    @public_boundary("proof")
-    def _source_current(self, origin, ingress):
-        self.__accepting()
-        self._facts(ingress)
-        predicate = self.__current
-        if not callable(predicate) or inspect.iscoroutinefunction(predicate):
-            raise InvalidInvocation()
-        # Bound validators must belong to the same trusted composition. A
-        # different Host cannot certify the receipt accepted by this receiver.
-        owner = getattr(self.__validator, "__self__", None)
-        if owner is not getattr(predicate, "__self__", None):
-            raise InvalidInvocation()
-        current = predicate(origin, ingress)
-        if inspect.isawaitable(current):
-            if inspect.iscoroutine(current):
-                current.close()
-            raise InvalidInvocation()
-        if current is not True:
-            raise AccessDenied("source_revoked")
-        return True
-
-    @public_boundary("proof")
-    async def validate(self, origin, ingress):
-        validate_contract(origin)
-        self.__accepting()
-        facts = self._facts(ingress)
-        if origin is InvocationOrigin.LLM_TOOL:
-            if ingress.grant_reference is not None:
-                raise InvalidInvocation()
-            validate_contract(
-                MessageContext(ingress.message_text, ingress.message_correlation)
-            )
-        elif (
-            ingress.message_text is not None or ingress.message_correlation is not None
-        ):
-            raise InvalidInvocation()
-        accepted = self.__validator(origin, ingress)
-        if inspect.isawaitable(accepted):
-            accepted = await accepted
-        if accepted is not True:
-            raise AccessDenied()
-        self.__accepting()
-        if self._facts(ingress) != facts:
-            raise InvalidInvocation()
-        if origin is InvocationOrigin.LLM_TOOL:
-            self._source_current(origin, ingress)
-        return _ValidatedHostIngress(self.__seal, ingress, origin, facts)
-
-    @public_boundary("proof")
-    def attach_message(self, issuer, view, accepted):
-        self.__accepting()
-        if (
-            type(accepted) is not _ValidatedHostIngress
-            or accepted.authority is not self.__seal
-            or accepted.origin is not InvocationOrigin.LLM_TOOL
-        ):
-            raise InvalidInvocation()
-        ingress = accepted.ingress
-        if self._facts(ingress) != accepted.facts:
-            raise InvalidInvocation()
-        issuer.require(view)
-        lease = issuer.lease_for(view)
-        if (
-            view.origin is not InvocationOrigin.LLM_TOOL
-            or view.parent_id is not None
-            or view.actor_id != ingress.actor_id
-            or view.conversation_id != ingress.conversation_id
-            or view.adapter_id != ingress.adapter_id
-            or not isinstance(lease, AdmissionLease)
-            or lease.invocation_id != view.invocation_id
-            or lease.module_id != view.module_id
-            or lease.module_epoch != view.module_epoch
-            or lease.capability_id != view.capability_id
-        ):
-            raise InvalidInvocation()
-        self._source_current(accepted.origin, ingress)
-
-        async def source_check():
-            self.__accepting()
-            if self._facts(ingress) != accepted.facts:
-                raise InvalidInvocation()
-            result = self.__validator(accepted.origin, ingress)
-            return await result if inspect.isawaitable(result) else result
-
-        def source_current():
-            if self._facts(ingress) != accepted.facts:
-                raise InvalidInvocation()
-            return self._source_current(accepted.origin, ingress)
-
-        issuer._attach_message(
-            view,
-            text=ingress.message_text,
-            correlation=ingress.message_correlation,
-            source_check=source_check,
-            source_current=source_current,
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class CoreInvocationOutcome:
     result: object
     output: object
-
-
-class HostIngressUnavailable(RuntimeError):
-    """Known capability refusal before any handler or output dispatch began.
-
-    Only the admission call in trusted Host ingress creates this signal. It is
-    not a failure classification for arbitrary exceptions after dispatch.
-    """
-
-    def __init__(self):
-        super().__init__("module_unavailable")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1003,6 +823,7 @@ class CoreRuntime:
         self._pump_failure = None
         self._pump_last_success_at = None
         self._pump_last_scan = None
+        self._background = BackgroundPump(self)
         self._startup_report: CoreStartupReport | None = None
         self._close_lock = asyncio.Lock()
         self._startup_done = asyncio.Event()
@@ -1104,6 +925,7 @@ class CoreRuntime:
                     else None
                 ),
             },
+            "workers": self._background.snapshot(),
             "gate": {
                 **asdict(gate),
                 "persisted_admitted": activity["persisted_gate_admitted"],
@@ -1778,77 +1600,9 @@ class CoreRuntime:
             )
 
     async def _pump_loop(self) -> None:
-        ready = asyncio.Event()
-        tasks = (
-            asyncio.create_task(self._maintain_caches(), name="ygl-cache-maintenance"),
-            asyncio.create_task(
-                self._dispatch_pages(ready, self.delivery.dispatch_due_events),
-                name="ygl-event-delivery",
-            ),
-            asyncio.create_task(
-                self._dispatch_pages(ready, self.delivery.dispatch_due_digests),
-                name="ygl-digest-delivery",
-            ),
-        )
-        try:
-            await self._pump_collections(ready)
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        await self._background.run()
 
-    async def _dispatch_pages(self, ready, dispatch) -> None:
-        await ready.wait()
-        while self._accepting:
-            try:
-                await dispatch(one_page=True)
-            except (PermissionError, EffectRejected):
-                return
-            except Exception:
-                self._pump_logger.warning("delivery page failed code=operation_failed")
-                await asyncio.sleep(max(1, self._pump_interval))
-                continue
-            await asyncio.sleep(self._pump_interval)
-
-    async def _maintain_caches(self) -> None:
-        nightly = NightlyGC(self)
-        budget_log = MaintenanceFailureLog(self._pump_logger, "缓存容量清理")
-        budget_stage = "回收超出预算的查询缓存"
-        budget_pending = False
-        next_budget = 0.0
-        reason = "插件停止或重载"
-        try:
-            while self._accepting:
-                tick = self._monotonic_clock()
-                if tick >= next_budget:
-                    try:
-                        budget_pending = await self.repositories.cache.maintain_budget()
-                    except (PermissionError, EffectRejected) as exc:
-                        budget_log.failed(budget_stage, exc)
-                        reason = "缓存容量清理权限已失效"
-                        return
-                    except Exception as exc:
-                        budget_pending = True
-                        budget_log.failed(budget_stage, exc)
-                        next_budget = tick + _CACHE_MAINTENANCE_INTERVAL
-                    else:
-                        budget_log.recovered(budget_stage)
-                        next_budget = tick + (
-                            0.25 if budget_pending else _CACHE_MAINTENANCE_INTERVAL
-                        )
-                try:
-                    more = await nightly.step(budget_pending=budget_pending)
-                except (PermissionError, EffectRejected):
-                    reason = "夜间清理权限已失效"
-                    return
-                delay = 0.25 if more else _CACHE_MAINTENANCE_INTERVAL
-                await asyncio.sleep(
-                    min(delay, max(0, next_budget - self._monotonic_clock()))
-                )
-        finally:
-            nightly.interrupt(reason)
-
-    async def _pump_collections(self, ready) -> None:
+    async def _pump_collections(self, ready) -> str | None:
         collection_cursor = None
         digest_cursor = None
         while self._accepting:
@@ -1877,7 +1631,9 @@ class CoreRuntime:
                     after_subscription_id=digest_cursor
                 )
                 digest_cursor = None if windows.exhausted else windows.next_cursor
-                self._pump_last_success_at = _require_utc(self._utc_clock()).isoformat()
+                now = _require_utc(self._utc_clock())
+                self._pump_last_success_at = now.isoformat()
+                self._background.workers["collections"].succeeded(now)
                 self._pump_failure = None
             except asyncio.CancelledError:
                 raise
@@ -1888,6 +1644,7 @@ class CoreRuntime:
                     else "operation_failed"
                 )
                 self._pump_failure = {"stage": self._pump_stage, "code": reason}
+                self._background.workers["collections"].failed(reason)
                 if reason != "authority_rejected":
                     getattr(self, "_pump_logger", _LOG).warning(
                         "scheduler pump retry stage=%s code=%s",
@@ -1905,7 +1662,7 @@ class CoreRuntime:
                 getattr(self, "_pump_logger", _LOG).error(
                     "scheduler pump stopped stage=%s code=%s", self._pump_stage, reason
                 )
-                return
+                return reason
             self._pump_stage = "idle"
             await asyncio.sleep(self._pump_interval)
 

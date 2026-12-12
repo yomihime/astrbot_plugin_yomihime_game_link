@@ -27,14 +27,15 @@ for(const path of data.modules[0].pages[0].styles){const link=window.document.cr
 const sources=new Map([
   ['/runtime.js',await readFile(root+'pages/00-game-link/runtime.js','utf8')],
   ['/app.js',await readFile(root+'pages/00-game-link/app.js','utf8')],
-  ['/module-assets/ff14/ff14/pages/dist/entry.js',await readFile(root+'modules/ff14/pages/dist/entry.js','utf8')],
-  ['/module-loader.js',`export const sharedRuntimeUrl='http://localhost/runtime.js';export function loadPage(entry){if(entry==='module-assets/ff14/ff14/pages/dist/entry.js')return import('./module-assets/ff14/ff14/pages/dist/entry.js');throw Error('unknown_page')}`],
+  ['/a/ff14/entry.js',await readFile(root+'pages/00-game-link/a/ff14/entry.js','utf8')],
+  ['/module-loader.js',await readFile(root+'pages/00-game-link/module-loader.js','utf8')],
 ]);
 const cache=new Map();
 function getModule(path){
   if(cache.has(path))return cache.get(path);
   if(!sources.has(path))throw Error('Unexpected production dependency: '+path);
   const module=new vm.SourceTextModule(sources.get(path),{context:realm,identifier:'http://localhost'+path,
+    initializeImportMeta(meta, mod){meta.url = mod.identifier;},
     importModuleDynamically:async(specifier,referencing)=>{const target=getModule(new URL(specifier,referencing.identifier).pathname);if(target.status==='unlinked')await target.link(link);if(target.status==='linked')await target.evaluate();return target;}});
   cache.set(path,module);return module;
 }

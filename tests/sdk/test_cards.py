@@ -15,10 +15,8 @@ from ygl_test_subject.core.contracts.cards import (
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.invocation import Gateway
 from ygl_test_subject.extensions.disk_manifest import parse_manifest
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    _dump,
-    _load,
-)
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
 
 import yomihime_game_link_sdk as sdk
 from yomihime_game_link_sdk import cards

@@ -23,7 +23,8 @@ from .private_storage import (
     _read_selector,
     instance_identity,
 )
-from .private_storage_migration import (
+from .sqlite.database import SQLiteUnitOfWork
+from .store_migrate import (
     MigrationReceipt,
     _fault,
     _fence_source,
@@ -33,9 +34,8 @@ from .private_storage_migration import (
     _snapshot_digest,
     _source_identity,
 )
-from .sqlite.database import SQLiteUnitOfWork
 from .windows.managed_key_io import read_key
-from .windows.private_storage import (
+from .windows.private import (
     WindowsPrivateStorageGuard,
     create_private_directory,
     publish_private_document,

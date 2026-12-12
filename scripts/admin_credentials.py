@@ -38,12 +38,12 @@ try:
 except Exception:
     raise RuntimeError("the compatible plugin-local SDK is unavailable") from None
 
-from ..infrastructure.sqlite.executor import SQLiteExecutorCloseTimeout
-from ..infrastructure.sqlite.repositories_admin_credentials import (
+from ..infrastructure.sqlite.admin_creds import (
     AdminCredentialStateError,
     AdminCredentialStatus,
     SQLiteAdminCredentialRepository,
 )
+from ..infrastructure.sqlite.executor import SQLiteExecutorCloseTimeout
 from ..infrastructure.windows.maintenance import WindowsMaintenanceGuard
 from ..services.admin_authorization import _digest, _matches
 

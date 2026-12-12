@@ -8,13 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from ygl_test_subject.infrastructure.sqlite import collection_snapshots
+from ygl_test_subject.infrastructure.sqlite import snapshots as collection_snapshots
 from ygl_test_subject.infrastructure.sqlite.migrations import MigrationRunner
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    _dump,
-    _load,
-    _put_job,
-)
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
+from ygl_test_subject.infrastructure.sqlite.sub_rows import put_job as _put_job
 
 from tests.modules.ff14 import test_news as fixture
 from yomihime_game_link_sdk.storage import OwnerScope
@@ -26,9 +24,7 @@ class SnapshotPartsTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "test.db"
         self.open()
-        migrations = (
-            Path(__file__).resolve().parents[2] / "infrastructure/sqlite/migrations"
-        )
+        migrations = Path(__file__).resolve().parents[2] / "sql"
         MigrationRunner(self.db, directory=migrations).apply()
         self.job = _put_job(self.db, fixture.KEY)
         self.base = fixture.observation([])
@@ -158,6 +154,39 @@ class SnapshotPartsTests(unittest.IsolatedAsyncioTestCase):
             self.publish("damaged", {**second, "articles": [damaged]})
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_reads_preexisting_v1_parts_without_running_the_collector(self):
+        body = '{"id":"7"}'
+        digest = "389bf6f649e1a6dca027ed7b7d5124457a00a16e130fe39e18474dccf85094b9"
+        payload = '{"articles":[[{"list_signature":"old","published":"2026-12-01"}]]}'
+        with self.db:
+            self.db.execute(
+                "INSERT INTO snapshot_parts VALUES (?,?,?,?)",
+                (self.job, digest, body, len(body)),
+            )
+            self.db.execute(
+                "INSERT INTO collection_snapshots "
+                "(snapshot_id,job_key,data_version,completeness,collected_at,"
+                "covered_ids_json,payload_json,payload_bytes,shared_records) "
+                "VALUES ('legacy',?,1,'complete','2026-12-01T00:00:00+00:00',"
+                "'[]',?,?,1)",
+                (self.job, payload, len(payload)),
+            )
+            self.db.execute(
+                "INSERT INTO snapshot_part_refs VALUES ('legacy',0,?,?)",
+                (self.job, digest),
+            )
+
+        (item,) = self.read("legacy").payload["articles"]
+        self.assertEqual(
+            dict(item),
+            {
+                "id": "7",
+                "list_signature": "old",
+                "published": "2026-12-01",
+                "detail_digest": digest,
+            },
+        )
+
     def test_another_key_or_private_scope_keeps_arbitrary_payload_opaque(self):
         payload = {
             "layout": "record_array_v1",
@@ -166,6 +195,9 @@ class SnapshotPartsTests(unittest.IsolatedAsyncioTestCase):
         }
         for i, key in enumerate(
             (
+                replace(fixture.KEY, module_id="other/other"),
+                replace(fixture.KEY, source_id="other_source"),
+                replace(fixture.KEY, key_version=2),
                 replace(fixture.KEY, collector_id="other.collect"),
                 replace(fixture.KEY, scope=OwnerScope.user("user")),
             )

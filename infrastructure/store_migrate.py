@@ -246,7 +246,7 @@ def execute_storage_migration(
 ) -> MigrationReceipt:
     """Public entry: only exact current supervisor authority reaches the pipeline."""
     _assert_proof(source_proof, plan)
-    from .private_storage_transfer import execute_pipeline
+    from .store_transfer import execute_pipeline
 
     return execute_pipeline(
         plan,
@@ -257,7 +257,7 @@ def execute_storage_migration(
 
 def verify_committed_storage(layout, selector=None, *, deep=True):
     """Check the active selector, including historical bytes during maintenance."""
-    from .private_storage_transfer import verify_committed_storage as verify
+    from .store_transfer import verify_committed_storage as verify
 
     return verify(layout, selector, deep=deep)
 

@@ -224,6 +224,27 @@ class CoordinatorKernelV1:
             record.gates.append(close)
             return True
 
+    def advance_effect_ticket(
+        self, scope, owner_token: str, core_epoch: int, ticket: str | None
+    ) -> str | None:
+        """Queue or start the exact generation's ticket in one record lookup."""
+        with self.lock:
+            record = self._record(scope)
+            if (
+                record.token != owner_token
+                or record.epoch != core_epoch
+                or record.fenced
+            ):
+                return None
+            if ticket is None:
+                ticket = secrets.token_hex(32)
+                record.tickets[ticket] = "queued"
+            elif record.tickets.get(ticket) == "queued":
+                record.tickets[ticket] = "executing"
+            else:
+                return None
+            return ticket
+
     def queue_ticket(
         self, scope: tuple[str | Path, object], owner_token: str
     ) -> str | None:

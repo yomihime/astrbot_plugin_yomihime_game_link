@@ -21,11 +21,9 @@ from ygl_test_subject.core.contracts.subscriptions import (
 )
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.ports import SecretOwner
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    _dump,
-    _load,
-    _route_key,
-)
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
+from ygl_test_subject.infrastructure.sqlite.sub_rows import route_key as _route_key
 
 from tests.fixtures.b04_runtime import DeterministicClock, build_runtime
 from yomihime_game_link_sdk.display import (

@@ -16,17 +16,17 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ygl_test_subject.infrastructure import private_storage_transfer as transfer
+from ygl_test_subject.infrastructure import store_transfer as transfer
 from ygl_test_subject.infrastructure.managed_key_manager import ManagedKeyManager
 from ygl_test_subject.infrastructure.private_storage import (
     PrivateStorageError,
     resolve_private_storage,
 )
-from ygl_test_subject.infrastructure.private_storage_migration import (
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.store_migrate import (
     plan_storage_migration,
 )
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.windows.private_storage import (
+from ygl_test_subject.infrastructure.windows.private import (
     WindowsPrivateStorageGuard,
     publish_private_document,
 )
@@ -332,7 +332,7 @@ class MigrationPipelineTests(unittest.TestCase):
     def test_public_authority_is_not_a_callback_and_second_process_sql_source_write_is_rejected(
         self,
     ):
-        from ygl_test_subject.infrastructure.private_storage_migration import (
+        from ygl_test_subject.infrastructure.store_migrate import (
             execute_storage_migration,
         )
 

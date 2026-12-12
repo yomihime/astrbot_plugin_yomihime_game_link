@@ -17,7 +17,7 @@ from ygl_test_subject.core.contracts.services import (
 )
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.ports import RevisionConflict, ScheduledLease
-from ygl_test_subject.infrastructure.sqlite.repositories_auth import (
+from ygl_test_subject.infrastructure.sqlite.auth import (
     SQLiteAuthRepository,
 )
 from ygl_test_subject.services.authorization import (

@@ -1,7 +1,7 @@
 import type {MountedLogo, ModulePresentationExports, ResolvedPageAppearance} from '../../public-contract';
 import type {ModuleDescriptor, PageContext} from './contracts';
 import {createScope} from './lifecycle';
-import {assetIdentity, presentationPaths, type createModuleAssets} from './module-assets';
+import {assetIdentity, presentationPaths, staticAsset, type createModuleAssets} from './module-assets';
 import {resolvePageAppearance} from './ui/page-appearance';
 
 type Assets = Pick<ReturnType<typeof createModuleAssets>,
@@ -185,7 +185,7 @@ export function createDirectoryPresentation(
       const resource = logoResource(module);
       const owner: Owner = {
         module, identity, context: current,
-        url: resource && !resource.live && module.source?.kind === 'builtin' ? './' + resource.path : null,
+        url: resource && !resource.live && module.source?.kind === 'builtin' ? './' + staticAsset(resource.path) : null,
         appearance: resolvePageAppearance(current.theme),
         exports: null, surface: null, revoked: false, failed: false,
       };

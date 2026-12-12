@@ -461,7 +461,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_periodic_gc_compacts_preexisting_free_pages(self):
-        from ygl_test_subject.infrastructure.sqlite import space_reclamation
+        from ygl_test_subject.infrastructure.sqlite import reclaim as space_reclamation
 
         runtime = self._runtime(
             utc_clock=lambda: datetime(2030, 1, 2, 5, 59).astimezone(UTC)
@@ -495,6 +495,61 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await runtime.close()
 
+    async def test_delivery_waits_for_the_first_collection_reconciliation(self):
+        runtime = self._runtime(pump_interval=0.01)
+        entered = asyncio.Event()
+
+        async def wait_for_collection(ready):
+            entered.set()
+            await ready.wait()
+
+        with patch.object(
+            runtime, "_pump_collections", side_effect=wait_for_collection
+        ):
+            try:
+                await runtime.start()
+                await asyncio.wait_for(entered.wait(), timeout=3)
+                await asyncio.sleep(0)
+                report = await runtime.scheduler_diagnostics("ff14/ff14")
+                for task in ("events", "digests"):
+                    status = report["workers"]["tasks"][task]
+                    self.assertEqual(status["state"], "waiting")
+                    self.assertEqual(status["successful_scans"], 0)
+            finally:
+                await runtime.close()
+
+    async def test_diagnostics_expose_stopped_delivery_while_sibling_scans(self):
+        runtime = self._runtime(pump_interval=0.01)
+        digest_scanned = asyncio.Event()
+
+        async def dispatch(**kwargs):
+            digest_scanned.set()
+
+        with (
+            patch.object(
+                runtime.delivery, "dispatch_due_events", side_effect=PermissionError
+            ),
+            patch.object(
+                runtime.delivery, "dispatch_due_digests", side_effect=dispatch
+            ),
+        ):
+            try:
+                await runtime.start()
+                await asyncio.wait_for(digest_scanned.wait(), timeout=3)
+                report = await runtime.scheduler_diagnostics("ff14/ff14")
+                statuses = report["workers"]["tasks"]
+                self.assertEqual(report["pump"]["state"], "running")
+                self.assertEqual(
+                    statuses["events"]["exit_reason"], "authority_rejected"
+                )
+                self.assertEqual(statuses["events"]["state"], "stopped")
+                self.assertIsNone(statuses["events"]["last_success_at"])
+                self.assertGreaterEqual(statuses["digests"]["successful_scans"], 1)
+                self.assertIsNotNone(statuses["digests"]["last_success_at"])
+                runtime.delivery.dispatch_due_events.assert_awaited_once()
+            finally:
+                await runtime.close()
+
     async def test_maintenance_retries_while_delivery_is_busy(self):
         runtime = self._runtime()
         completed = asyncio.Event()
@@ -515,7 +570,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "ygl_test_subject.services.core_runtime._CACHE_MAINTENANCE_INTERVAL",
+                "ygl_test_subject.services.pump._CACHE_MAINTENANCE_INTERVAL",
                 0.01,
             ),
             patch.object(runtime.delivery, "dispatch_due_digests", side_effect=stuck),
@@ -2558,17 +2613,21 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         locker, observations = None, []
         try:
             await until(
-                lambda: "sleep" in awaiting(runtime._pump_task)
-                and "wait" in awaiting(runtime.jobs._driver)
-                and runtime.database.executor._outstanding == 0
+                lambda: (
+                    "sleep" in awaiting(runtime._pump_task)
+                    and "wait" in awaiting(runtime.jobs._driver)
+                    and runtime.database.executor._outstanding == 0
+                )
             )
             locker = runtime.database.connect()
             # Waking an idle Jobs driver reads the queue. Block that real read.
             locker.execute("BEGIN EXCLUSIVE")
             runtime.jobs.notify_changed()
             await until(
-                lambda: "queued" in awaiting(runtime.jobs._driver)
-                and runtime.database.executor._outstanding > 0
+                lambda: (
+                    "queued" in awaiting(runtime.jobs._driver)
+                    and runtime.database.executor._outstanding > 0
+                )
             )
             cleanup = None
             for _attempt in range(2):
@@ -2593,8 +2652,10 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             observer = asyncio.create_task(runtime.close(timeout=1))
             observations.append(observer)
             await until(
-                lambda: "_close_with_lock" in awaiting(observer)
-                and "wait" in awaiting(observer)
+                lambda: (
+                    "_close_with_lock" in awaiting(observer)
+                    and "wait" in awaiting(observer)
+                )
             )
             observer.cancel()
             done, _pending = await asyncio.wait({observer}, timeout=0.15)

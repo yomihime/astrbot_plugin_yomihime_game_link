@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from ygl_test_subject.extensions.disk_manifest import parse_manifest
 from ygl_test_subject.extensions.hot_update_protocol import payload_digest
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_extension_policy import (
+from ygl_test_subject.infrastructure.sqlite.ext_policy import (
     ExtensionPolicyRepository,
     PolicyError,
     advance_release_head,

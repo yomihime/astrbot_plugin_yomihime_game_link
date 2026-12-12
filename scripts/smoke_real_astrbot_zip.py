@@ -343,7 +343,7 @@ async def main():
                 "styles.css",
                 "runtime.js",
                 "module-loader.js",
-                "module-assets/ff14/ff14/pages/dist/entry.js",
+                "a/ff14/entry.js",
             ):
                 asset_url = urljoin(content_path, asset)
                 asset_response = await client.get(asset_url)

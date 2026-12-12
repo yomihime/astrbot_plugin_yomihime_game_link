@@ -18,8 +18,7 @@ from ygl_test_subject.modules.ff14.features.fflogs import (
     _catalog_query_targets,
     _target_key,
 )
-from ygl_test_subject.modules.ff14.features.fflogs_catalog import select_character_zones
-from ygl_test_subject.modules.ff14.features.fflogs_history_cache import (
+from ygl_test_subject.modules.ff14.features.fflogs_cache import (
     HISTORY_CACHE_TTL,
     cache_pack_key,
     cache_packs,
@@ -30,6 +29,7 @@ from ygl_test_subject.modules.ff14.features.fflogs_history_cache import (
     snapshot_key,
     snapshot_payload,
 )
+from ygl_test_subject.modules.ff14.features.fflogs_catalog import select_character_zones
 from ygl_test_subject.modules.ff14.features.fflogs_models import (
     EncounterRecord,
     FFLogsPayloadError,
@@ -301,7 +301,7 @@ class ExplicitHistoryTests(unittest.IsolatedAsyncioTestCase):
             CacheLookupStatus.MISS,
         )
         with patch(
-            "ygl_test_subject.modules.ff14.features.fflogs_history_cache.time",
+            "ygl_test_subject.modules.ff14.features.fflogs_cache.time",
             return_value=time() + 901,
         ):
             before = len(self.calls)

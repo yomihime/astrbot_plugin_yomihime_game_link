@@ -8,10 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ygl_test_subject.infrastructure.files import LocalSafeFileStore
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_cache_resources import (
+from ygl_test_subject.infrastructure.sqlite.assets import (
     SQLiteResourceRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.infrastructure.sqlite.resource_paths import (
     SQLiteResourcePathIndex,
 )

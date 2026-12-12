@@ -1965,7 +1965,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         persisted = await self.runtime.repositories.windows.create(folded)
         reopened = type(self.runtime.database)(self.root / "runtime.sqlite3")
-        from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
+        from ygl_test_subject.infrastructure.sqlite.digest import (
             SQLiteDigestWindowRepository,
         )
 

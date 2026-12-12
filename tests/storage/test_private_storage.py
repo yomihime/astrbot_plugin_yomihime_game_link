@@ -16,7 +16,7 @@ from ygl_test_subject.infrastructure.private_storage import (
     PrivateStorageError,
     resolve_private_storage,
 )
-from ygl_test_subject.infrastructure.windows.private_storage import (
+from ygl_test_subject.infrastructure.windows.private import (
     create_private_directory,
     identity_private_base,
 )
@@ -170,12 +170,12 @@ class WindowsPrivateStorageTests(unittest.TestCase):
         from ygl_test_subject.infrastructure.managed_key_manager import (
             ManagedKeyManager,
         )
-        from ygl_test_subject.infrastructure.private_storage_migration import (
+        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+        from ygl_test_subject.infrastructure.store_migrate import (
             execute_storage_migration,
             plan_storage_migration,
         )
-        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-        from ygl_test_subject.infrastructure.windows.private_storage import (
+        from ygl_test_subject.infrastructure.windows.private import (
             WindowsPrivateStorageGuard,
         )
 

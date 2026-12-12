@@ -6,7 +6,7 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from ygl_test_subject.modules.ff14.features.fflogs_kill_counts import (
+from ygl_test_subject.modules.ff14.features.fflogs_kills import (
     MAX_RANKS,
     MAX_TARGETS,
     KillCount,

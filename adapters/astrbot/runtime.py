@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 import weakref
 from collections.abc import Mapping
@@ -82,6 +81,7 @@ from ...yomihime_game_link_sdk.services import (
     HealthStatus,
 )
 from ...yomihime_game_link_sdk.subscriptions import ConversationKind, ConversationRef
+from . import grants
 from .analysis import AstrBotCommandAnalysis
 from .bundled import (
     DEFAULT_BUNDLE_SELECTION,
@@ -91,6 +91,7 @@ from .bundled import (
     open_installed_builtin,
 )
 from .command_bridge import AstrBotCommandBridge, CommandHelp, CommandInvocation
+from .commentary import AstrBotSubscriptionCommentary
 from .diagnostics import (
     forward_diagnostic,
     forward_sync_failure,
@@ -105,7 +106,6 @@ from .message_port import (
     PlainFactory,
 )
 from .page_sessions import HostModulePageSessions
-from .subscription_commentary import AstrBotSubscriptionCommentary
 from .web_public import (
     HostPublicWebValidator,
     WebPublicRejected,
@@ -115,15 +115,6 @@ from .web_public import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_yomihime_game_link"
-
-
-def _merge_resources(*policies):
-    """Union only trusted server-selected resource maps."""
-    merged = {}
-    for policy in policies:
-        for target, names in policy.items():
-            merged[target] = frozenset(merged.get(target, ())) | frozenset(names)
-    return merged
 
 
 _INITIALIZING = "服务正在初始化，请稍后重试。"
@@ -677,42 +668,14 @@ class AstrBotRuntime:
         ):
             if source is not None:
                 core.admin_authorization.unregister_source(source)
-        self._admin_source = core.admin_authorization.register_source(
-            "astrbot-dashboard",
-            resources=_merge_resources(
-                core.admin_operations.ordinary_resources(),
-                core.admin_operations.legacy_config_resources(),
-            ),
-            operations={
-                AdminOperation.READ_CONFIG,
-                AdminOperation.UPDATE_CONFIG,
-                AdminOperation.RECOVER_CONFIG,
-            },
-        )
+        self._admin_source = grants.register_ordinary(core)
         try:
             resources = core.admin_operations.module_resources()
         except AdminAuthorizationDenied:
             self._module_admin_source = None
         else:
-            self._module_admin_source = core.admin_authorization.register_source(
-                "astrbot-dashboard-modules",
-                resources=resources,
-                operations={
-                    AdminOperation.LIST_MODULES,
-                    AdminOperation.SET_ENABLED,
-                    AdminOperation.UNLOAD_MODULE,
-                },
-            )
-        credential_resources = core.admin_operations.credential_resources()
-        self._credential_admin_source = (
-            core.admin_authorization.register_source(
-                "astrbot-dashboard-source-credentials",
-                resources=credential_resources,
-                operations={AdminOperation.READ_CONFIG, AdminOperation.UPDATE_CONFIG},
-            )
-            if credential_resources
-            else None
-        )
+            self._module_admin_source = grants.register_modules(core, resources)
+        self._credential_admin_source = grants.register_credentials(core)
         if self._tool_publisher is not None:
             self._tool_publisher.publish()
 
@@ -1038,20 +1001,13 @@ class AstrBotRuntime:
         self, action, data, *, core, binding, raw, expiry, bearer, current, check
     ):
         """A Dashboard page grant, never the optional external-origin ingress."""
-        from .web_public import invocation_envelope
+        from .web_public import page_invocation
 
         identity = {"owner", "page", "runtime_id", "module_epoch", "page_session"}
         if set(data) != identity | {"capability_id", "parameters"}:
             raise ValueError("invalid module query")
         try:
-            owner, page, capability, parameters = invocation_envelope(
-                json.dumps(
-                    {
-                        key: data[key]
-                        for key in ("owner", "page", "capability_id", "parameters")
-                    }
-                ).encode("utf-8")
-            )
+            owner, page, capability, parameters = page_invocation(data)
         except WebPublicRejected:
             raise ValueError("invalid module query") from None
         declared = next(
@@ -2265,18 +2221,7 @@ class AstrBotRuntime:
                 getattr(core, "admin_authorization", None),
                 AdminAuthorizationService,
             ):
-                self._admin_source = core.admin_authorization.register_source(
-                    "astrbot-dashboard",
-                    resources=_merge_resources(
-                        core.admin_operations.ordinary_resources(),
-                        core.admin_operations.legacy_config_resources(),
-                    ),
-                    operations={
-                        AdminOperation.READ_CONFIG,
-                        AdminOperation.UPDATE_CONFIG,
-                        AdminOperation.RECOVER_CONFIG,
-                    },
-                )
+                self._admin_source = grants.register_ordinary(core)
                 self._key_admin_source = core.admin_authorization.register_source(
                     "astrbot-dashboard-master-key",
                     resources=core.admin_operations.master_key_resources(),
@@ -2292,30 +2237,12 @@ class AstrBotRuntime:
                 )
                 and self._assembly
             ):
-                self._module_admin_source = core.admin_authorization.register_source(
-                    "astrbot-dashboard-modules",
-                    resources=core.admin_operations.module_resources(),
-                    operations={
-                        AdminOperation.LIST_MODULES,
-                        AdminOperation.SET_ENABLED,
-                        AdminOperation.UNLOAD_MODULE,
-                    },
+                self._module_admin_source = grants.register_modules(
+                    core, core.admin_operations.module_resources()
                 )
             validator.attach(core)
-            if (
-                self._admin_source is not None
-                and core.admin_operations.credential_resources()
-            ):
-                self._credential_admin_source = (
-                    core.admin_authorization.register_source(
-                        "astrbot-dashboard-source-credentials",
-                        resources=core.admin_operations.credential_resources(),
-                        operations={
-                            AdminOperation.READ_CONFIG,
-                            AdminOperation.UPDATE_CONFIG,
-                        },
-                    )
-                )
+            if self._admin_source is not None:
+                self._credential_admin_source = grants.register_credentials(core)
             self._web_validator = validator
             self._managed_font.start()
             try:
@@ -2332,7 +2259,7 @@ class AstrBotRuntime:
                 hot = getattr(self, "_hot_generation", None)
                 if hot is not None:
                     self.sync_fence()
-                    from ...infrastructure.sqlite.runtime_ownership import (
+                    from ...infrastructure.sqlite.ownership import (
                         RuntimeOwnership,
                     )
 
@@ -2562,7 +2489,7 @@ class AstrBotRuntime:
             return
         from uuid import uuid4
 
-        from ...infrastructure.sqlite.runtime_ownership import RuntimeOwnership
+        from ...infrastructure.sqlite.ownership import RuntimeOwnership
         from ...services.runtime_effect_gate import EffectRejected, RuntimeEffectGate
 
         executor = core.database.executor

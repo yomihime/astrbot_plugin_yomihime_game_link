@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from ygl_test_subject.core.contracts.diagnostics import diagnostic_payload
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
-from ygl_test_subject.modules.ff14.features.diagnostic_declarations import DECLARATIONS
+from ygl_test_subject.modules.ff14.features.diag_schema import DECLARATIONS
 from ygl_test_subject.modules.ff14.features.fflogs import (
     FFLogsCharacterLookup,
     _assemble_catalog_rankings,

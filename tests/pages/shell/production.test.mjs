@@ -11,15 +11,15 @@ import {catalog,success,selection,flush} from './fixtures.mjs';
 const {createScope}=await sourceModule(root+'pages/frontend/src/lifecycle.ts');
 const {createShell}=await sourceModule(root+'pages/frontend/src/controller.ts');
 const out=await mkdtemp(resolve(tmpdir(),'ygl-p3-production-'));
-await mkdir(resolve(out,'module-assets/ff14/ff14/pages/dist'),{recursive:true});
+await mkdir(resolve(out,'a/ff14'),{recursive:true});
 await copyFile(resolve(root,'pages/00-game-link/runtime.js'),resolve(out,'runtime.js'));
-await copyFile(resolve(root,'modules/ff14/pages/dist/entry.js'),resolve(out,'module-assets/ff14/ff14/pages/dist/entry.js'));
+await copyFile(resolve(root,'modules/ff14/pages/dist/entry.js'),resolve(out,'a/ff14/entry.js'));
 const dom=new JSDOM('<div id="module"></div>',{pretendToBeVisual:true,url:'http://localhost/'}),window=dom.window;
 for(const key of ['window','document','HTMLElement','Element','SVGElement','Node','MutationObserver','Event','MouseEvent','KeyboardEvent','InputEvent']) globalThis[key]=key==='window'?window:key==='document'?window.document:window[key];
 globalThis.getComputedStyle=window.getComputedStyle.bind(window); globalThis.requestAnimationFrame=window.requestAnimationFrame.bind(window);globalThis.cancelAnimationFrame=window.cancelAnimationFrame.bind(window);
 window.Element.prototype.scrollTo=function(){};window.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
 const runtime=await import(pathToFileURL(resolve(out,'runtime.js')));
-const {mount}=await import(pathToFileURL(resolve(out,'module-assets/ff14/ff14/pages/dist/entry.js')));
+const {mount}=await import(pathToFileURL(resolve(out,'a/ff14/entry.js')));
 const container=window.document.getElementById('module');
 const context={owner:'ff14/ff14',runtimeId:'production-test',epoch:1,boundary:'bound',theme:'light',locale:'zh-CN',available:true};
 test('production select names its actual focus node and tracks popup keyboard state without changing requests',async()=>{
@@ -89,14 +89,18 @@ test('production runtime graph and module remain local and share one Vue/UI impl
   const executableSize = module.length - catalogSize;
   const executableBudget = 34500;
   assert.ok(executableSize < executableBudget, `FF14 module executable size ${executableSize} characters must be below ${executableBudget}`);
-  assert.match(module,/\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/runtime\.js/);assert.match(shell,/\.\/runtime\.js/);assert.match(shell,/\.\/module-loader\.js/);assert.ok(runtimeBytes.length>100000);assert.ok(!/https?:\/\/[^\s'"]+\.(?:js|css)/.test(module));
+  assert.match(module,/\.\.\/\.\.\/runtime\.js/);assert.match(shell,/\.\/runtime\.js/);assert.match(shell,/\.\/module-loader\.js/);assert.ok(runtimeBytes.length>100000);assert.ok(!/https?:\/\/[^\s'"]+\.(?:js|css)/.test(module));
   for(const source of [module,shell,runtimeBytes]) {
     assert.doesNotMatch(source,/\bprocess\s*\.\s*env\b/,'production NODE_ENV must be folded');
     assert.doesNotMatch(source,/(?:from|import)\s*[('" ]+node:/,'published chunks must not import Node builtins');
     assert.doesNotMatch(source,/(?<![.\w])require\s*\(/,'published ESM must not need a bare CommonJS require');
   }
   const audit=JSON.parse(await readFile(resolve(root,'.build/frontend/runtime-packages.json'),'utf8'));
-  for(const name of audit.packages) assert.ok(audit.licenseFiles.includes(`licenses/${name.replaceAll('/','_')}.txt`));
+  assert.equal(audit.licenseFiles.length, audit.packages.length);
+  for(const [i,name] of audit.packages.entries()) {
+    const notice=await readFile(resolve(root,'pages/00-game-link',audit.licenseFiles[i]),'utf8');
+    assert.ok(notice.startsWith(name+' '),name);
+  }
   assert.ok(audit.packages.includes('@noble/hashes'));
   const hashLicense=await readFile(resolve(root,'pages/00-game-link/licenses/@noble_hashes.txt'),'utf8');
   assert.match(hashLicense,/@noble\/hashes 2\.0\.1/);assert.match(hashLicense,/MIT/);

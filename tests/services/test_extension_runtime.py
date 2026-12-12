@@ -30,13 +30,13 @@ from ygl_test_subject.extensions.discovery import DiscoveredPackage
 from ygl_test_subject.extensions.loader import CandidateState, ExtensionCandidate
 from ygl_test_subject.infrastructure.files import LocalSafeFileStore
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     AdminCredentialStatus,
     SQLiteAdminCredentialRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_runtime import (
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
+from ygl_test_subject.infrastructure.sqlite.runtime import (
     RuntimeJournalPhase,
     SQLiteModuleRuntimeRepository,
 )

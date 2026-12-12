@@ -22,17 +22,17 @@ from ...core.contracts.validation_boundary import validate_contract
 from ...core.ports import RevisionConflict
 from ...yomihime_game_link_sdk.storage import GrantReference, OwnershipKind
 from ...yomihime_game_link_sdk.subscriptions import CollectionKey
+from .auth import SQLiteGrantStore
 from .database import SQLiteDatabase, SQLiteUnitOfWork
-from .repositories_auth import SQLiteGrantStore
-from .repositories_subscriptions import (
-    _dump,
-    _envelope_values,
-    _iso,
-    _load,
-    _read_envelope,
-    _route_key,
-    _save_envelope,
-    _scope_values,
+from .sub_rows import (
+    dump_row,
+    envelope_values,
+    iso_time,
+    load_row,
+    read_envelope,
+    route_key,
+    save_envelope,
+    scope_values,
 )
 
 _PAGE_SIZE = 128
@@ -124,7 +124,7 @@ class SQLiteGrantRevocationRepository:
             if not page:
                 return
             for row in page:
-                record = _load(row["record_json"])
+                record = load_row(row["record_json"])
                 if not isinstance(record, SubscriptionRecord):
                     raise ValueError("stored subscription JSON has an invalid type")
                 _validate_subscription_row(row, record, scope)
@@ -135,7 +135,7 @@ class SQLiteGrantRevocationRepository:
                     (record.subscription_id,),
                 ).fetchone()
                 if link is not None:
-                    key = _load(link["key_json"])
+                    key = load_row(link["key_json"])
                     if (
                         not isinstance(key, CollectionKey)
                         or key != record.collection_key
@@ -166,9 +166,7 @@ class SQLiteGrantRevocationRepository:
                         revision=record.revision + 1,
                         status=SubscriptionStatus.CANCELLED,
                     )
-                    kind, scope_user, grant_id, grant_revision = _scope_values(
-                        cancelled
-                    )
+                    kind, scope_user, grant_id, grant_revision = scope_values(cancelled)
                     cursor = unit.execute(
                         "UPDATE b04_subscriptions SET revision=?,owner_id=?,scope_kind=?,"
                         "scope_user=?,grant_id=?,grant_revision=?,status=?,record_json=? "
@@ -183,7 +181,7 @@ class SQLiteGrantRevocationRepository:
                             grant_id,
                             grant_revision,
                             cancelled.status.value,
-                            _dump(cancelled),
+                            dump_row(cancelled),
                             record.subscription_id,
                             record.revision,
                             record.owner_id,
@@ -244,7 +242,7 @@ class SQLiteGrantRevocationRepository:
             if not page:
                 return
             for row in page:
-                key = _load(row["key_json"])
+                key = load_row(row["key_json"])
                 if not isinstance(key, CollectionKey):
                     raise ValueError("stored collection key JSON has an invalid type")
                 if (
@@ -262,7 +260,7 @@ class SQLiteGrantRevocationRepository:
                 ).fetchall()
                 has_active_association = False
                 for association in associations:
-                    record = _load(association["record_json"])
+                    record = load_row(association["record_json"])
                     if not isinstance(record, SubscriptionRecord):
                         raise ValueError("stored subscription JSON has an invalid type")
                     if (
@@ -342,7 +340,7 @@ class SQLiteGrantRevocationRepository:
             if not page:
                 return
             for row in page:
-                event = _load(row["event_json"])
+                event = load_row(row["event_json"])
                 if not isinstance(event, DeliveryEvent):
                     raise ValueError("stored delivery event JSON has an invalid type")
                 _validate_event_row(row, event, scope)
@@ -375,7 +373,7 @@ class SQLiteGrantRevocationRepository:
                     (
                         updated.state.value,
                         attempt_number,
-                        _dump(updated),
+                        dump_row(updated),
                         event.event_key,
                         event.event_version,
                         event.subscription_id,
@@ -402,7 +400,7 @@ class SQLiteGrantRevocationRepository:
                         event.subscription_revision,
                         attempt_number,
                         DeliveryState.CANCELLED.value,
-                        _dump(attempt),
+                        dump_row(attempt),
                     ),
                 )
                 after = (
@@ -461,7 +459,7 @@ class SQLiteGrantRevocationRepository:
                 ).fetchone()
                 if row is None:
                     raise RevisionConflict("digest-envelope", 1, 0)
-                envelope = _read_envelope(row)
+                envelope = read_envelope(row)
                 if not isinstance(envelope, DigestEnvelope):
                     raise ValueError("stored digest envelope JSON has an invalid type")
                 _validate_envelope_row(row, envelope)
@@ -490,7 +488,7 @@ class SQLiteGrantRevocationRepository:
                 members: set[object] = set()
                 associations_by_member: dict[object, DigestMemberAssociation] = {}
                 for member_row in member_rows:
-                    association = _load(member_row["association_json"])
+                    association = load_row(member_row["association_json"])
                     if not isinstance(association, DigestMemberAssociation):
                         raise ValueError(
                             "stored digest association JSON has an invalid type"
@@ -566,14 +564,14 @@ class SQLiteGrantRevocationRepository:
                             else None
                         ),
                     )
-                    if not _save_envelope(
+                    if not save_envelope(
                         unit, updated, expected_revision=envelope.revision
                     ):
                         raise RevisionConflict(
                             "digest-envelope", envelope.revision, envelope.revision + 1
                         )
                 for member_row in member_rows:
-                    member = _load(member_row["association_json"]).member
+                    member = load_row(member_row["association_json"]).member
                     cursor = unit.execute(
                         "DELETE FROM b04_digest_members WHERE window_id=? AND recipient_key=? "
                         "AND subscription_id=? AND subscription_revision=? AND event_key=? "
@@ -594,7 +592,7 @@ class SQLiteGrantRevocationRepository:
                         )
                     unit.execute(
                         "DELETE FROM b04_digest_window_members WHERE window_id=? AND member_json=?",
-                        (envelope.window_id, _dump(member)),
+                        (envelope.window_id, dump_row(member)),
                     )
                 after = envelope.envelope_id
         SQLiteGrantRevocationRepository._prune_orphan_digest_members(unit, scope)
@@ -635,7 +633,7 @@ class SQLiteGrantRevocationRepository:
             if not page:
                 return
             for row in page:
-                association = _load(row["association_json"])
+                association = load_row(row["association_json"])
                 if not isinstance(association, DigestMemberAssociation):
                     raise ValueError(
                         "stored digest association JSON has an invalid type"
@@ -659,7 +657,7 @@ class SQLiteGrantRevocationRepository:
                     raise RevisionConflict("digest-member", 1, 0)
                 unit.execute(
                     "DELETE FROM b04_digest_window_members WHERE window_id=? AND member_json=?",
-                    (row["window_id"], _dump(association.member)),
+                    (row["window_id"], dump_row(association.member)),
                 )
                 after = (
                     row["window_id"],
@@ -690,7 +688,7 @@ def _validate_subscription_row(
         record.revision != int(row["revision"])
         or record.owner_id != row["owner_id"]
         or record.status.value != row["status"]
-        or _scope_values(record)
+        or scope_values(record)
         != (
             row["scope_kind"],
             row["scope_user"],
@@ -710,7 +708,7 @@ def _validate_event_row(
     row: sqlite3.Row, event: DeliveryEvent, scope: _OldGrantScope
 ) -> None:
     attempt_number = 0 if event.attempt is None else event.attempt.attempt_number
-    retry_at = None if event.retry_at is None else _iso(event.retry_at)
+    retry_at = None if event.retry_at is None else iso_time(event.retry_at)
     if (
         event.event_key != row["event_key"]
         or event.event_version != int(row["event_version"])
@@ -730,7 +728,7 @@ def _validate_event_row(
 
 
 def _validate_envelope_row(row: sqlite3.Row, envelope: DigestEnvelope) -> None:
-    values = _envelope_values(envelope)
+    values = envelope_values(envelope)
     columns = (
         "envelope_id",
         "window_id",
@@ -753,14 +751,14 @@ def _validate_digest_association(
     scope: _OldGrantScope,
 ) -> None:
     member = association.member
-    persisted_event = _load(row["event_json"])
+    persisted_event = load_row(row["event_json"])
     if not isinstance(persisted_event, DeliveryEvent):
         raise ValueError("stored delivery event JSON has an invalid type")
     persisted_attempt_number = (
         0 if persisted_event.attempt is None else persisted_event.attempt.attempt_number
     )
     persisted_retry_at = (
-        None if persisted_event.retry_at is None else _iso(persisted_event.retry_at)
+        None if persisted_event.retry_at is None else iso_time(persisted_event.retry_at)
     )
     persisted_grant_id = (
         None if persisted_event.grant is None else persisted_event.grant.grant_id
@@ -770,7 +768,7 @@ def _validate_digest_association(
     )
     if (
         association.window_id != row["window_id"]
-        or _route_key(association.recipient) != row["recipient_key"]
+        or route_key(association.recipient) != row["recipient_key"]
         or member.subscription_id != row["subscription_id"]
         or member.subscription_revision != int(row["subscription_revision"])
         or member.event_key != row["event_key"]

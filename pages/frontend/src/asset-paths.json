@@ -1,0 +1,7 @@
+{
+  "module-assets/ff14/ff14/assets/ff14-meteor.svg": "a/ff14/logo.svg",
+  "module-assets/ff14/ff14/pages/dist/entry.js": "a/ff14/entry.js",
+  "module-assets/ff14/ff14/pages/dist/styles.css": "a/ff14/view.css",
+  "module-assets/ff14/ff14/pages/dist/presentation-ff14.js": "a/ff14/theme.js",
+  "module-assets/ff14/ff14/pages/dist/presentation-ff14.css": "a/ff14/theme.css"
+}

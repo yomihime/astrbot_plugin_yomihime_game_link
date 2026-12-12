@@ -220,7 +220,23 @@ def validate_core_descriptor(bundle):
     return descriptor
 
 
+def load_installed_core(root):
+    """Parse one installation and authenticate the very same manifest bytes."""
+    from ..extensions.installed_release import InstalledRelease
+
+    bundle = InstalledRelease(root, "core")
+    _verify_core_release(bundle.raw, bundle.signature, bundle, compare_manifest=False)
+    return bundle
+
+
 def validate_core_release(raw_release, signature_bytes, bundle):
+    """Cross-check artifacts supplied independently of the installed tree."""
+    return _verify_core_release(
+        raw_release, signature_bytes, bundle, compare_manifest=True
+    )
+
+
+def _verify_core_release(raw_release, signature_bytes, bundle, *, compare_manifest):
     """Verify installed Core integrity under native administrator bootstrap trust.
 
     The inventory-covered public key authenticates the signed artifact's bytes.
@@ -229,8 +245,8 @@ def validate_core_release(raw_release, signature_bytes, bundle):
     """
     descriptor = validate_core_descriptor(bundle)
     if bundle.release_doc["schema"] == HOST_RELEASE_SCHEMA:
-        if signature_bytes is not None or parse_release(raw_release) != dict(
-            bundle.release_doc
+        if signature_bytes is not None or (
+            compare_manifest and parse_release(raw_release) != dict(bundle.release_doc)
         ):
             raise RuntimeBundleError("core_release_invalid")
         return descriptor
@@ -271,7 +287,7 @@ def validate_core_release(raw_release, signature_bytes, bundle):
         Ed25519PublicKey.from_public_bytes(public_bytes).verify(
             signature_raw, raw_release
         )
-        if parse_release(raw_release) != dict(bundle.release_doc):
+        if compare_manifest and parse_release(raw_release) != dict(bundle.release_doc):
             raise ValueError("Core release changed")
     except Exception as exc:
         raise RuntimeBundleError("core_signature_invalid") from exc

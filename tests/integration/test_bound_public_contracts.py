@@ -202,7 +202,7 @@ class BoundPublicContractTests(unittest.IsolatedAsyncioTestCase):
         self.safe(raised.exception)
 
     async def test_records_conflict_input_and_dependency_failures(self):
-        from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+        from ygl_test_subject.infrastructure.sqlite.config import (
             SQLiteRecordCollection,
         )
 
@@ -235,7 +235,7 @@ class BoundPublicContractTests(unittest.IsolatedAsyncioTestCase):
             self.safe(raised.exception)
 
     async def test_cancellation_after_record_commit_does_not_undo_or_retry(self):
-        from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+        from ygl_test_subject.infrastructure.sqlite.config import (
             SQLiteRecordCollection,
         )
 
@@ -382,7 +382,7 @@ class BoundPublicContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.transport.requests, [])
 
     async def test_query_cursor_range_is_parameter_checked_before_repository(self):
-        from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+        from ygl_test_subject.infrastructure.sqlite.config import (
             SQLiteRecordCollection,
         )
 
@@ -414,7 +414,7 @@ class BoundPublicContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retained.value, original.value)
 
     async def test_query_cursor_conversion_is_parameter_checked_before_repository(self):
-        from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+        from ygl_test_subject.infrastructure.sqlite.config import (
             SQLiteRecordCollection,
         )
 
@@ -444,7 +444,7 @@ class BoundPublicContractTests(unittest.IsolatedAsyncioTestCase):
                     operation.assert_not_called()
 
     async def test_records_return_and_index_query_are_receiving_boundaries(self):
-        from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+        from ygl_test_subject.infrastructure.sqlite.config import (
             SQLiteRecordCollection,
         )
 

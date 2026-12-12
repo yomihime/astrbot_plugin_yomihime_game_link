@@ -17,10 +17,10 @@ from ygl_test_subject.core.health import HealthResolver
 from ygl_test_subject.core.lifecycle import LifecycleController
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_identity import (
+from ygl_test_subject.infrastructure.sqlite.identity import (
     SQLiteIdentityRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_output import (
+from ygl_test_subject.infrastructure.sqlite.output import (
     SQLiteRootOutputRepository,
 )
 from ygl_test_subject.services.generated_png import (

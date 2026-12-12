@@ -200,7 +200,7 @@ class CoreShellRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 1,
             )
             if changed_migration:
-                migration_dir = "infrastructure/sqlite/migrations"
+                migration_dir = "sql"
                 latest = discover_migrations(installation / migration_dir)[-1]
                 probe_file = f"{latest.version + 1:04d}_fallback_probe.sql"
                 files[f"{migration_dir}/{probe_file}"] = (

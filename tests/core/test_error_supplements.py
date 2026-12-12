@@ -17,13 +17,11 @@ from time import monotonic
 from ygl_test_subject.adapters.astrbot.web_public import project_result
 from ygl_test_subject.core.invocation import Gateway
 from ygl_test_subject.core.registry import Registry
-from ygl_test_subject.infrastructure.sqlite.repositories_output import (
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.output import (
     SQLiteRootOutputRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteSubscriptionStore,
-)
+from ygl_test_subject.infrastructure.sqlite.subscriptions import SQLiteSubscriptionStore
 from ygl_test_subject.services.core_runtime import _HostIngressAuthority
 from ygl_test_subject.services.identity import InvocationPrincipalResolver
 from ygl_test_subject.services.output import (

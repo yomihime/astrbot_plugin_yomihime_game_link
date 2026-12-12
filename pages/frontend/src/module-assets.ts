@@ -5,6 +5,13 @@ import {isPageAppearance} from './ui/page-appearance';
 import type {Bridge, ModuleDescriptor, PageDescriptor, PageModule} from './contracts';
 import type {ModulePresentationExports, ResourceScope} from '../../public-contract';
 
+import paths from './asset-paths.json';
+
+// Catalog identity and live DLC URLs stay independent from packaged filenames.
+export function staticAsset(key: string): string {
+  return Object.hasOwn(paths, key) ? paths[key as keyof typeof paths] : key;
+}
+
 // This identity belongs to the HTML projection, not to a transient page view.
 export function assetIdentity(module: ModuleDescriptor, boundary: string): string {
   return JSON.stringify([module.module_id, module.runtime_id, module.module_epoch, module.asset_version, boundary,
@@ -63,7 +70,7 @@ export function createModuleAssets(
   async function staticCopyBytes(entry: string, digest: string, value: Record, signal: AbortSignal): Promise<Uint8Array | null> {
     const window = document.defaultView;
     if (!window?.fetch || value.revoked || signal.aborted) return null;
-    const url = new URL('./' + entry, document.location.href);
+    const url = new URL('./' + staticAsset(entry), document.location.href);
     if (url.origin !== document.location.origin || !['http:', 'https:'].includes(url.protocol)) return null;
     const abort = new AbortController();
     const cancel = () => abort.abort();
@@ -268,7 +275,7 @@ export function createModuleAssets(
 
       if (!page.entry.startsWith(livePrefix)) {
         if (module.source?.kind === 'builtin' && page.entry.startsWith(prefix) &&
-            path.startsWith(prefix) && !path.startsWith(livePrefix)) return './' + path;
+            path.startsWith(prefix) && !path.startsWith(livePrefix)) return './' + staticAsset(path);
         return undefined;
       }
       if (!path.startsWith(livePrefix)) return undefined;

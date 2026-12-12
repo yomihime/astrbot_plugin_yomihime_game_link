@@ -42,11 +42,11 @@ from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.extensions.discovery import discover_packages
 from ygl_test_subject.infrastructure.http_transport import AioHttpTransport
 from ygl_test_subject.infrastructure.private_storage import resolve_private_storage
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     SQLiteAdminCredentialRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_runtime import (
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.runtime import (
     RuntimeJournalPhase,
     SQLiteModuleRuntimeRepository,
 )
@@ -1525,7 +1525,7 @@ class AstrBotRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(completed, ("complete", "complete"))
-        from ygl_test_subject.modules.ff14.features.calendar_evaluator import (
+        from ygl_test_subject.modules.ff14.features.cal_eval import (
             calendar_source_spec,
         )
 

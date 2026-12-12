@@ -16,7 +16,7 @@ from ..core.contracts.validation_boundary import validate_contract
 from ..core.ports_jobs import JobError, JobRunProof, declaration_digest
 from ..core.public_errors import public_boundary
 from ..core.task_scope import ScopeDeadlineExceeded, ScopeStopTimeout, TaskScope
-from ..infrastructure.sqlite.repositories_jobs import (
+from ..infrastructure.sqlite.jobs import (
     SQLiteJobRepository,
     json_object,
     object_value,

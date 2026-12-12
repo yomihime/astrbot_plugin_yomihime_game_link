@@ -40,7 +40,7 @@ class DashboardModuleInvokeTests(page_fixture.unittest.IsolatedAsyncioTestCase):
         def runtime(context, **kwargs):
             plugin = kwargs["plugin_root"]
             if os.name == "nt":
-                from ygl_test_subject.infrastructure.windows.private_storage import (
+                from ygl_test_subject.infrastructure.windows.private import (
                     create_private_directory,
                 )
 

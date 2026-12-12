@@ -45,10 +45,10 @@ from .item_sources import ItemPayloadError, ItemSourceClient
 from .market import MarketClient, _diagnostic
 from .market import _world_name as _catalog_world_name
 from .market_models import MarketExecution
-from .market_scope_chat import MarketScopeChoices
+from .market_scope import MarketScopeChoices
 from .market_sources import MarketDeadlineError, MarketPayloadError, MarketSourceClient
-from .public_projection import validate_public_market_facts
-from .server_directory import ServerDirectory
+from .projection import validate_public_market_facts
+from .worlds import ServerDirectory
 
 
 def _stamp(stamp, observed):

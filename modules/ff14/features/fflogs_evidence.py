@@ -379,7 +379,7 @@ def project(operation, payload):
         def count(value):
             return value if type(value) is int and 0 <= value <= 2147483647 else 0
 
-        from .diagnostic_declarations import HISTORY_TIMING_FIELDS
+        from .diag_schema import HISTORY_TIMING_FIELDS
 
         optional = {
             key: count(payload[key])
@@ -661,14 +661,14 @@ def metadata_digest(metadata):
 
 def winner_summary(character, metadata, limit=40):
     """Final selected/displayed rows, including when fetched from history cache."""
-    from .fflogs_cards import displayed_rankings
     from .fflogs_catalog import (
         partition_composition,
         savage_partition_qualification,
         select_character_zones,
     )
+    from .fflogs_rows import select_groups
 
-    displayed = displayed_rankings(character, limit)
+    displayed = select_groups(character, limit).rows
     owners = {id(row): group for group in character.groups for row in group.rankings}
     zones = {zone.zone_id: zone for zone in metadata.zones}
     winners = []
@@ -907,7 +907,7 @@ class Evidence:
                 self.low_chunks += len(pieces)
         if truncated:
             return
-        from .diagnostic_declarations import PAYLOADS
+        from .diag_schema import PAYLOADS
 
         def canonical(rule, value):
             if value is None:

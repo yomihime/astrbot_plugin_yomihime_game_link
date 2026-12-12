@@ -8,11 +8,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ygl_test_subject.bootstrap.coordinator import get_coordinator
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_cache_resources import (
+from ygl_test_subject.infrastructure.sqlite.assets import (
     SQLiteCacheRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.runtime_ownership import (
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.ownership import (
     OwnershipConflict,
     RuntimeOwnership,
 )
@@ -306,7 +306,7 @@ class RuntimeExecutorTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_real_publisher_policy_revocation_blocks_business_write(self):
-        from ygl_test_subject.infrastructure.sqlite.repositories_extension_policy import (
+        from ygl_test_subject.infrastructure.sqlite.ext_policy import (
             PolicyError,
             assert_execution_policy,
         )

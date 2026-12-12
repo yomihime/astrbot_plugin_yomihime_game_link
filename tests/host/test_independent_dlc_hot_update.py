@@ -459,6 +459,29 @@ class IndependentDiscoveryTest(unittest.IsolatedAsyncioTestCase):
             {"protocol": "ygl.control/1", "op": "status", "operation_id": operation},
         )
 
+    async def test_registry_events_during_reconcile_request_one_followup(self):
+        manager = IndependentPackageRuntime.__new__(IndependentPackageRuntime)
+        manager._closed = False
+        manager._reconcile_task = None
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reconcile():
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+
+        manager.reconcile = AsyncMock(side_effect=reconcile)
+        manager.schedule_reconcile()
+        await asyncio.wait_for(entered.wait(), 1)
+        first = manager._reconcile_task
+        manager.schedule_reconcile()
+        manager.schedule_reconcile()
+        self.assertIs(manager._reconcile_task, first)
+        release.set()
+        await asyncio.wait_for(first, 1)
+        self.assertEqual(manager.reconcile.await_count, 2)
+
     async def test_reconcile_reads_one_snapshot_and_only_connects_changed_packages(
         self,
     ):

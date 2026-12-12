@@ -30,11 +30,12 @@
 /scripts -export-ignore
 /SDK-LICENSE -export-ignore
 /services -export-ignore
+/sql -export-ignore
+/utils -export-ignore
 /ygl-plugin.json -export-ignore
 /yomihime_game_link_sdk -export-ignore
 
 /modules/* export-ignore
-/modules/snapshot_formats.py -export-ignore
 /modules/ff14 -export-ignore
 /modules/ff14/pages/* export-ignore
 /modules/ff14/pages/dist -export-ignore
