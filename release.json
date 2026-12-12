@@ -197,8 +197,8 @@
     },
     {
       "path": "core/contracts/display.py",
-      "sha256": "8103c1a31d07f568163250d708685ff4d79ab155343c802643db84987bf4c953",
-      "size": 14351
+      "sha256": "345ac00b54ef2b7f918ffdc0ff41bc59de16be0cf373a83e484942117710f07d",
+      "size": 14568
     },
     {
       "path": "core/contracts/jobs.py",
@@ -1777,7 +1777,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "1e144cfc01cf69465f31b35b011219a0dbede82f520a303b1d8ef2e94d5c62aa",
+  "payload_digest": "a31d67ac65dac302d9ba8dc3043541eda1276b98dff45aa5e342febe429c6722",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

@@ -538,3 +538,10 @@ and region without putting them on the wire. The issuer must authorize a
 separate session_sha256 for the semicolon-joined session fields (no spaces).
 The application and any required registered device must match the actual delivery. No
 device enrollment result is itself a session grant.
+
+## Explicit text spacing
+
+An optional TextBlock with no fallback can contain an empty string or
+ASCII spaces to preserve one blank line in plain text. Each spacer consumes
+the usual block, line and character budgets. Required text still needs
+visible content. Embedded control characters still render as spaces.
