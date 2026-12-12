@@ -84,7 +84,12 @@ class LiveIssuer:
                 permitted = [sha256(value.encode("ascii")).hexdigest()]
                 if profile["fingerprint_sha256"] and body["kind"] == "device_register":
                     raise web.HTTPForbidden()
-            if body.get("kind") == "device_initialize":
+            standalone = policy.delivery.role_exchange == "device_initialize"
+            if standalone:
+                if body.get("kind") != "device_initialize":
+                    raise web.HTTPForbidden()
+                permitted = [grant["device_input_sha256"]]
+            elif body.get("kind") == "device_initialize":
                 permitted = [grant["device_profile"]["initialize_sha256"]]
             typed = schema is not None and schema.kind == body.get("kind")
             if typed:
@@ -106,7 +111,7 @@ class LiveIssuer:
                 or body["source"] != policy.source_id
                 or body["capability"] != policy.capability_id
                 or body["purpose"] != grant["scope"]
-                or not device
+                or not (device or standalone)
                 and body["kind"] not in ("cookie", "session")
                 or body["input_sha256"] not in permitted
                 or sha256(token.encode("ascii")).hexdigest() != body["parent"]
@@ -164,7 +169,10 @@ class LiveIssuer:
                         **details,
                     },
                 )
-                if device:
+                if standalone:
+                    result = fresh["exchange_result"]
+                    result["metadata"] = result.pop("reference")
+                elif device:
                     previous = grant["exchange_result"]
                     details = fresh["exchange_result"]
                     del details["code"]

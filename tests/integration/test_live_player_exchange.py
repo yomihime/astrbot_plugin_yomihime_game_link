@@ -23,6 +23,7 @@ from yomihime_game_link_sdk import SourceHttpError
 
 class ExchangeCase(unittest.IsolatedAsyncioTestCase):
     role_bound = False
+    standalone = False
 
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
@@ -50,12 +51,28 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
                 policy,
                 role_query=PlayerRoleQuery("uid", "region", ("test",)),
                 delivery=PlayerDelivery(
-                    None, exchange_path="/exchange", role_exchange="cookie"
+                    None,
+                    exchange_path="/exchange",
+                    role_exchange="device_initialize" if self.standalone else "cookie",
                 ),
             )
         self.issued = 0
 
         def issue(kind, selector, claims):
+            if self.standalone:
+                self.assertEqual((kind, selector), ("device_initialize", self.selector))
+                self.issued += 1
+                return (
+                    0,
+                    dict(
+                        device_id="sample-device",
+                        fingerprint="sample-fp",
+                        seed_id="sample-seed",
+                        seed_time="1700000000000",
+                    ),
+                    claims["exchange_inputs"],
+                    claims["credential_sha256"],
+                )
             self.assertEqual((kind, selector), ("cookie", self.selector))
             self.issued += 1
             credential = (
@@ -84,6 +101,10 @@ class ExchangeCase(unittest.IsolatedAsyncioTestCase):
             "session": [],
             "cookie": [self.selector],
         }
+        if self.standalone:
+            claims = peer.codes[code][1]
+            claims["exchange_inputs"]["cookie"] = []
+            claims["device_input_sha256"] = self.selector
         initial = await self.issuer(session, code)
         self.grant = await self.grants.create_grant(initial, expected_revision=0)
 
@@ -168,6 +189,82 @@ class RoleExchangeTests(ExchangeCase):
             await self.issuer.policy.acquire(None, None, None, None, owner_command=True)
         self.live.receipt_mutator = lambda data: data.update(
             credential_sha256=digest("other")
+        )
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.submit()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(
+            await self.grants.current_grant(self.grant.grant_id), self.grant
+        )
+
+
+class StandaloneDeviceTests(ExchangeCase):
+    role_bound = True
+    standalone = True
+
+    async def submit(
+        self,
+        *,
+        subject="19",
+        role="27",
+        region="test",
+        selector=None,
+        kind="device_initialize",
+        device=True,
+        **kwargs,
+    ):
+        bound = ["role-device-v1", subject, role, region, selector or self.selector]
+        return await exchange(
+            self.auth,
+            self.invocation,
+            "catalog",
+            account_id=subject,
+            kind=kind,
+            device=device,
+            input_sha256=digest(json.dumps(bound, separators=(",", ":"))),
+            **kwargs,
+        )
+
+    async def test_exact_initialization_no_cookie_or_resource_access(self):
+        for invalid in (
+            {"role": "28"},
+            {"region": "other"},
+            {"subject": "20"},
+            {"selector": digest("wrong")},
+            {"device": False},
+            {"fields": True},
+            {"kind": "device_register"},
+            {"kind": "device_login"},
+            {"kind": "device_save"},
+        ):
+            with self.assertRaises(AuthorizationPermissionError):
+                await self.submit(**invalid)
+        with self.assertRaises(AuthorizationPermissionError):
+            await self.run_exchange()
+        with self.assertRaises(SourceHttpError):
+            await self.issuer.policy.acquire(None, None, None, None, owner_command=True)
+        self.assertFalse(self.live.actions)
+        self.assertEqual((await self.submit()).fingerprint, "sample-fp")
+        self.issuer = self.issuer.config.verifier(self.store, self.grants)
+        self.assertEqual((await self.submit()).device_id, "sample-device")
+        self.assertEqual(self.issued, 1)
+        with self.assertRaises(AuthorizationPermissionError):
+            await self.submit(role="28")
+
+    async def test_no_extra_authority_in_device_receipt(self):
+        self.live.receipt_mutator = lambda data: data["exchange_inputs"][
+            "session"
+        ].append(self.selector)
+        with self.assertRaises(SourceHttpError) as cm:
+            await self.submit()
+        self.assertEqual(cm.exception.code, "outcome_unknown")
+        self.assertEqual(
+            await self.grants.current_grant(self.grant.grant_id), self.grant
+        )
+
+    async def test_changed_device_approval_is_not_committed(self):
+        self.live.receipt_mutator = lambda data: data.update(
+            device_input_sha256=digest("changed")
         )
         with self.assertRaises(SourceHttpError) as cm:
             await self.submit()

@@ -266,7 +266,7 @@ class PlayerDelivery:
         if self.role_exchange is not None:
             if (
                 type(self.role_exchange) is not str
-                or self.role_exchange not in {"cookie", "session"}
+                or self.role_exchange not in {"cookie", "session", "device_initialize"}
                 or not self.exchange_path
                 or self.account_path is not None
                 or self.account_headers

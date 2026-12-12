@@ -2,6 +2,12 @@
 
 验证基线为 AstrBot 4.29.1，commit `dffe922773725e9c178392c423676ad65044748c`。版本是测试出处，不是运行时精确版本开关。
 
+## 无游戏会话时的角色设备初始化
+
+私有写能力可单独声明一个仅供设备初始化的来源。配置 PlayerDelivery 的 role_exchange 为 device_initialize，绑定固定的角色查询、唯一签发路径和受信签发方。禁止关联资源服务器、额外资源、账号路径、设备登记链或会话交换。仍须先取得当前主体在该模块和来源下的有效签名授权。没有游戏会话并不免除宿主授权。
+
+签发声明的 exchange_inputs 两个列表均为空，单独的 device_input_sha256 限定一种已审核的初始化参数。通过既有 exchange_player_device 的 initialize 阶段提交紧凑 ASCII JSON 数组 ["role-device-v1", 主体, 角色, 区域, 参数摘要] 的 SHA-256。宿主核对外层绑定后只向签发服务提交获准的内部摘要。签发方负责执行受控操作。回执只能返回操作、父票据摘要、业务码和 PlayerDeviceResult 的四项设备元数据。不可扩展授权或变更凭据。复用已有的在途保留、确认回执、撤销检查和版本比较写入。同一授权重开可读已确认结果，新的操作须重新授权。
+
 ## 原生模块页面查询
 
 Dashboard 模块页面通过 `POST admin/module-invoke` 查询、`POST admin/module-preview` 预览图片；两者属于现有 `READ_CONFIG` 管理页面动作。请求仅含 `owner`、`page`、`runtime_id`、`module_epoch`、`page_session`、`capability_id`、`parameters`，参数对象遵守原公共查询预算。真实宿主验证、当前页面会话与服务端声明的页面能力必须同时匹配；调用与最终返回继续验证会话、代次、epoch、路由及取消状态，不提供私有能力或聊天身份。

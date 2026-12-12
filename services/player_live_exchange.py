@@ -125,6 +125,22 @@ def device_input(profile):
     )
 
 
+def initialized_device(result, operation):
+    """A standalone device receipt grants no account or session reference."""
+    if (
+        type(result) is not dict
+        or set(result) != {"operation", "parent", "code", "metadata"}
+        or result["operation"] != operation
+        or type(result["parent"]) is not str
+        or not re.fullmatch("[a-f0-9]{64}", result["parent"])
+        or type(result["metadata"]) is not dict
+        or set(result["metadata"])
+        != {"device_id", "fingerprint", "seed_id", "seed_time"}
+    ):
+        raise ValueError("invalid standalone device receipt")
+    return validate_contract(PlayerDeviceResult(result["code"], **result["metadata"]))
+
+
 def device_chain(result, operation_for, stages, fingerprint, previous=None):
     """Only a signed extension of this session's cookie receipt can advance."""
     if type(result) is not dict:
@@ -259,6 +275,8 @@ async def exchange(
     if not isinstance(verifier, BoundPlayerIssuer) or auth._secret_store is None:
         raise AuthorizationPermissionError()
     policy = verifier.policy
+    role_kind = getattr(policy.delivery, "role_exchange", None)
+    standalone = role_kind == "device_initialize"
     if (
         source_id != policy.source_id
         or invocation.module_id != policy.module_id
@@ -273,17 +291,16 @@ async def exchange(
             else kind not in {"cookie", "session"}
         )
         or device
-        and (fields or not policy.delivery.device_enrollment)
+        and (fields or not (standalone or policy.delivery.device_enrollment))
         or type(input_sha256) is not str
         or not re.fullmatch("[0-9a-f]{64}", input_sha256)
     ):
         raise AuthorizationPermissionError()
 
-    role_kind = policy.delivery.role_exchange
     role_profile = role_kind and policy.delivery.exchange_profile is not None
     if role_kind and (
         role_kind != kind
-        or device
+        or device != standalone
         or bool(fields) != role_profile
         or (profile_id is not None) != role_profile
     ):
@@ -351,7 +368,23 @@ async def exchange(
     # A role exchange never rotates the owner credential. Keep the outer
     # binding in the operation id and submit only the approved inner selector.
     approved = input_sha256
-    if role_kind:
+    if standalone:
+        # The caller has no account credential yet. Only the issuer can
+        # authorize the subject, exact role, region and application template.
+        approved = claims["device_input_sha256"]
+        bound = json.dumps(
+            [
+                "role-device-v1",
+                account_id,
+                claims["role_id"],
+                claims["region"],
+                approved,
+            ],
+            separators=(",", ":"),
+        )
+        if not hmac.compare_digest(digest(bound), input_sha256):
+            raise AuthorizationPermissionError()
+    elif role_kind:
         (approved,) = (
             claims["profile_consent"]["inputs"]
             if role_profile
@@ -384,8 +417,12 @@ async def exchange(
     if profile and "initialize_sha256" in profile:
         stages = (*stages, "device_initialize")
         selectors["device_initialize"] = profile["initialize_sha256"]
-    if device and (
-        kind not in stages or not hmac.compare_digest(selectors[kind], input_sha256)
+    if (
+        device
+        and not standalone
+        and (
+            kind not in stages or not hmac.compare_digest(selectors[kind], input_sha256)
+        )
     ):
         raise AuthorizationPermissionError()
 
@@ -424,7 +461,9 @@ async def exchange(
                 return PlayerExchangeResult(0, previous["reference"])
             if device and stages.index(kind) < len(chain):
                 return chain[stages.index(kind)]
-    if device:
+    if standalone and previous is not None:
+        return initialized_device(previous, operation)
+    if device and not standalone:
         index = stages.index(kind)
         predecessor = stages[index - 1] if index else "cookie"
         if type(previous) is not dict or previous.get("operation") != operation_for(
@@ -438,9 +477,13 @@ async def exchange(
     if type(previous) is dict and previous.get("operation") == operation:
         return project(outcome(claims, operation, kind, schema, projection))
     selector = profile["session_sha256"] if device and profile else approved
-    if not projection and not any(
-        hmac.compare_digest(selector, value)
-        for value in claims["exchange_inputs"]["cookie" if device else kind]
+    if (
+        not standalone
+        and not projection
+        and not any(
+            hmac.compare_digest(selector, value)
+            for value in claims["exchange_inputs"]["cookie" if device else kind]
+        )
     ):
         raise AuthorizationPermissionError()
     target = {
@@ -480,7 +523,9 @@ async def exchange(
         receipt = await request_receipt(verifier.config, token, target, check, reserve)
         await check()
         fresh = verifier._verified_claims(receipt, claims["nonce"])
-        if device:
+        if standalone:
+            result = initialized_device(fresh["exchange_result"], operation)
+        elif device:
             chain = device_chain(
                 fresh["exchange_result"], operation_for, stages, fingerprint, previous
             )
@@ -496,6 +541,7 @@ async def exchange(
             fresh["exchange_result"]["parent"] != target["parent"]
             or fresh["exp"] > claims["exp"]
             or fresh.get("device_profile") != profile
+            or fresh.get("device_input_sha256") != claims.get("device_input_sha256")
             or fresh.get("profile_consent") != claims.get("profile_consent")
             or (projection or role_kind)
             and fresh["exchange_inputs"] != claims["exchange_inputs"]

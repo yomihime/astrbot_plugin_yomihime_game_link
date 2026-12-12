@@ -219,7 +219,18 @@ class BoundPlayerIssuer:
             inputs = permitted_inputs(claims)
             kind = self.policy.delivery.role_exchange
             profile = self.policy.delivery.exchange_profile
-            if kind and profile:
+            if kind == "device_initialize":
+                selector = claims.get("device_input_sha256")
+                if (
+                    type(selector) is not str
+                    or not re.fullmatch("[a-f0-9]{64}", selector)
+                    or any(inputs.values())
+                    or "session_sha256" in claims
+                ):
+                    raise ValueError("device initialization requires exclusive consent")
+            elif "device_input_sha256" in claims:
+                raise ValueError("unregistered device consent")
+            elif kind and profile:
                 consent = profile.consent(claims)
                 if (
                     not consent
