@@ -25,12 +25,55 @@ from .player_resources import session_outcome
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerQueryField:
+    """One bounded, non-identity argument on a verified role GET."""
+
+    name: str
+    choices: tuple[str, ...] = ()
+    maximum: int | None = None
+    optional: bool = False
+
+    def __post_init__(self):
+        if (
+            type(self.name) is not str
+            or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.name)
+            or type(self.optional) is not bool
+            or type(self.choices) is not tuple
+            or (bool(self.choices) == (self.maximum is not None))
+        ):
+            raise ValueError("invalid role query field")
+        if self.choices:
+            if (
+                len(self.choices) > 32
+                or not all(
+                    type(value) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", value)
+                    for value in self.choices
+                )
+                or len(set(self.choices)) != len(self.choices)
+            ):
+                raise ValueError("invalid role query choices")
+        elif type(self.maximum) is not int or not 0 <= self.maximum <= 2**31 - 1:
+            raise ValueError("invalid role query limit")
+
+    def accepts(self, value):
+        if type(value) is not str:
+            return False
+        if self.choices:
+            return value in self.choices
+        return (
+            bool(re.fullmatch(r"0|[1-9][0-9]{0,9}", value))
+            and int(value) <= self.maximum
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerRoleQuery:
     """Host mapping of a single issuer-attested role and region to query fields."""
 
     role_parameter: str
     region_parameter: str
     regions: tuple[str, ...]
+    fields: tuple[PlayerQueryField, ...] = ()
 
     def __post_init__(self):
         names = (self.role_parameter, self.region_parameter)
@@ -49,6 +92,31 @@ class PlayerRoleQuery:
             or len(set(self.regions)) != len(self.regions)
         ):
             raise ValueError("invalid player role query mapping")
+
+        if (
+            type(self.fields) is not tuple
+            or len(self.fields) > 8
+            or any(type(field) is not PlayerQueryField for field in self.fields)
+            or len(set(names).union(field.name for field in self.fields))
+            != 2 + len(self.fields)
+        ):
+            raise ValueError("invalid role query fields")
+
+    def arguments(self, pairs):
+        supplied = dict(pairs)
+        if len(supplied) != len(pairs):
+            raise ValueError("duplicate role argument")
+        ordered = []
+        for field in self.fields:
+            if field.optional and field.name not in supplied:
+                continue
+            value = supplied.pop(field.name, None)
+            if not field.accepts(value):
+                raise ValueError("invalid role argument")
+            ordered.append((field.name, value))
+        if supplied:
+            raise ValueError("unknown role argument")
+        return tuple(ordered)
 
     def from_claims(self, claims):
         role, region = claims.get("role_id"), claims.get("region")
@@ -80,6 +148,12 @@ class PlayerReadPolicy:
             raise ValueError("expected a fixed resource and capability")
         if self.role_query is not None and type(self.role_query) is not PlayerRoleQuery:
             raise TypeError("invalid player role policy")
+        if (
+            self.role_query
+            and self.role_query.fields
+            and type(self.delivery) is not PlayerDelivery
+        ):
+            raise ValueError("role arguments require verified player delivery")
         if self.delivery is not None:
             if type(self.delivery) is PlayerAccountForm:
                 if self.role_query is not None or self.path != (
@@ -181,9 +255,17 @@ class PlayerReadPolicy:
             or (self.delivery is None) != (expected is None)
             or request.source_id != self.source_id
             or request.headers
-            or request.query
             or request.body is not None
         ):
+            raise SourceHttpError("request_rejected")
+
+        arguments = ()
+        if self.role_query and request.path == self.path:
+            try:
+                arguments = self.role_query.arguments(request.query)
+            except ValueError:
+                raise SourceHttpError("request_rejected") from None
+        elif request.query:
             raise SourceHttpError("request_rejected")
 
         async def current():
@@ -246,8 +328,11 @@ class PlayerReadPolicy:
 
         def verified_query():
             if self.delivery:
-                return authorization.player_query_for_grant(
-                    self, grant, token, path=request.path, expected=expected
+                return (
+                    authorization.player_query_for_grant(
+                        self, grant, token, path=request.path, expected=expected
+                    )
+                    + arguments
                 )
             if self.role_query is None:
                 return ()

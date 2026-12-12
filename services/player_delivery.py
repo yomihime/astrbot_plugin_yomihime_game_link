@@ -150,6 +150,16 @@ class PlayerDelivery:
             self.cookie_names,
             self.proof_header,
         ]
+        if role and role.fields:
+            contract.append(
+                [
+                    "role-arguments-v1",
+                    [
+                        [field.name, field.choices, field.maximum, field.optional]
+                        for field in role.fields
+                    ],
+                ]
+            )
         if self.issuer_references is True:
             contract.append("private-account-references-v1")
         if self.exchange_path is not None:

@@ -26,6 +26,40 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             self.delivery,
         )
 
+    def test_role_arguments_are_ordered_bounded_and_part_of_the_grant(self):
+        from ygl_test_subject.services.player_source import PlayerQueryField
+
+        flag = PlayerQueryField("detail", choices=("true",))
+        page = PlayerQueryField("page", maximum=12, optional=True)
+        role = replace(self.policy.role_query, fields=(flag, page))
+        scoped = replace(self.policy, role_query=role)
+        self.assertNotEqual(scoped.scope, self.policy.scope)
+        self.assertNotEqual(
+            scoped.scope,
+            replace(self.policy, role_query=replace(role, fields=(flag,))).scope,
+        )
+        detail = (("detail", "true"),)
+        self.assertEqual(role.arguments(detail), detail)
+        self.assertEqual(
+            role.arguments((("page", "12"),) + detail), detail + (("page", "12"),)
+        )
+        for invalid in (
+            (),
+            detail * 2,
+            (("detail", "false"),),
+            detail + (("role_id", "1"),),
+            detail + (("page", "13"),),
+            detail + (("page", "03"),),
+            detail + (("page", "1&other=2"),),
+        ):
+            with self.assertRaises(ValueError):
+                role.arguments(invalid)
+        for fields in ((flag, flag), (replace(flag, name="server"),)):
+            with self.assertRaises(ValueError):
+                replace(role, fields=fields)
+        with self.assertRaises(ValueError):
+            replace(scoped, delivery=None)
+
     def test_input_credential_is_required_for_account_read_without_role(self):
         digest = hashlib.sha256(b"one synthetic value").hexdigest()
         claims = {"sub": "19", "credential_sha256": digest}

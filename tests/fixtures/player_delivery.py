@@ -29,6 +29,7 @@ class PlayerPeer:
         self.login_attempts = []
         self.ticket_ttl = 300
         self.pending = {}
+        self.role_arguments = ()
         self.receipts = []
         self.key = ed25519.Ed25519PrivateKey.generate()
         self.mutate_material = None
@@ -90,6 +91,7 @@ class PlayerPeer:
             pairs = [[self.policy.delivery.account_parameter, claims["sub"]]]
         elif target["path"] == self.policy.path:
             pairs = [list(pair) for pair in self.policy.role_query.from_claims(claims)]
+            pairs.extend(list(pair) for pair in self.role_arguments)
         else:
             raise web.HTTPForbidden()
         fields = {
@@ -182,6 +184,9 @@ class PlayerPeer:
                             "x-rpc-app_version",
                             "x-rpc-client_type",
                             "x-rpc-language",
+                            "X-Requested-With",
+                            "Referer",
+                            "Origin",
                             "x-rpc-device_id",
                             "x-rpc-device_fp",
                             "User-Agent",
