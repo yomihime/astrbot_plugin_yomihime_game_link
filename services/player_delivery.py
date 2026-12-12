@@ -92,6 +92,71 @@ class PlayerApplicationHeaders:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerPrivateQuery:
+    """A read-only ordered wire layout. Only the host can fill @credential."""
+
+    layout: tuple[tuple[str, str], ...]
+
+    def __post_init__(self):
+        if type(self.layout) is not tuple or not 1 <= len(self.layout) <= 24:
+            raise ValueError("invalid private query layout")
+        names = set()
+        for pair in self.layout:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ValueError("invalid private query pair")
+            key, value = pair
+            if (
+                type(key) is not str
+                or not re.fullmatch("[a-z][a-z0-9_]{0,31}", key)
+                or key in names
+                or type(value) is not str
+                or not re.fullmatch(
+                    r"@[a-z][A-Za-z0-9_]{0,31}|[A-Za-z0-9_-]{1,96}", value
+                )
+            ):
+                raise ValueError("invalid private query field")
+            names.add(key)
+        if sum(v == "@credential" for _, v in self.layout) != 1:
+            raise ValueError("expected exactly one private field")
+
+    def bind(self, role):
+        keys = {
+            role.role_parameter,
+            role.region_parameter,
+            *(f.name for f in role.fields),
+        }
+        uses = {
+            v[1:] for _, v in self.layout if v.startswith("@") and v != "@credential"
+        }
+        if (
+            "credential" in keys
+            or not uses <= keys
+            or any(f.optional or f.name not in uses for f in role.fields)
+        ):
+            raise ValueError("unbound private query")
+
+    def wire(self, pairs, value, expected):
+        if type(value) is not str or not re.fullmatch(
+            r"[a-zA-Z0-9_./+=~-]{24,2048}", value
+        ):
+            raise ValueError("invalid private query material")
+        # The opaque SDK reference is a commitment to the high-entropy wire
+        # value. The grant binds its digest independently of the material peer.
+        ref = "ygls1_" + hashlib.sha256(value.encode("ascii")).hexdigest()
+        if not hmac.compare_digest(
+            hashlib.sha256(ref.encode("ascii")).hexdigest(), expected
+        ):
+            raise ValueError("private query material changed")
+        fields = dict(pairs)
+        if len(fields) != len(pairs) or "credential" in fields:
+            raise ValueError("ambiguous private query")
+        fields["credential"] = value
+        return tuple(
+            (key, fields[v[1:]] if v.startswith("@") else v) for key, v in self.layout
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerDelivery:
     """Fixed account and/or role endpoints at a single resource server."""
 
@@ -113,9 +178,16 @@ class PlayerDelivery:
     exchange_profile: PlayerExchangeProfile | None = None
     role_prefix: tuple[str, ...] = ()
     role_exchange: str | None = None
+    private_query: PlayerPrivateQuery | None = None
 
     @property
     def projection(self):
+        if self.private_query:
+            return [
+                "private-query-v1",
+                [list(pair) for pair in self.private_query.layout],
+                self.forward_proof,
+            ]
         if self.role_prefix:
             return ["ordered-role-get-v1", list(self.role_prefix), self.forward_proof]
         if self.forward_role and self.forward_proof:
@@ -123,6 +195,15 @@ class PlayerDelivery:
         return ["role-get-v1", self.forward_role, self.forward_proof]
 
     def __post_init__(self):
+        if self.private_query is not None and (
+            type(self.private_query) is not PlayerPrivateQuery
+            or self.role_prefix
+            or not self.forward_role
+            or self.account_path is not None
+            or self.role_headers is None
+            or self.cookie_names != ("__Host-ygl-read",)
+        ):
+            raise ValueError("private query requires a dedicated role application")
         if type(self.forward_role) is not bool or type(self.forward_proof) is not bool:
             raise ValueError("invalid role projection")
         if type(self.role_prefix) is not tuple or (
@@ -192,10 +273,10 @@ class PlayerDelivery:
                 or self.role_headers
                 or self.device_enrollment
                 or self.exchange_fields
-                or self.exchange_profile
+                or (self.exchange_profile and self.role_exchange != "session")
                 or self.projection
             ):
-                raise ValueError("role exchange requires a dedicated scalar source")
+                raise ValueError("role exchange requires a dedicated source")
         elif self.account_path is None:
             if self.account_headers or self.exchange_path or self.issuer_references:
                 raise ValueError("role-only delivery excludes account operations")
@@ -492,6 +573,10 @@ async def obtain_material(
     )
     session = form and path == policy.session_path
     resource = policy.resource(path) if form else None
+    private_query = None if form else policy.private_query
+    if private_query:
+        fields.remove("cookies")
+        fields.add("query_value")
     if resource and resource.mode != "account-status":
         fields.update(("session", "client_metadata"))
     if session:
@@ -528,46 +613,67 @@ async def obtain_material(
             if resource
             else None,
         ), expiry
-    cookies, proof = body["cookies"], body["proof"]
+    cookies, proof = body.get("cookies"), body["proof"]
     session_read = role is not None and role.session_headers is not None
-    if (
-        type(cookies) is not dict
-        or not 1 <= len(cookies) <= 10
-        or not all(
-            type(v) is str and re.fullmatch(r"[A-Za-z0-9_./+=~-]{1,1024}", v)
-            for v in cookies.values()
-        )
-        or type(proof) is not str
-        or not re.fullmatch(r"[A-Za-z0-9_.,/+=:~-]{16,1024}", proof)
+    if type(proof) is not str or not re.fullmatch(
+        r"[A-Za-z0-9_.,/+=:~-]{16,1024}", proof
     ):
-        raise ValueError("invalid player material")
-    names = (
-        role.session_fields
-        if session_read
-        else policy.cookie_profile(cookies, expected.credential_sha256)
-    )
-    if cookies.keys() != set(names):
-        raise ValueError("invalid player material")
-    # The compare-only account ID may itself be a public cookie field. Other
-    # cookie fields are secrets; redact each separately as well as the bundle.
-    private_values = tuple(v for v in cookies.values() if v != expected.account_id)
-    if not private_values:
-        raise ValueError("missing player credential")
-    cookie_header = "; ".join(f"{name}={cookies[name]}" for name in names)
-    if session_read:
-        # This endpoint uses the enrolled session directly. Verify the actual
-        # wire material as well as the issuer's signed input digest.
-        bundle = ";".join(f"{name}={cookies[name]}" for name in names)
-        if not hmac.compare_digest(
-            hashlib.sha256(bundle.encode("ascii")).hexdigest(),
-            expected.credential_sha256,
+        raise ValueError("invalid player proof")
+    wire_query = ()
+    if private_query:
+        from urllib.parse import quote
+
+        from yarl import URL
+
+        value = body["query_value"]
+        wire_query = private_query.wire(query, value, expected.credential_sha256)
+
+        encoded = URL("/").with_query({"v": value}).raw_query_string[2:]
+        private_values = (
+            value,
+            quote(value, safe=""),
+            quote(value, safe="/:"),
+            encoded,
+        )
+        headers = []
+    else:
+        if (
+            type(cookies) is not dict
+            or not 1 <= len(cookies) <= 10
+            or not all(
+                type(v) is str and re.fullmatch(r"[A-Za-z0-9_./+=~-]{1,1024}", v)
+                for v in cookies.values()
+            )
         ):
-            raise ValueError("session material changed")
-    if len(names) > 8 and len(cookie_header) > 8192:
-        raise ValueError("invalid player cookie header size")
+            raise ValueError("invalid player material")
+        names = (
+            role.session_fields
+            if session_read
+            else policy.cookie_profile(cookies, expected.credential_sha256)
+        )
+        if cookies.keys() != set(names):
+            raise ValueError("invalid player material")
+        # The compare-only account ID may itself be a public cookie field. Other
+        # cookie fields are secrets; redact each separately as well as the bundle.
+        private_values = tuple(v for v in cookies.values() if v != expected.account_id)
+        if not private_values:
+            raise ValueError("missing player credential")
+        cookie_header = "; ".join(f"{name}={cookies[name]}" for name in names)
+        if session_read:
+            # This endpoint uses the enrolled session directly. Verify the actual
+            # wire material as well as the issuer's signed input digest.
+            bundle = ";".join(f"{name}={cookies[name]}" for name in names)
+            if not hmac.compare_digest(
+                hashlib.sha256(bundle.encode("ascii")).hexdigest(),
+                expected.credential_sha256,
+            ):
+                raise ValueError("session material changed")
+        if len(names) > 8 and len(cookie_header) > 8192:
+            raise ValueError("invalid player cookie header size")
+        headers = [("Cookie", cookie_header)]
+        private_values = (cookie_header, *private_values)
     # Always require and validate issuer proof above. Only an enrolled GET
     # projection can keep the proof off the resource's wire.
-    headers = [("Cookie", cookie_header)]
     if policy.forward_proof:
         headers.append((policy.proof_header, proof))
     application_start = len(headers)
@@ -623,9 +729,10 @@ async def obtain_material(
         grant.secret_ref.token,
         headers=tuple(headers),
         kind="static",
+        private_query=wire_query,
+        exact_body=bool(wire_query),
         redactions=(
             token,
-            cookie_header,
             *private_values,
             proof,
             expected.credential_sha256,

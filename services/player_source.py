@@ -34,12 +34,15 @@ class PlayerQueryField:
     choices: tuple[str, ...] = ()
     maximum: int | None = None
     optional: bool = False
+    wide: bool = False
 
     def __post_init__(self):
         if (
             type(self.name) is not str
             or not re.fullmatch(r"[a-z][A-Za-z0-9_]{0,31}", self.name)
             or type(self.optional) is not bool
+            or type(self.wide) is not bool
+            or (self.wide and self.maximum is None)
             or type(self.choices) is not tuple
             or (bool(self.choices) == (self.maximum is not None))
         ):
@@ -54,7 +57,9 @@ class PlayerQueryField:
                 or len(set(self.choices)) != len(self.choices)
             ):
                 raise ValueError("invalid role query choices")
-        elif type(self.maximum) is not int or not 0 <= self.maximum <= 2**31 - 1:
+        elif type(self.maximum) is not int or not 0 <= self.maximum <= (
+            2**64 - 1 if self.wide else 2**31 - 1
+        ):
             raise ValueError("invalid role query limit")
 
     def accepts(self, value):
@@ -63,7 +68,11 @@ class PlayerQueryField:
         if self.choices:
             return value in self.choices
         return (
-            bool(re.fullmatch(r"0|[1-9][0-9]{0,9}", value))
+            bool(
+                re.fullmatch(
+                    r"0|[1-9][0-9]{0,19}" if self.wide else r"0|[1-9][0-9]{0,9}", value
+                )
+            )
             and int(value) <= self.maximum
         )
 
@@ -343,7 +352,11 @@ class PlayerReadPolicy:
                 or self.additional_roles
             ):
                 raise ValueError("role exchange excludes resource reads")
-            if self.delivery.projection and (
+            if self.delivery.private_query:
+                if not self.role_query or self.role_body or self.additional_roles:
+                    raise ValueError("private query requires one role GET")
+                self.delivery.private_query.bind(self.role_query)
+            elif self.delivery.projection and (
                 not self.role_query
                 or (
                     self.role_body
@@ -651,4 +664,4 @@ class PlayerReadPolicy:
                 check,
                 (),
             )
-        return lease, check, query
+        return lease, check, () if lease.private_query else query

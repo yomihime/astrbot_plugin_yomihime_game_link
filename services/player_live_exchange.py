@@ -280,7 +280,13 @@ async def exchange(
         raise AuthorizationPermissionError()
 
     role_kind = policy.delivery.role_exchange
-    if role_kind and (role_kind != kind or fields or device or profile_id is not None):
+    role_profile = role_kind and policy.delivery.exchange_profile is not None
+    if role_kind and (
+        role_kind != kind
+        or device
+        or bool(fields) != role_profile
+        or (profile_id is not None) != role_profile
+    ):
         raise AuthorizationPermissionError()
 
     projection = None
@@ -346,7 +352,11 @@ async def exchange(
     # binding in the operation id and submit only the approved inner selector.
     approved = input_sha256
     if role_kind:
-        (approved,) = claims["exchange_inputs"][kind]
+        (approved,) = (
+            claims["profile_consent"]["inputs"]
+            if role_profile
+            else claims["exchange_inputs"][kind]
+        )
         bound = json.dumps(
             [
                 "role-exchange-v1",
@@ -363,7 +373,7 @@ async def exchange(
             raise AuthorizationPermissionError()
     if projection:
         consent = projection.consent(claims)
-        if consent is None or input_sha256 not in consent["inputs"]:
+        if consent is None or approved not in consent["inputs"]:
             raise AuthorizationPermissionError()
 
     profile = claims.get("device_profile")

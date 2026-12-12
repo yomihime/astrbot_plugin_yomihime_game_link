@@ -218,7 +218,19 @@ class BoundPlayerIssuer:
 
             inputs = permitted_inputs(claims)
             kind = self.policy.delivery.role_exchange
-            if kind and (
+            profile = self.policy.delivery.exchange_profile
+            if kind and profile:
+                consent = profile.consent(claims)
+                if (
+                    not consent
+                    or len(consent["inputs"]) != 1
+                    or consent["alias"] != claims["role_id"]
+                    or any(inputs.values())
+                ):
+                    raise ValueError(
+                        "role profile requires a single role-bound consent"
+                    )
+            elif kind and (
                 len(inputs[kind]) != 1 or any(v for k, v in inputs.items() if k != kind)
             ):
                 raise ValueError("role exchange requires one approved input")
@@ -226,10 +238,9 @@ class BoundPlayerIssuer:
             schema = self.policy.delivery.exchange_fields
             if schema is not None:
                 schema.login_alias(claims)
-            profile = self.policy.delivery.exchange_profile
-            if profile is not None:
+            if profile is not None and not kind:
                 profile.consent(claims)
-            elif "profile_consent" in claims:
+            if profile is None and "profile_consent" in claims:
                 raise ValueError("unregistered profile policy")
         return claims
 

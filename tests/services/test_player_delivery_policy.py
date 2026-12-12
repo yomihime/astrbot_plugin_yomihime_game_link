@@ -26,6 +26,71 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             self.delivery,
         )
 
+    def test_private_query_requires_a_committed_value_and_an_exact_layout(self):
+        from ygl_test_subject.services.player_delivery import PlayerPrivateQuery
+        from ygl_test_subject.services.player_source import PlayerQueryField
+
+        layout = (
+            ("version", "1"),
+            ("key", "@credential"),
+            ("region", "@server"),
+            ("after", "@cursor"),
+        )
+        profile = PlayerPrivateQuery(layout)
+        wide = PlayerQueryField("cursor", maximum=2**64 - 1, wide=True)
+        role = replace(self.policy.role_query, fields=(wide,))
+        headers = PlayerApplicationHeaders((("x-rpc-signgame", "sample"),))
+        delivery = PlayerDelivery(
+            None, role_headers=headers, private_query=profile, forward_proof=False
+        )
+        policy = replace(self.policy, role_query=role, delivery=delivery)
+        changed = replace(delivery, private_query=PlayerPrivateQuery(layout[::-1]))
+        self.assertNotEqual(policy.scope, replace(policy, delivery=changed).scope)
+        value = "unit-test-query-only-" + "a" * 32
+        reference = "ygls1_" + hashlib.sha256(value.encode()).hexdigest()
+        digest = hashlib.sha256(reference.encode()).hexdigest()
+        cursor = str(2**64 - 1)
+        args = role.arguments((("cursor", cursor),))
+        pairs = (("role_id", "17"), ("server", "asia"), *args)
+        self.assertEqual(
+            profile.wire(pairs, value, digest),
+            (("version", "1"), ("key", value), ("region", "asia"), ("after", cursor)),
+        )
+        with self.assertRaises(ValueError):
+            profile.wire(pairs, value + "b", digest)
+        with self.assertRaises(ValueError):
+            profile.wire(pairs + (("credential", "override"),), value, digest)
+        for invalid in ("01", "-1", str(2**64), "1.0"):
+            self.assertFalse(wide.accepts(invalid))
+        for invalid in (
+            layout[2:],
+            layout + (("key", "2"),),
+            layout + (("other", "@credential"),),
+        ):
+            with self.assertRaises(ValueError):
+                PlayerPrivateQuery(invalid)
+        with self.assertRaises(ValueError):
+            replace(policy, role_query=self.policy.role_query)
+        with self.assertRaises(ValueError):
+            replace(delivery, account_path="/account")
+
+    def test_role_profile_is_session_only(self):
+        from ygl_test_subject.services.player_profile import PlayerExchangeProfile
+
+        profile = PlayerExchangeProfile(
+            "receipt", "local", "subject", "role", ("version",)
+        )
+        policy = PlayerDelivery(
+            None,
+            role_exchange="session",
+            exchange_profile=profile,
+            exchange_path="/exchange",
+        )
+        with self.assertRaises(ValueError):
+            replace(policy, role_exchange="cookie")
+        with self.assertRaises(ValueError):
+            replace(policy, account_path="/account")
+
     def test_projected_get_keeps_identity_and_ordered_cookie_checks(self):
         from ygl_test_subject.services.player_source import (
             PlayerQueryField,

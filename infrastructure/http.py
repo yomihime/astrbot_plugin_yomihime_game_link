@@ -210,6 +210,7 @@ class CredentialLease:
     )
 
     completed: Callable[[HttpResponse], None] | None = field(default=None, repr=False)
+    private_query: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def __repr__(self) -> str:
         return f"CredentialLease(generation={self.generation})"
@@ -974,6 +975,7 @@ class SourceHttpService(SourceHttp):
         check_current_effect()
         headers = dict(checked.headers)
         body = checked.body
+        query = checked.query
         remaining = deadline - asyncio.get_running_loop().time()
         self._ensure_remaining(deadline)
         proof = None
@@ -983,6 +985,21 @@ class SourceHttpService(SourceHttp):
                 raise SourceHttpError("credentials_unavailable") from None
             if lease.kind == "static":
                 headers.update(lease.headers)
+                if lease.private_query:
+                    if (
+                        query
+                        or checked.method != "GET"
+                        or body is not None
+                        or lease.body_fields
+                        or declaration.max_redirects
+                        or len(lease.private_query) > self._max_query_items
+                        or any(
+                            max(len(k), len(v)) > self._max_query_value_length
+                            for k, v in lease.private_query
+                        )
+                    ):
+                        raise SourceHttpError("request_rejected")
+                    query = lease.private_query
                 if lease.body_fields:
                     try:
                         payload = json.loads(body or b"{}")
@@ -1008,7 +1025,7 @@ class SourceHttpService(SourceHttp):
                 host=declaration.host,
                 path=checked.path,
                 method=checked.method,
-                query=checked.query,
+                query=query,
                 body=body,
                 headers=headers,
                 authorization=lease.authorization,
@@ -1022,7 +1039,7 @@ class SourceHttpService(SourceHttp):
             f"https://{declaration.host}{checked.path}",
             checked.path,
             checked.method,
-            checked.query,
+            query,
             body,
             headers,
             declaration.credential_ref if lease is not None else None,

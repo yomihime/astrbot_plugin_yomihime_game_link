@@ -78,6 +78,21 @@ when used, appends `["fixed-role-get-v1", [[name, value], ...]]` after any
 role projection and before any request identifier. A dedicated policy may
 omit the proof on the resource wire but must still include the role in JSON.
 
+A private role GET may declare a PlayerPrivateQuery layout. Each ordered
+field is a fixed string, a verified role or bounded argument prefixed by @,
+or the single @credential slot. The issuer checks the logical role query and
+layout before issuing short-lived query_value material over its TLS channel.
+Only a high-entropy value whose SHA-256 matches the opaque session reference
+is accepted. The login grant and current read both bind the reference digest.
+Core fills the slot inside its static credential lease with redirects disabled.
+The transport proof covers the final query. Raw or URL-encoded credential
+echoes are rejected in JSON and redacted in headers. Modules have no general
+query injection right. A host that logs complete URLs must exclude these sources.
+
+A session role exchange may carry one named profile. It requires a single
+profile input and no ordinary exchange inputs. The consent alias must equal
+the signed role. The caller cannot downgrade it to a scalar request.
+
 A dedicated PlayerDelivery.role_exchange source has a write capability and
 a single cookie or session selector. Its registered host and path identify
 the upstream operation. It has no resource endpoint or account read rights.
