@@ -168,6 +168,13 @@ class PlayerDelivery:
                     ],
                 ]
             )
+        if policy.additional_roles:
+            contract.append(
+                [
+                    "role-resources-v1",
+                    [resource.contract() for resource in policy.additional_roles],
+                ]
+            )
         if self.issuer_references is True:
             contract.append("private-account-references-v1")
         if self.exchange_path is not None:
@@ -215,8 +222,9 @@ class PlayerDelivery:
             and expected.region is None
         ):
             return ((self.account_parameter, claims["sub"]),)
-        if path == policy.path and policy.role_query:
-            query = policy.role_query.from_claims(claims)
+        role = policy.role_at(path)
+        if role is not None:
+            query = role.query.from_claims(claims)
             if (
                 type(expected.role_id) is str
                 and type(expected.region) is str
@@ -245,7 +253,8 @@ async def obtain_material(
     import aiohttp
 
     nonce = secrets.token_urlsafe(32)
-    role_json = config.policy.role_body is not None and path == config.policy.path
+    role = config.policy.role_at(path)
+    role_json = role is not None and role.body is not None
     target = {
         "nonce": nonce,
         "client_id": config.client_id,

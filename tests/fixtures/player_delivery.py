@@ -89,14 +89,15 @@ class PlayerPeer:
             issuer=self.config.issuer,
             audience="https://" + self.policy.host,
         )
+        role_json = None
         if target["path"] == self.policy.delivery.account_path:
             pairs = [[self.policy.delivery.account_parameter, claims["sub"]]]
-        elif target["path"] == self.policy.path:
-            pairs = [list(pair) for pair in self.policy.role_query.from_claims(claims)]
+        elif role := self.policy.role_at(target["path"]):
+            pairs = [list(pair) for pair in role.query.from_claims(claims)]
             pairs.extend(list(pair) for pair in self.role_arguments)
+            role_json = self.role_json
         else:
             raise web.HTTPForbidden()
-        role_json = self.role_json if target["path"] == self.policy.path else None
         if role_json is not None:
             if target.get("json") != {**dict(pairs), **role_json}:
                 raise web.HTTPForbidden()
@@ -273,6 +274,9 @@ async def player_peer(
             app.router.add_get("/{route:.*}", peer.resource)
             if policy.role_body:
                 app.router.add_post(policy.path, peer.resource)
+            for resource in policy.additional_roles:
+                if resource.body:
+                    app.router.add_post(resource.path, peer.resource)
         else:
             app.router.add_post(policy.path, peer.resource)
             if policy.path != policy.delivery.account_path:

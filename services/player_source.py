@@ -1,4 +1,4 @@
-"""Host-approved bearer read of one fixed resource for the current player."""
+"""Host-approved reads of fixed resources for the current player."""
 
 import json
 import re
@@ -172,6 +172,40 @@ class PlayerRoleBody:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerRoleResource:
+    """A fixed role read sharing the source's issuer, account and device policy."""
+
+    path: str
+    query: PlayerRoleQuery
+    body: PlayerRoleBody | None = None
+
+    def __post_init__(self):
+        if (
+            type(self.path) is not str
+            or not re.fullmatch(r"/[A-Za-z0-9_./-]*", self.path)
+            or type(self.query) is not PlayerRoleQuery
+        ):
+            raise ValueError("invalid role resource")
+        if self.body is not None and (
+            type(self.body) is not PlayerRoleBody
+            or self.query.fields
+            or self.body.ids_parameter
+            in (self.query.role_parameter, self.query.region_parameter)
+        ):
+            raise ValueError("JSON reads require distinct verified role fields")
+
+    def contract(self):
+        return [
+            self.path,
+            self.query.role_parameter,
+            self.query.region_parameter,
+            self.query.regions,
+            [[f.name, f.choices, f.maximum, f.optional] for f in self.query.fields],
+            [self.body.ids_parameter, self.body.max_items] if self.body else None,
+        ]
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerReadPolicy:
     module_id: str
     source_id: str
@@ -181,6 +215,7 @@ class PlayerReadPolicy:
     role_query: PlayerRoleQuery | None = None
     delivery: PlayerDelivery | PlayerAccountForm | None = None
     role_body: PlayerRoleBody | None = None
+    additional_roles: tuple[PlayerRoleResource, ...] = ()
 
     def __post_init__(self):
         validate_module_id(self.module_id, "player source module")
@@ -197,14 +232,26 @@ class PlayerReadPolicy:
         ):
             raise ValueError("role arguments require verified player delivery")
         if self.role_body is not None and (
-            type(self.role_body) is not PlayerRoleBody
-            or type(self.delivery) is not PlayerDelivery
-            or not self.role_query
-            or self.role_query.fields
-            or self.role_body.ids_parameter
-            in (self.role_query.role_parameter, self.role_query.region_parameter)
+            type(self.delivery) is not PlayerDelivery or not self.role_query
         ):
-            raise ValueError("JSON reads require distinct verified role fields")
+            raise ValueError("JSON reads require verified role delivery")
+        if self.role_query:
+            PlayerRoleResource(self.path, self.role_query, self.role_body)
+        if type(self.additional_roles) is not tuple or len(self.additional_roles) > 31:
+            raise ValueError("invalid role resource list")
+        if self.additional_roles:
+            if type(self.delivery) is not PlayerDelivery or not self.role_query:
+                raise ValueError("multiple resources require verified role delivery")
+            paths = {self.path, self.delivery.account_path, self.delivery.exchange_path}
+            for resource in self.additional_roles:
+                if (
+                    type(resource) is not PlayerRoleResource
+                    or resource.path in paths
+                    or resource.query.regions != self.role_query.regions
+                ):
+                    raise ValueError("ambiguous role resource or different regions")
+                validate_contract(HttpRequest(self.source_id, resource.path))
+                paths.add(resource.path)
         if self.delivery is not None:
             if type(self.delivery) is PlayerAccountForm:
                 if self.role_query is not None or self.path != (
@@ -221,6 +268,11 @@ class PlayerReadPolicy:
             if self.delivery.role_headers is not None and self.role_query is None:
                 raise ValueError("a role application profile requires a role endpoint")
             validate_contract(HttpRequest(self.source_id, self.delivery.account_path))
+
+    def role_at(self, path):
+        if self.role_query and path == self.path:
+            return PlayerRoleResource(self.path, self.role_query, self.role_body)
+        return next((r for r in self.additional_roles if r.path == path), None)
 
     @property
     def field(self):
@@ -283,7 +335,8 @@ class PlayerReadPolicy:
         check_invocation=None,
         expected=None,
     ):
-        role_json = self.role_body is not None and request.path == self.path
+        role = self.role_at(request.path)
+        role_json = role is not None and role.body is not None
         if (
             (invocation.grant_id is None) != owner_command
             or invocation.module_id != self.module_id
@@ -298,7 +351,8 @@ class PlayerReadPolicy:
                 else "GET"
             )
             or (
-                request.path
+                role is None
+                and request.path
                 not in (
                     self.path,
                     self.delivery.account_path if self.delivery else self.path,
@@ -317,12 +371,12 @@ class PlayerReadPolicy:
             raise SourceHttpError("request_rejected")
 
         arguments = ()
-        if self.role_query and request.path == self.path:
+        if role is not None:
             try:
                 arguments = (
-                    self.role_body.arguments(request.body)
+                    role.body.arguments(request.body)
                     if role_json
-                    else self.role_query.arguments(request.query)
+                    else role.query.arguments(request.query)
                 )
             except (ValueError, RecursionError):
                 raise SourceHttpError("request_rejected") from None

@@ -26,6 +26,60 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
             self.delivery,
         )
 
+    def test_role_resources_are_distinct_and_all_bound_to_the_grant(self):
+        from ygl_test_subject.services.player_source import (
+            PlayerQueryField,
+            PlayerRoleBody,
+            PlayerRoleResource,
+        )
+
+        base = self.policy.role_query
+        page = PlayerQueryField("page", maximum=5)
+        listing = PlayerRoleResource("/listing", replace(base, fields=(page,)))
+        detail = PlayerRoleResource("/items", base, PlayerRoleBody("items"))
+        policy = replace(self.policy, additional_roles=(listing, detail))
+        self.assertEqual(policy.role_at("/listing"), listing)
+        self.assertEqual(policy.role_at("/items"), detail)
+        self.assertIsNone(policy.role_at("/account"))
+        self.assertIsNone(policy.role_at("/unknown"))
+        digest = hashlib.sha256(b"synthetic").hexdigest()
+        claims = dict(sub="19", role_id="12", region="asia", credential_sha256=digest)
+        expected = PlayerReadExpectation("19", digest, role_id="12", region="asia")
+        for path in ("/note", "/listing", "/items"):
+            self.assertEqual(
+                self.delivery.query(policy, path, expected, claims),
+                (("role_id", "12"), ("server", "asia")),
+            )
+        for path in ("/unknown", "/listing/extra", "/account"):
+            with self.assertRaises(ValueError):
+                self.delivery.query(policy, path, expected, claims)
+        for resources in (
+            (),
+            (listing,),
+            (replace(listing, path="/other"), detail),
+            (replace(listing, query=base), detail),
+            (listing, replace(detail, body=None)),
+            (listing, replace(detail, body=PlayerRoleBody("items", 3))),
+        ):
+            other = replace(self.policy, additional_roles=resources)
+            self.assertNotEqual(other.scope, policy.scope)
+        for resources in (
+            (listing, listing),
+            (replace(listing, path="/account"),),
+            (replace(listing, path="/note"),),
+            (replace(listing, query=replace(base, regions=("asia",))),),
+            [listing],
+            (None,),
+        ):
+            with self.assertRaises(ValueError):
+                replace(self.policy, additional_roles=resources)
+        with self.assertRaises(ValueError):
+            replace(policy, delivery=None)
+        with self.assertRaises(ValueError):
+            replace(listing, body=PlayerRoleBody())
+        with self.assertRaises(ValueError):
+            replace(detail, body=PlayerRoleBody("role_id"))
+
     def test_role_json_requires_declared_identifiers_and_verified_role(self):
         from ygl_test_subject.services.player_source import PlayerRoleBody
 
