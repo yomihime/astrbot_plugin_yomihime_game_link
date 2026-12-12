@@ -97,7 +97,13 @@ def verified_device_profile(claims, delivery):
     if (
         not delivery.stored_device_profiles
         or type(profile) is not dict
-        or set(profile) != {"session_sha256", "profile_sha256", "fingerprint_sha256"}
+        or set(profile) - {"initialize_sha256"}
+        != {"session_sha256", "profile_sha256", "fingerprint_sha256"}
+        or "initialize_sha256" in profile
+        and (
+            not delivery.initialize_stored_fingerprint
+            or profile["fingerprint_sha256"] is not None
+        )
         or any(
             type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value)
             for key, value in profile.items()
@@ -120,7 +126,10 @@ def device_input(profile):
 
 def device_chain(result, operation_for, stages, fingerprint, previous=None):
     """Only a signed extension of this session's cookie receipt can advance."""
-    if type(result) is not dict or set(result) != {
+    if type(result) is not dict:
+        raise ValueError("invalid device receipt")
+    initialized = "initialization" in result
+    if set(result) - {"initialization"} != {
         "operation",
         "parent",
         "reference",
@@ -132,6 +141,7 @@ def device_chain(result, operation_for, stages, fingerprint, previous=None):
     if (
         type(codes) is not list
         or not 1 <= len(codes) <= len(stages)
+        or initialized != (stages[len(codes) - 1] == "device_initialize")
         or result["operation"] != operation_for(stages[len(codes) - 1])
         or type(result["reference"]) is not str
         or not re.fullmatch("yglc1_[0-9a-f]{64}", result["reference"])
@@ -145,8 +155,20 @@ def device_chain(result, operation_for, stages, fingerprint, previous=None):
         )
     ):
         raise ValueError("invalid device chain")
+    fresh = metadata
+    if initialized:
+        fresh = result["initialization"]
+        if (
+            type(fresh) is not dict
+            or set(fresh) != set(metadata)
+            or fresh["device_id"] != metadata["device_id"]
+        ):
+            raise ValueError("initialization changed the enrolled device")
     results = [
-        validate_contract(PlayerDeviceResult(code, **metadata)) for code in codes
+        validate_contract(
+            PlayerDeviceResult(code, **(fresh if i == len(codes) - 1 else metadata))
+        )
+        for i, code in enumerate(codes)
     ]
     if fingerprint is not None and not hmac.compare_digest(
         fingerprint, digest(results[0].fingerprint)
@@ -243,7 +265,11 @@ async def exchange(
         or type(account_id) is not str
         or not re.fullmatch("[0-9]{1,32}", account_id)
         or type(kind) is not str
-        or (kind not in DEVICE_STAGES if device else kind not in {"cookie", "session"})
+        or (
+            kind not in (*DEVICE_STAGES, "device_initialize")
+            if device
+            else kind not in {"cookie", "session"}
+        )
         or device
         and (fields or not policy.delivery.device_enrollment)
         or type(input_sha256) is not str
@@ -296,8 +322,12 @@ async def exchange(
     fingerprint = profile["fingerprint_sha256"] if profile else None
     stages = DEVICE_STAGES[1:] if fingerprint else DEVICE_STAGES
     device_selector = device_input(profile) if profile else input_sha256
+    selectors = dict.fromkeys(stages, device_selector)
+    if profile and "initialize_sha256" in profile:
+        stages = (*stages, "device_initialize")
+        selectors["device_initialize"] = profile["initialize_sha256"]
     if device and (
-        kind not in stages or not hmac.compare_digest(device_selector, input_sha256)
+        kind not in stages or not hmac.compare_digest(selectors[kind], input_sha256)
     ):
         raise AuthorizationPermissionError()
 
@@ -306,7 +336,7 @@ async def exchange(
     def operation_for(action):
         selector = input_sha256
         if action in stages:
-            selector = device_selector
+            selector = selectors[action]
         elif device and action == "cookie" and profile:
             selector = profile["session_sha256"]
         return digest(
@@ -341,6 +371,8 @@ async def exchange(
         if type(previous) is not dict or previous.get("operation") != operation_for(
             predecessor
         ):
+            raise AuthorizationPermissionError()
+        if kind == "device_initialize" and any(previous["codes"]):
             raise AuthorizationPermissionError()
         if not index and outcome(claims, operation_for("cookie"), "cookie").code != 0:
             raise AuthorizationPermissionError()

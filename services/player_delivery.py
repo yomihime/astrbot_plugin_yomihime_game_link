@@ -95,8 +95,13 @@ class PlayerDelivery:
     exchange_fields: PlayerExchangeSchema | None = None
     device_enrollment: bool = False
     stored_device_profiles: bool = False
+    initialize_stored_fingerprint: bool = False
 
     def __post_init__(self):
+        if type(self.initialize_stored_fingerprint) is not bool or (
+            self.initialize_stored_fingerprint and not self.stored_device_profiles
+        ):
+            raise ValueError("fingerprint initialization requires stored profiles")
         if type(self.stored_device_profiles) is not bool or (
             self.stored_device_profiles and not self.device_enrollment
         ):
@@ -197,6 +202,8 @@ class PlayerDelivery:
             contract.append("private-device-enrollment-v1")
         if self.stored_device_profiles:
             contract.append("private-stored-device-v1")
+        if self.initialize_stored_fingerprint:
+            contract.append("private-initialize-fingerprint-v1")
         if self.account_headers or self.role_headers:
             contract.append(
                 [

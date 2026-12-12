@@ -64,7 +64,14 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
     enable = ingress_tests.CoreIngress.enable
 
     async def setup_issuer(
-        self, *, legacy=False, code=0, extra_inputs=0, devices=False, profile=None
+        self,
+        *,
+        legacy=False,
+        code=0,
+        extra_inputs=0,
+        devices=False,
+        profile=None,
+        initialize=False,
     ):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         schema = PlayerExchangeSchema(
@@ -82,6 +89,7 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 exchange_fields=None if legacy else schema,
                 device_enrollment=devices,
                 stored_device_profiles=profile is not None,
+                initialize_stored_fingerprint=initialize,
             ),
         )
         self.account = str(secrets.randbelow(10**6) + 1)
@@ -110,13 +118,22 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
                 "device-profile-v1:" + self.selector + ":" + digest("fixture")
             )
 
+        if initialize:
+            self.initialize_selector = digest("fresh fingerprint")
+            self.profile["initialize_sha256"] = self.initialize_selector
+            self.initialized = dict(self.metadata, fingerprint=secrets.token_hex(7))
+
         def issue(kind, selector, claims):
             if kind.startswith("device_"):
                 self.assertTrue(devices)
-                self.assertEqual(selector, self.device_selector)
+                fresh = kind == "device_initialize"
+                self.assertEqual(
+                    selector,
+                    self.initialize_selector if fresh else self.device_selector,
+                )
                 return (
-                    -1,
-                    self.metadata,
+                    0 if initialize else -1,
+                    self.initialized if fresh else self.metadata,
                     claims["exchange_inputs"],
                     claims["credential_sha256"],
                 )
@@ -490,6 +507,44 @@ class FieldExchangeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await self.send("device_" + stage, code=selector)).code, -1
             )
+
+    async def test_confirmed_initialization_is_independent_and_keeps_history(self):
+        await self.setup_issuer(
+            legacy=True, devices=True, profile=False, initialize=True
+        )
+        await self.send("scalar")
+        init = self.initialize_selector
+        for stage in ("register", "login", "save"):
+            self.assertEqual(
+                await self.send("device_initialize", code=init),
+                "credentials_unavailable",
+            )
+            result = await self.send("device_" + stage, code=self.device_selector)
+            self.assertEqual(result.fingerprint, self.metadata["fingerprint"])
+        self.assertEqual(
+            await self.send("device_initialize", code=self.device_selector),
+            "credentials_unavailable",
+        )
+        for _ in range(2):
+            updated = await self.send("device_initialize", code=init)
+            self.assertEqual(updated.fingerprint, self.initialized["fingerprint"])
+            saved = await self.send("device_save", code=self.device_selector)
+            self.assertEqual(saved.fingerprint, self.metadata["fingerprint"])
+        self.assertEqual(self.live.actions.count(("exchange", "device_initialize")), 1)
+        self.assertEqual((await self.send("scalar")).reference, self.cookie)
+
+    async def test_initialization_cannot_replace_registered_identity(self):
+        await self.setup_issuer(
+            legacy=True, devices=True, profile=False, initialize=True
+        )
+        await self.send("scalar")
+        for stage in ("register", "login", "save"):
+            await self.send("device_" + stage, code=self.device_selector)
+        self.initialized["device_id"] = secrets.token_hex(16)
+        self.assertEqual(
+            await self.send("device_initialize", code=self.initialize_selector),
+            "outcome_unknown",
+        )
 
     async def test_unconfirmed_profile_login_cannot_switch_paths_or_replay(self):
         await self.setup_issuer(legacy=True, devices=True, profile=True)

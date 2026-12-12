@@ -54,6 +54,7 @@ class LiveIssuer:
                 "device_register",
                 "device_login",
                 "device_save",
+                "device_initialize",
             )
             permitted = grant["exchange_inputs"].get(
                 "cookie" if device else body["kind"], []
@@ -69,6 +70,8 @@ class LiveIssuer:
                 permitted = [sha256(value.encode("ascii")).hexdigest()]
                 if profile["fingerprint_sha256"] and body["kind"] == "device_register":
                     raise web.HTTPForbidden()
+            if body.get("kind") == "device_initialize":
+                permitted = [grant["device_profile"]["initialize_sha256"]]
             typed = schema is not None and schema.kind == body.get("kind")
             if typed:
                 keys |= {"territory", "result_format"}
@@ -153,6 +156,10 @@ class LiveIssuer:
                         metadata=reference,
                         codes=[*previous.get("codes", []), code],
                     )
+                    if body["kind"] == "device_initialize":
+                        details.update(
+                            metadata=previous["metadata"], initialization=reference
+                        )
                 if self.receipt_mutator:
                     self.receipt_mutator(fresh)
                 receipt = jwt.encode(fresh, peer.key, algorithm="EdDSA")

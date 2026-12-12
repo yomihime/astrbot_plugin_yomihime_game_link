@@ -474,6 +474,14 @@ fingerprint requires login then save, while null requires register first.
 The signed profile cannot change on any exchange. Neither the profile digest
 nor the metadata is a resource read grant.
 
+A separate `initialize_stored_fingerprint` policy and signed
+`device_profile.initialize_sha256` allow stage `initialize` with that input
+digest. Only a profile with no stored fingerprint and three successful
+enrollment receipts qualifies. The issuer returns independent metadata for the
+same device in `initialization`. Earlier receipts retain the enrollment values.
+A missing grant, identity change or uncertain submission never permits a retry
+through a different stage.
+
 A role resource can also pin a separate session profile and an ordered tuple
 of cookie field names. The caller uses the same fetch_player method with
 the declared query and both comparison hashes. The query must be empty or

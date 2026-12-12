@@ -1292,7 +1292,12 @@ class _BoundHttp:
     async def exchange_player_device(
         self, source_id: str, *, account_id: str, stage: str, input_sha256: str
     ):
-        if type(stage) is not str or stage not in ("register", "login", "save"):
+        if type(stage) is not str or stage not in (
+            "register",
+            "login",
+            "save",
+            "initialize",
+        ):
             raise SourceHttpError("request_rejected")
         return await self.__exchange(
             source_id,
