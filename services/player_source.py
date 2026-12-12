@@ -37,7 +37,7 @@ class PlayerQueryField:
     def __post_init__(self):
         if (
             type(self.name) is not str
-            or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.name)
+            or not re.fullmatch(r"[a-z][A-Za-z0-9_]{0,31}", self.name)
             or type(self.optional) is not bool
             or type(self.choices) is not tuple
             or (bool(self.choices) == (self.maximum is not None))
@@ -98,7 +98,7 @@ class PlayerRoleQuery:
             type(self.fields) is not tuple
             or len(self.fields) > 8
             or any(type(field) is not PlayerQueryField for field in self.fields)
-            or len(set(names).union(field.name for field in self.fields))
+            or len(set(names).union(field.name.lower() for field in self.fields))
             != 2 + len(self.fields)
         ):
             raise ValueError("invalid role query fields")

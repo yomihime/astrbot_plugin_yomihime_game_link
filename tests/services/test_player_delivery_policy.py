@@ -146,6 +146,31 @@ class PlayerDeliveryPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(scoped, delivery=None)
 
+    def test_query_field_spelling_is_exact_and_cannot_shadow_identity(self):
+        from ygl_test_subject.services.player_source import PlayerQueryField
+
+        flag = PlayerQueryField("isPrevious", choices=("true",))
+        role = replace(self.policy.role_query, fields=(flag,))
+        original = (("isPrevious", "true"),)
+        self.assertEqual(role.arguments(original), original)
+        lower = replace(flag, name="isprevious")
+        self.assertNotEqual(
+            replace(self.policy, role_query=role).scope,
+            replace(self.policy, role_query=replace(role, fields=(lower,))).scope,
+        )
+        with self.assertRaises(ValueError):
+            role.arguments((("isprevious", "true"),))
+        for fields in (
+            (flag, lower),
+            (replace(flag, name="role_Id"),),
+            (replace(flag, name="sErver"),),
+        ):
+            with self.assertRaises(ValueError):
+                replace(role, fields=fields)
+        for name in ("Name", "a&b", "a=b", "a" * 33):
+            with self.assertRaises(ValueError):
+                replace(flag, name=name)
+
     def test_input_credential_is_required_for_account_read_without_role(self):
         digest = hashlib.sha256(b"one synthetic value").hexdigest()
         claims = {"sub": "19", "credential_sha256": digest}
