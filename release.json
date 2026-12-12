@@ -96,6 +96,11 @@
       "size": 15309
     },
     {
+      "path": "adapters/astrbot/page_ops.py",
+      "sha256": "44c2be8d20302c6c8ab83a99d0fd956a048b1283a6c49d30ce873abfbc7a8c9f",
+      "size": 7780
+    },
+    {
       "path": "adapters/astrbot/page_sessions.py",
       "sha256": "a3e318ae9dd948e74043719db7895a4dc8505e01a3cc658b9c11b009732e2d6c",
       "size": 4718
@@ -107,8 +112,8 @@
     },
     {
       "path": "adapters/astrbot/runtime.py",
-      "sha256": "83603739fac19b37fa241b91b4dfe82555ea16d49132a0011efbb27fc4827af7",
-      "size": 130567
+      "sha256": "98d0f773843ac2409882be91bc2625e74b70de8bded47b9d0bd1168e85afeb7b",
+      "size": 122345
     },
     {
       "path": "adapters/astrbot/tool_publisher.py",
@@ -1141,6 +1146,11 @@
       "size": 2930
     },
     {
+      "path": "presentation/ff14_site.py",
+      "sha256": "89ff73c769249da67342b9f05a54fbc4e51876af58a3e81b69f1a0490f3386a4",
+      "size": 5649
+    },
+    {
       "path": "presentation/layout_assets.py",
       "sha256": "dca2d1081c4f8df26527b2cc8e2210ef6c792e671ba7c84703e5bffaf93aa19c",
       "size": 21218
@@ -1172,8 +1182,8 @@
     },
     {
       "path": "presentation/official_webpage.py",
-      "sha256": "d782d7699d4003ff35115409efedcef9b795883d78bd51bb79382c777f08e537",
-      "size": 25690
+      "sha256": "699c56c5fc623f3e3d80180974d355e6fc22a624c2c5b46b12238f308fe60f72",
+      "size": 20014
     },
     {
       "path": "presentation/png_validation.py",
@@ -1342,8 +1352,8 @@
     },
     {
       "path": "services/core_runtime.py",
-      "sha256": "038ae8c7d648b10178f2f32ed0f0d9d156d231db47c2f5c30bfbd27796e6e10f",
-      "size": 105182
+      "sha256": "4648417fab59cc28f99c80fda8137cf1a5a82a8cb83f3456b3a42cd042b777ea",
+      "size": 103534
     },
     {
       "path": "services/delivery.py",
@@ -1549,6 +1559,11 @@
       "path": "services/trusted_assembly.py",
       "sha256": "92db9089ee674b486649e25a7f0b65e951418c4c31441e9cd2b0203423c2ff8b",
       "size": 14811
+    },
+    {
+      "path": "services/wiring.py",
+      "sha256": "145bc779c226c5e695f0089b9bcb2a893e29daa7dceea012dbbb11539078f7cc",
+      "size": 3034
     },
     {
       "path": "sql/0000_schema_migrations.sql",
@@ -1797,7 +1812,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "838833635cad7166fe9c2c0931f1e7956f594fa5b86ec841c592fc9a43b546dd",
+  "payload_digest": "068dda8ebb43ee9055b0f5fbb7180984036778fcb7bd138d7501f54c7ebe42ae",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

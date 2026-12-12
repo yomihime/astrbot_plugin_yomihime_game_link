@@ -36,7 +36,8 @@ Safe page descriptors cover only declared/trusted/authorized nonsecret fields. G
 
 Keep a private helper in the module that owns it. Share domain rules within that domain. Use a focused file in `utils/` for genuinely shared, domain-independent operations such as measuring UTF-16 paths. Avoid eager imports in package initializers.
 
-- Dashboard grants live in adapters/astrbot/grants.py. Startup and extension changes register the same permissions.
+- Dashboard grants live in adapters/astrbot/grants.py. Startup and extension changes register the same permissions. adapters/astrbot/page_ops.py handles the permitted jobs and queries while the runtime owns the session.
+- services/wiring.py builds policies and shared repositories. services/ingress.py validates Host evidence. services/digest.py prepares content while delivery.py owns the send boundary.
 - services/pump.py owns worker status and shutdown. SQLite subscriptions, schedule, digest and delivery share row codecs in infrastructure/sqlite/sub_rows.py. Keep related writes in the caller's existing transaction.
 - sql/ holds the immutable numbered migrations. Renaming a file must preserve the recorded migration identity and checksum.
 - The frontend asset map resolves stable module keys to short physical names. Rebuild the checked-in pages and verify the repository archive against the release ZIP when they change.

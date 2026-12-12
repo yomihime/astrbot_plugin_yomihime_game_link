@@ -28,7 +28,7 @@ from ..core.contracts.validation_boundary import validate_contract
 from ..core.health import HealthResolver
 from ..core.invocation import Gateway
 from ..core.lifecycle import LifecycleController
-from ..core.policy import supports_public_read_only, tool_allowed
+from ..core.policy import tool_allowed
 from ..core.ports import (
     PublicWebProofValidator,
     SubscriptionGateBinding,
@@ -49,7 +49,6 @@ from ..infrastructure.sqlite.admin_creds import (
 from ..infrastructure.sqlite.config import SQLiteConfigRepository
 from ..infrastructure.sqlite.database import SQLiteDatabase
 from ..infrastructure.sqlite.output import SQLiteRootOutputRepository
-from ..infrastructure.sqlite.repositories import SQLiteRepositories
 from ..infrastructure.sqlite.runtime import SQLiteModuleRuntimeRepository
 from ..infrastructure.sync_diagnostics import SyncDiagnostics
 from ..presentation.bitmap_worker import render_bitmap
@@ -74,13 +73,14 @@ from ..yomihime_game_link_sdk.subscriptions import (
     ConversationRef,
     ScheduleTrigger,
 )
+from . import wiring
 from .admin_authorization import AdminAuthorizationService, ContextValidator
 from .admin_facade import AdminFacade
 from .admin_operations import (
     AdminOperationsService,
     AdminStartupFailure,
 )
-from .b04_runtime import B04Repositories, SQLiteResourceVisibilityProbe
+from .b04_runtime import SQLiteResourceVisibilityProbe
 from .configuration.defaults import ThemeSettingsView
 from .delivery import DeliveryService
 from .diagnostics import DiagnosticStore
@@ -110,7 +110,6 @@ from .ingress import (
 from .module_catalog import project_module_catalog
 from .module_services import (
     ModuleServicesFactory,
-    RegistryRegistrationLookup,
     _freeze_host_config_snapshots,
 )
 from .module_storage import ModuleStorageRouter
@@ -379,47 +378,18 @@ class CoreRuntime:
             set(bundled_manifests) | set(bundled_defaults)
         ):
             raise ValueError("external timeout owners overlap trusted bundled owners")
-        from ..core.invocation_budget import (
-            InvocationBudgetPolicy,
-            freeze_execution_timeouts,
-        )
-
-        capability_timeouts = freeze_execution_timeouts(
-            capability_timeouts,
-            targets={
-                (owner, item.capability_id)
-                for owner, manifest in bundled_manifests.items()
-                for item in manifest.capabilities
-            }
-            | {
-                (owner, item.capability_id)
-                for owner, manifest in external_timeout_manifests.items()
-                for item in manifest.capabilities
-                if supports_public_read_only(item)
-                and InvocationOrigin.WEB_PUBLIC in item.effective_origins
-            },
-        )
-        collector_timeouts = freeze_execution_timeouts(
-            collector_timeouts,
-            targets={
-                (owner, item.collector_id)
-                for owner, manifest in bundled_manifests.items()
-                for item in manifest.schedules
-            },
-        )
-        self._budget_policy = InvocationBudgetPolicy(
-            command_timeout, capability_timeouts
+        self._budget_policy, collector_timeouts = wiring.execution_budgets(
+            bundled_manifests,
+            external_timeout_manifests,
+            command_timeout=command_timeout,
+            capability_timeouts=capability_timeouts,
+            collector_timeouts=collector_timeouts,
         )
         subscription_gates = _normalize_subscription_gates(
             trusted_subscription_gates, bundled_manifests
         )
-        gate_fields = MappingProxyType(
-            {
-                validate_contract(ConfigTarget(config_principal_id, module_id)): (
-                    gate.field,
-                )
-                for module_id, gate in subscription_gates.items()
-            }
+        gate_fields, execution_gate_bindings = wiring.subscription_bindings(
+            config_principal_id, subscription_gates
         )
         host_config_snapshots = _freeze_host_config_snapshots(
             module_host_config_snapshots
@@ -484,29 +454,14 @@ class CoreRuntime:
             public_web_capabilities=public_web_capabilities,
         )
         self.execution_claim_proofs = ExecutionClaimProofRegistry(now=utc_clock)
-        lookup = RegistryRegistrationLookup(self.registry)
-        self.repositories = SQLiteRepositories(
+        self.repositories, self.b04_repositories = wiring.repositories(
             database,
-            lookup,
+            self.registry,
             file_store=self.file_store,
             secret_store=self.secret_store,
-            subscription_gate_fields=gate_fields,
-            config_clock=utc_clock,
-        )
-        execution_gate_bindings = MappingProxyType(
-            {
-                module_id: SubscriptionGateBinding(
-                    validate_contract(ConfigTarget(config_principal_id, module_id)),
-                    gate.field,
-                    *module_id.split("/", 1),
-                )
-                for module_id, gate in subscription_gates.items()
-            }
-        )
-        self.b04_repositories = B04Repositories(
-            database,
+            gate_fields=gate_fields,
+            execution_gate_bindings=execution_gate_bindings,
             utc_clock=utc_clock,
-            subscription_gate_bindings=execution_gate_bindings,
         )
         from .configured_subscriptions import ConfiguredPublicSubscriptions
 
@@ -611,6 +566,12 @@ class CoreRuntime:
         self.resource_visibility = SQLiteResourceVisibilityProbe(database)
         self._command_ingresses = {}
         self._command_message_port = message_port
+
+        def bind_scopes(invocation):
+            return self.module_services.for_module(invocation.module_id).scopes.bind(
+                invocation
+            )
+
         self.output = OutputService(
             analysis_port=analysis_port,
             issuer=self.issuer,
@@ -633,9 +594,7 @@ class CoreRuntime:
                 if callable(getattr(message_port, "prepare_command", None))
                 else None
             ),
-            collage_scope_binder=lambda invocation: self.module_services.for_module(
-                invocation.module_id
-            ).scopes.bind(invocation),
+            collage_scope_binder=bind_scopes,
             limits=display_limits,
             conversations=self._conversation_resolver,
             message_port=message_port,
@@ -660,9 +619,7 @@ class CoreRuntime:
             identities=self.repositories.identities,
             principal_resolver=self.principal_resolver,
             identity_namespace=identity_namespace,
-            bind_services=lambda invocation: self.module_services.for_module(
-                invocation.module_id
-            ).scopes.bind(invocation),
+            bind_services=bind_scopes,
             resource_repository=self.repositories.resources,
             render_document=self._render_job_document,
         )
@@ -1049,6 +1006,7 @@ class CoreRuntime:
         """Use the shared local painter for one public aggregate, before send checks."""
         from dataclasses import replace
 
+        from ..presentation.ff14_site import OWNER as screenshot_owner
         from ..presentation.official_webpage import (
             OfficialWebpageRenderer,
             requested_url,
@@ -1061,7 +1019,7 @@ class CoreRuntime:
         before = self.registry.snapshot().module(module_id)
         if requested_url(document) is not None:
             if (
-                module_id != "ff14/ff14"
+                module_id != screenshot_owner
                 or not before.enabled
                 or self._closing
                 or self._trusted_bundled_manifests.get(module_id) is None
