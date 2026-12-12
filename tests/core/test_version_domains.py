@@ -225,7 +225,12 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
             )
             if route:
                 published = await self.output.route(view, checked)
-                self.assertIs(published.status, OutputStatus.SENT, published.error_code)
+                expected = (
+                    OutputStatus.NO_OUTPUT
+                    if original.status is ygl.ResultStatus.HANDLED_NO_OUTPUT
+                    else OutputStatus.SENT
+                )
+                self.assertIs(published.status, expected, published.error_code)
                 self.last_output_invocation = view.invocation_id
             return checked
         finally:
@@ -418,8 +423,24 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
                 original = result(status)
                 checked = await self.call(original, route=True)
                 self.assertIs(type(checked), ygl.CapabilityResult)
-                self.assertIs(type(checked.model_facts), ygl.FactDocument)
                 self.assertIs(checked.status, status)
+                row = await self.runtime.database.executor.run_read(
+                    lambda unit: tuple(
+                        unit.execute(
+                            "SELECT state, output_outcome, receipt_status FROM b04_root_outputs WHERE root_invocation_id=?",
+                            (self.last_output_invocation,),
+                        ).fetchone()
+                    )
+                )
+                if status is ygl.ResultStatus.HANDLED_NO_OUTPUT:
+                    self.assertEqual(checked, original)
+                    self.assertIsNone(checked.model_facts)
+                    self.assertIsNone(checked.document)
+                    self.assertEqual(
+                        row, ("completed", RootOutputOutcome.NO_OUTPUT.value, None)
+                    )
+                    continue
+                self.assertIs(type(checked.model_facts), ygl.FactDocument)
                 self.assertEqual(checked.schema_version, "1.8.0")
                 self.assertEqual(checked.model_facts.schema_version, "1.8.0")
                 self.assertEqual(checked.model_facts.facts, original.model_facts.facts)
@@ -434,21 +455,13 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(type(checked.document), ygl.DisplayDocument)
                     self.assertEqual(checked.document.schema_version, "1.8.0")
                     self.assertEqual(checked.document, original.document)
-                row = await self.runtime.database.executor.run_read(
-                    lambda unit: tuple(
-                        unit.execute(
-                            "SELECT state, output_outcome, receipt_status FROM b04_root_outputs WHERE root_invocation_id=?",
-                            (self.last_output_invocation,),
-                        ).fetchone()
-                    )
-                )
                 self.assertEqual(
                     row, ("completed", RootOutputOutcome.MESSAGE.value, "accepted")
                 )
         self.assertEqual(len(self.messages.calls), 4)
         self.assertFalse(self.runtime.transport.requests)
         self.trace.append(
-            "V03_actual_factory_lifecycle_command_Gateway_Output_SQLite_claim_all_four_statuses"
+            "V03_actual_factory_lifecycle_command_Gateway_Output_SQLite_claim_all_five_statuses"
         )
 
     async def test_each_domain_rejects_unsupported_values_at_its_receiver(self):
@@ -774,7 +787,7 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
 
         # Capture current, controlled build inputs; historical S2 evidence is
         # immutable and cannot be the current source fixture after an SDK change.
-        paths = ["LICENSE", "pyproject.toml", "setup.py", "docs/sdk-wheel-dev57.md"]
+        paths = ["LICENSE", "pyproject.toml", "setup.py", "docs/sdk-wheel-dev58.md"]
         paths += [
             "yomihime_game_link_sdk/" + name
             for name in (
@@ -809,7 +822,7 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
                 for path in paths
             ]
         }
-        self.assertEqual(ygl.__version__, "0.1.0a25.dev57")
+        self.assertEqual(ygl.__version__, "0.1.0a25.dev58")
         probe = r"""import hashlib, json, pathlib, sys, unittest
 selected = pathlib.Path(sys.argv[1]).resolve()
 repo = pathlib.Path(sys.argv[2]).resolve()
@@ -855,7 +868,7 @@ sys.exit(not r.wasSuccessful())
         reports = []
         with tempfile.TemporaryDirectory(prefix="source-release-") as workspace:
             for profile, release in (
-                ("current", "0.1.0a25.dev57"),
+                ("current", "0.1.0a25.dev58"),
                 ("counterfactual", "0.1.0a22"),
             ):
                 with self.subTest(profile=profile):
@@ -870,12 +883,12 @@ sys.exit(not r.wasSuccessful())
                         destination = selected / entry["path"]
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(original, destination)
-                        if release != "0.1.0a25.dev57" and entry["path"] in (
+                        if release != "0.1.0a25.dev58" and entry["path"] in (
                             "pyproject.toml",
                             "yomihime_game_link_sdk/version.py",
                         ):
                             altered = payload.replace(
-                                b"0.1.0a25.dev57", release.encode()
+                                b"0.1.0a25.dev58", release.encode()
                             )
                             self.assertNotEqual(altered, payload)
                             destination.write_bytes(altered)
@@ -1137,7 +1150,12 @@ sys.exit(not r.wasSuccessful())
                     "version_tool"
                 )
                 self.assertIsNotNone(tool)
-                for status in ygl.ResultStatus:
+                for status in (
+                    ygl.ResultStatus.SUCCESS,
+                    ygl.ResultStatus.PARTIAL_SUCCESS,
+                    ygl.ResultStatus.NEEDS_SELECTION,
+                    ygl.ResultStatus.ERROR,
+                ):
                     with self.subTest(status=status.value):
                         subject.result = original = result(status)
                         wrapper = controlled.legacy.LLMToolTests.wrapper(
@@ -1176,10 +1194,21 @@ sys.exit(not r.wasSuccessful())
                 self.assertEqual(len(subject.calls), 4)
                 self.assertFalse(self.messages.calls)
                 self.assertFalse(self.runtime.transport.requests)
+                subject.result = result(ygl.ResultStatus.HANDLED_NO_OUTPUT)
+                wrapper = controlled.legacy.LLMToolTests.wrapper(
+                    SimpleNamespace(host=host, context=context),
+                    "Read the public version fixture.",
+                )
+                with self.assertRaisesRegex(
+                    PermissionError, "did not authorize public ToolOutput"
+                ):
+                    await tool.call(wrapper)
+                self.assertEqual(len(subject.calls), 5)
+                self.assertFalse(self.messages.calls)
                 current.publisher.revoke()
                 with self.assertRaises(PermissionError):
                     await tool.call(wrapper)
-                self.assertEqual(len(subject.calls), 4)
+                self.assertEqual(len(subject.calls), 5)
                 self.trace.append(
                     "V03_parsed_neutral_SDK_Factory_Lifecycle_real_Host_receipt_owned_tool_issuer_admit_bind_Gateway_Output_all_four_statuses_claim_no_send_HTTP_revoke"
                 )

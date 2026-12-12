@@ -458,3 +458,8 @@ code per stage. A negative code is a completed refusal. No code or metadata
 grants resource access. A missing or unverifiable outcome raises a service
 error. Issuers must bind all stages to the predecessor receipt, retain the
 cookie reference, append one outcome at a time and preserve device identity.
+
+## Command disposition
+
+Only a root command may finish with a payload-free HANDLED_NO_OUTPUT result.
+It creates no message or platform receipt. Existing privacy checks apply.

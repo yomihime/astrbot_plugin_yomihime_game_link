@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yomihime-game-link-sdk"
-version = "0.1.0a25.dev57"
+version = "0.1.0a25.dev58"
 description = "Host-independent public contracts and resources for Yomihime modules"
-readme = "docs/sdk-wheel-dev57.md"
+readme = "docs/sdk-wheel-dev58.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["SDK-LICENSE"]

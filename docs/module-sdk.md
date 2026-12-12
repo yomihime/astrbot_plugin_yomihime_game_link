@@ -221,6 +221,31 @@ The earlier private binding has been removed from active Host/FF14 code; no
 legacy raw-event fallback or second message channel is supported. Item,
 quality, region and candidate-confirmation rules remain FF14 business rules.
 
+## Completing a command without a reply
+
+A root command handler that finishes its work and deliberately sends nothing
+can return a payload-free result, using its declared privacy:
+
+```python
+return ygl.CapabilityResult("ack", ygl.ResultStatus.HANDLED_NO_OUTPUT, privacy=privacy)
+```
+
+Core checks the invocation and its current authority, records the disposition
+for retries of this invocation, and returns an output status of `no_output`.
+The result carries no document, facts, warnings, timestamps, provenance, analysis
+request or error. It creates no chat message or platform receipt. A private
+command exposes only the routing disposition to its caller.
+
+Use the ordinary error path for a missing match, failed handler or denied
+request. Tools, nested capabilities and public Web queries retain their data
+contracts. Extensions supporting older Core builds can check for
+`ResultStatus.HANDLED_NO_OUTPUT` on the host-provided SDK.
+
+Core migration 0340 preserves existing output claims and adds the completed
+`no_output` disposition. Older Core builds refuse a database with this migration
+at startup, including databases that have only historical message receipts. To
+roll back binaries, restore the corresponding pre-upgrade database backup.
+
 ## Public ERROR facts
 
 An ERROR result may omit model facts. When it supplies facts, Core accepts only
