@@ -3,7 +3,6 @@
 import ast
 import hashlib
 import os
-import re
 import tempfile
 import tomllib
 import unittest
@@ -64,13 +63,6 @@ def _consumer_pins(overrides=None):
     if not member_versions or not metadata_versions:
         raise AssertionError("Dashboard member or metadata release guard is missing")
     pins["scripts/build_dashboard_zip.py"] = member_versions | metadata_versions
-    workflow = source(".github/workflows/build.yml")
-    pins[".github/workflows/build.yml"] = set(
-        re.findall(
-            r"YGL_TEST_SDK_WHEEL:.*?/yomihime_game_link_sdk-([^/\s]+)-py3-none-any\.whl",
-            workflow,
-        )
-    )
     return pins
 
 

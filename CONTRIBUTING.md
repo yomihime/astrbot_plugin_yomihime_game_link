@@ -4,12 +4,10 @@
 
 ## 环境
 
-CI 使用 Python 3.13.9，并固定以下构建与检查工具：
+发布构建使用 Python 3.13.9，并固定 setuptools 80.9.0 和 wheel 0.45.1。本地验证使用以下环境：
 
-- setuptools 80.9.0
-- wheel 0.45.1
-- Ruff 0.12.0
-- 安装时使用 `requirements.txt`。只有具体调用依赖某版接口或返回值时才声明版本下限。CI 使用 `requirements-verified.txt` 复现一组实测版本，覆盖网络、签名、日历与图像。日历使用系统 IANA 时区库或 tzdata；地区规则变更后，提醒时间取决于部署环境的数据版本
+- 代码检查使用 Ruff 0.12.0
+- 安装时使用 `requirements.txt`。只有具体调用依赖某版接口或返回值时才声明版本下限。本地可用 `-c requirements-verified.txt` 复现一组实测版本，覆盖网络、签名、日历与图像。日历使用系统 IANA 时区库或 tzdata；地区规则变更后，提醒时间取决于部署环境的数据版本
 - 离线 Host 合同测试依赖单独放在 `requirements-test.txt`：PyJWT 2.10.1、FastAPI 0.135.2、Starlette 0.52.1、HTTPX 0.28.1、Quart 0.20.0、jsonschema 4.23.0；运行依赖声明检查使用 packaging 26.3。它们不加入插件运行依赖。其余传递依赖由 pip 解析，此文件不是完整依赖锁定文件
 - Node.js 24 用于前端类型检查、构建及页面状态/DOM 合成测试；前端依赖由 `pages/frontend/package.json` 和锁文件声明，使用 `npm ci --prefix pages/frontend` 安装，不是插件运行依赖
 
@@ -41,7 +39,7 @@ git -C .architecture-refactor/host-contract checkout --detach db4ce0c4b0ae94f443
 $env:YGL_TEST_ASTRBOT_SOURCE = (Resolve-Path .architecture-refactor/host-contract/astrbot).Path
 ```
 
-Linux 可用相同 Git 命令，并设置 `export YGL_TEST_ASTRBOT_SOURCE="$PWD/.architecture-refactor/host-contract/astrbot"`。CI 的 verify 和 build job 分别检出官方 4.29.0 和 4.29.1，源码目录通过 Git 本地 exclude 忽略，不作为插件或 SDK 构建输入。
+Linux 可用相同 Git 命令，并设置 `export YGL_TEST_ASTRBOT_SOURCE="$PWD/.architecture-refactor/host-contract/astrbot"`。源码目录通过 Git 本地 exclude 忽略，不作为插件或 SDK 构建输入。
 
 helper 每次加载前检查 checkout 根目录、HEAD、两处版本声明、相关源文件的 SHA256（UTF-8、LF 换行）和相关文件的 Git 脏改。缺少环境变量、源码、Git 或固定测试依赖，以及版本、commit、摘要或依赖版本不匹配，均报告 `AstrBot contract test environment` 错误；不得用 skip 或 mock Host 合同绕过。无需安装 AstrBot 的完整依赖或访问任何真实实例。
 
@@ -49,7 +47,7 @@ helper 每次加载前检查 checkout 根目录、HEAD、两处版本声明、�
 
 ## 构建插件包
 
-前端编译目录 `modules/*/pages/dist/` 不跟踪入库；构建索引 `pages/resources.json` 与 manifest 资源摘要仍由仓库跟踪。按依赖顺序执行前端安装、类型检查、构建、测试字体准备、前端构建验证，最后执行发行构建：
+发布所需的前端编译产物（含 `modules/ff14/pages/dist/`）、资源索引 `pages/resources.json` 与 manifest 资源摘要随源码入库，供仓库链接安装使用。按依赖顺序执行前端安装、类型检查、构建、测试字体准备、前端构建验证，最后执行发行构建：
 
 ```powershell
 npm ci --prefix pages/frontend
@@ -60,11 +58,11 @@ python scripts/verify_frontend_build.py
 python scripts/build_release.py
 ```
 
-生成 `dist/astrbot_plugin_yomihime_game_link-v0.2.13.zip` 与 `dist/SHA256SUMS`。默认普通 ZIP 包含闭合全文件清单、私有 SDK 和完整静态页面，无需配置签名身份或逐包批准。显式 `--signing-key` / `--test-signing` 保留旧签名格式兼容，普通构建不需要这些参数。
+生成 `dist/astrbot_plugin_yomihime_game_link-v0.2.14.zip` 与 `dist/SHA256SUMS`。默认普通 ZIP 包含闭合全文件清单、私有 SDK 和完整静态页面，无需配置签名身份或逐包批准。显式 `--signing-key` / `--test-signing` 保留旧签名格式兼容，普通构建不需要这些参数。
 
-`--tag v0.2.13` 仅验证 metadata 版本，不创建 tag。Core 与 DLC 独立构建和发布；每 ZIP 严格小于 16,000,000 字节。Core 的默认分支归档同时支持 AstrBot 仓库链接安装。市场条目也可用 download_url 指向指定版本的 Release ZIP。详见[完整发布包](docs/release-packaging.md)。
+`--tag v0.2.14` 仅验证 metadata 版本，不创建 tag。Core 与 DLC 独立构建和发布；每 ZIP 严格小于 16,000,000 字节。Core 的默认分支归档同时支持 AstrBot 仓库链接安装。市场条目也可用 download_url 指向指定版本的 Release ZIP。详见[完整发布包](docs/release-packaging.md)。
 
-发布前，先运行前端构建和 `scripts/build_release.py`，再用 `python scripts/repository_archive.py --write-manifest dist/astrbot_plugin_yomihime_game_link-v0.2.13.zip` 刷新仓库根目录的 `release.json`。随该提交纳入更新的页面和清单。CI 会对照 Git 默认归档与 Release ZIP 的运行文件。
+发布前，先运行前端构建和 `scripts/build_release.py`，再用 `python scripts/repository_archive.py --write-manifest dist/astrbot_plugin_yomihime_game_link-v0.2.14.zip` 刷新仓库根目录的 `release.json`。随该提交纳入更新的页面和清单。打标签前可用 `python scripts/repository_archive.py dist/astrbot_plugin_yomihime_game_link-v0.2.14.zip` 对照当前提交的 Git 归档与 Release ZIP。
 
 ### SDK 发行版本或 ABI 变化
 
@@ -76,10 +74,11 @@ python scripts/build_release.py
 
 ## 验证
 
-CI 在 Ubuntu 上运行完整 unittest 套件和 Ruff：
+GitHub Actions 仅在推送新建的 `v主版本.次版本.修订版本` 标签时运行发布构建。Ubuntu 单任务检查前端类型、编译结果与仓库内容，构建带标签校验的干净 ZIP，对照 Git 归档和 SHA-256，运行离线安装和升级冒烟，再上传 ZIP 与 `SHA256SUMS`。分支推送、PR、移动或删除标签均不会运行发布构建。
+
+提交前在本地运行 Ruff，并按下文准备全量测试所需的前端、字体、离线 Host 合同和 SDK wheel。
 
 ```text
-python -m unittest discover -s tests -t . -v
 ruff check .
 ruff format --check .
 ```
@@ -111,11 +110,9 @@ node --test tests/packaging/build-output.test.mjs
 
 Linux 对应 `export YGL_TEST_SDK_WHEEL="$PWD/dist/yomihime_game_link_sdk-0.1.0a25.dev59-py3-none-any.whl"`。真实宿主 ZIP 冒烟测试使用独立完整宿主环境，步骤见[真实宿主验证](docs/real-host-smoke.md)。
 
-Ubuntu job 运行全量 unittest 与 Ruff。每次验证应报告实际 passed/failed/skipped 汇总；局部测试通过不等于全量通过。
+每次验证应报告已通过、失败和跳过的用例，并记录真实宿主安装、浏览器交互与实际 IM 投递各自的结果。
 
-全量验证通过后，独立 Ubuntu 构建 job 运行限定的宿主 bootstrap、固定源码合同、FF14 页面与 runtime、物品展示合同和打包回归测试，然后构建并上传工件。离线源码/AST/ASGI 测试、宿主 HTTP、浏览器视觉与交互、实际 IM 投递是不同证据层；这些 CI 结果不代表真实实例已安装、加载或完成消息收发验收，也不能用 HTTP 200 或 activated 状态替代后续功能验收。
-
-Windows CI 在 Server 2025 的 NTFS 卷上创建测试副本及临时目录，运行原生扫描、文件身份、ACL 和输出路径测试。部署目录需要支持相应的 Win32 句柄操作。开发者可以在其他 Windows 构建和 Python 补丁版本上运行同一组测试。
+可在隔离环境中执行 `python -m pip install -r requirements.txt -r requirements-test.txt -c requirements-verified.txt` 和 `python -m pip check`，再运行全量回归，或使用 `python -m unittest -v tests.packaging.test_runtime_dependencies` 检查依赖声明。
 
 在本地 NTFS 开发目录中，可以用以下命令验证原生文件操作及 SDK/Core 启动。记录跳过用例的原因；正式包的宿主安装另见真实宿主验证。
 
