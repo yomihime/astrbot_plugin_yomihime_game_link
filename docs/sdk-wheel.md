@@ -471,3 +471,13 @@ argument of exchange_player_fields. A successful matching grant returns the
 canonical private profile_json alongside its issuer reference. A profile
 requires a separate signed input and content approval. It cannot be requested
 by the legacy scalar or unqualified fields operation. Never log profile data.
+
+## Private command questions
+
+Call `await scope.message.ask(prompt, timeout=60)` from a direct owner command.
+The host delivers text to the same sender and returns a MessageContext for one
+matching reply. An empty prompt sends only the reply instructions. A reply timeout
+returns None. The original command deadline and cancellation still apply. The
+host checks the conversation, receiver, actor and current owner permission.
+A command allows eight sequential questions, each up to 2048 characters and
+32 lines. Tools, nested commands and background tasks cannot use this service.

@@ -87,6 +87,7 @@ class ContextIssuer:
         self._web_proofs: dict[str, tuple[object, PublicWebBinding]] = {}
         self._issued: dict[str, InvocationView] = {}
         self._messages: dict[str, _OwnedMessage] = {}
+        self._command_prompts = {}
         self._message_scope_key = token_bytes(32)
         self._children: dict[str, set[str]] = {}
         self._leases: dict[str, object] = {}
@@ -692,6 +693,7 @@ class ContextIssuer:
             released = self._issued.pop(key, None)
             self._leases.pop(key, None)
             self._messages.pop(key, None)
+            self._command_prompts.pop(key, None)
             self._job_proofs.pop(key, None)
             proof = self._web_proofs.pop(key, None)
             if proof is not None and self._web_validator is not None:

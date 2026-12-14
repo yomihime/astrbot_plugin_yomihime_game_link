@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import weakref
 from collections.abc import Mapping
@@ -2692,6 +2693,18 @@ class AstrBotRuntime:
         if not self._ready or self._core is None or self._bridge is None:
             return _INITIALIZING
         try:
+            raw = event.get_message_str()
+            if isinstance(raw, str) and re.match(
+                r"\s*/?ygl\s+![0-9a-f]{16}(?:\s|$)", raw
+            ):
+                event.should_call_llm(False)
+                ingress = self._make_ingress(event)
+                if (
+                    ingress.evidence.command_text == raw
+                    and await self._core.command_dialogues.submit(ingress)
+                ):
+                    return None
+                return "此回复已失效。"
             action = self._bridge.parse(event)
         except Exception:
             return "命令暂时不可用。"

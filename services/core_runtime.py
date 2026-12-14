@@ -83,6 +83,7 @@ from .admin_operations import (
     AdminStartupFailure,
 )
 from .b04_runtime import SQLiteResourceVisibilityProbe
+from .command_dialogues import CommandDialogues
 from .configuration.defaults import ThemeSettingsView
 from .delivery import DeliveryService
 from .diagnostics import DiagnosticStore
@@ -572,6 +573,7 @@ class CoreRuntime:
         self.root_output_repository = SQLiteRootOutputRepository(database)
         self.resource_visibility = SQLiteResourceVisibilityProbe(database)
         self._command_ingresses = {}
+        self.command_dialogues = CommandDialogues(self)
         self._command_message_port = message_port
 
         def bind_scopes(invocation):
@@ -1892,7 +1894,26 @@ class CoreRuntime:
                     if len(self._command_ingresses) >= 128:
                         raise PermissionError("command ingress capacity exceeded")
                     self._command_ingresses[view.invocation_id] = (view, ingress)
-                    result = await self.gateway.invoke_command(view, target, parameters)
+                    if (
+                        view.conversation_kind is InvocationConversationKind.DIRECT
+                        and view.bot_self_id
+                        and view.grant_id is None
+                        and any(
+                            item.capability_id == capability_id
+                            and item.privacy_floor is PrivacyFloor.OWNER
+                            for item in module.manifest.capabilities
+                        )
+                    ):
+                        self.issuer._command_prompts[view.invocation_id] = (
+                            self.command_dialogues.ask
+                        )
+                    try:
+                        result = await self.gateway.invoke_command(
+                            view, target, parameters
+                        )
+                    finally:
+                        self.issuer._command_prompts.pop(view.invocation_id, None)
+                        self.command_dialogues.close(view)
                 else:
                     result = await self.gateway.invoke_tool(
                         view,

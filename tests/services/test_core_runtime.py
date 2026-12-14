@@ -410,6 +410,8 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.temp.name)
 
     async def asyncTearDown(self) -> None:
+        if hasattr(self, "_dialogue_core"):
+            self.assertTrue(await self._dialogue_core.close(timeout=2))
         self.temp.cleanup()
 
     def _runtime(
@@ -2179,6 +2181,174 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 "private/mod", "private_tool", {}, ingress=ingress
             )
         self.assertTrue(await runtime.close(timeout=0.5))
+
+    async def _dialogue_runtime(self, handler):
+        from ygl_test_subject.adapters.astrbot.runtime import (
+            _AstrBotMessageIngress,
+            _MessageReceipts,
+        )
+
+        class Renderer(_Renderer):
+            async def render(self, document, *, limits, audience):
+                return DisplayOutput(
+                    "\n".join(block.text for block in document.ordered_blocks)
+                )
+
+        receiver = _AstrBotMessageIngress(object(), _MessageReceipts(), lambda _: False)
+        runtime = self._runtime(
+            source=_FactorySource(_OwnerFactory(handler)),
+            ingress_validator=receiver.validate,
+            renderer=Renderer(),
+        )
+        manifest = _private_manifest()
+        manifest["modules"][0]["capabilities"][0]["privacy_floor"] = "owner"
+        package = self.root / "extensions" / "private"
+        package.mkdir(parents=True)
+        (package / "yomihime.manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        await runtime.start()
+        self._dialogue_core = runtime
+        await runtime.admin_credential_repository.bootstrap(_digest(token_urlsafe(32)))
+        await runtime.admin_operations.set_enabled(
+            None,
+            "private/mod",
+            True,
+            expected_registry_revision=runtime.registry.snapshot().revision,
+            authorization=_AdminContext(),
+        )
+
+        def inbound(
+            text,
+            *,
+            actor="alice",
+            receiver_id="bot",
+            chat="one",
+            adapter="adapter",
+            kind="FriendMessage",
+        ):
+            return receiver.make(
+                SimpleNamespace(
+                    get_platform_id=lambda: adapter,
+                    get_sender_id=lambda: actor,
+                    get_session_id=lambda: chat,
+                    get_message_type=lambda: kind,
+                    get_self_id=lambda: receiver_id,
+                    get_message_str=lambda: text,
+                )
+            )
+
+        return runtime, inbound
+
+    async def test_owner_prompts_bind_each_answer_and_preserve_final_delivery(self):
+        import re
+
+        from yomihime_game_link_sdk import AccessDenied
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                inner.bound = await inner.services.scopes.bind(view)
+                inner.answers = []
+                for prompt in ("first", "second"):
+                    inner.answers.append(
+                        await inner.bound.message.ask(prompt, timeout=4)
+                    )
+                return await super().invoke(view, parameters)
+
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler)
+        calls = core.output._message_port.calls
+        work = asyncio.create_task(
+            core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+        )
+        for index, answer in enumerate(("one", "two")):
+            async with asyncio.timeout(3):
+                while len(calls) <= index and not work.done():
+                    await asyncio.sleep(0.01)
+            if work.done():
+                self.fail(f"handler ended before answer: {(await work).output.status}")
+            prompt = calls[index][1].text
+            code = re.search(r"/ygl ![a-f0-9]{16}", prompt)[0]
+            text = f"{code} {answer}"
+            for mismatch in (
+                {"actor": "other"},
+                {"chat": "other"},
+                {"receiver_id": "other"},
+                {"adapter": "other"},
+                {"kind": "GroupMessage"},
+            ):
+                self.assertFalse(
+                    await core.command_dialogues.submit(inbound(text, **mismatch))
+                )
+            self.assertTrue(await core.command_dialogues.submit(inbound(text)))
+            self.assertFalse(await core.command_dialogues.submit(inbound(text)))
+        self.assertEqual((await work).output.status.value, "sent")
+        self.assertEqual([a.text for a in handler.answers], ["one", "two"])
+        self.assertNotEqual(handler.answers[0].event_ref, handler.answers[1].event_ref)
+        self.assertEqual([c[0].recipient_id for c in calls], ["adapter:alice"] * 3)
+        self.assertEqual(calls[-1][1].text, "authorized")
+        self.assertFalse(core.command_dialogues.pending)
+        self.assertFalse(core.command_dialogues.turns)
+        self.assertFalse(core.issuer._command_prompts)
+        with self.assertRaises(AccessDenied):
+            await handler.bound.message.ask("expired")
+
+    async def test_cancelled_owner_command_discards_the_waiter(self):
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                await bound.message.ask("question")
+                raise AssertionError("cancelled question returned a result")
+
+        core, inbound = await self._dialogue_runtime(Handler())
+        work = asyncio.create_task(
+            core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+        )
+        async with asyncio.timeout(3):
+            while not core.output._message_port.calls:
+                await asyncio.sleep(0.01)
+        (code,) = core.command_dialogues.pending
+        work.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await work
+        self.assertFalse(
+            await core.command_dialogues.submit(inbound(f"/ygl !{code} late"))
+        )
+        self.assertFalse(core.command_dialogues.pending)
+        self.assertFalse(core.command_dialogues.turns)
+        self.assertFalse(core.issuer._command_prompts)
+        self.assertEqual(len(core.output._message_port.calls), 1)
+
+    async def test_owner_prompt_timeout_and_missing_receiver(self):
+        from yomihime_game_link_sdk import AccessDenied
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                if view.bot_self_id:
+                    inner.answer = await bound.message.ask("question", timeout=0.01)
+                else:
+                    with self.assertRaises(AccessDenied):
+                        await bound.message.ask("denied", timeout=0)
+                return await super().invoke(view, parameters)
+
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler)
+        for receiver in ("bot", None):
+            outcome = await core.invoke_command(
+                "private/mod",
+                "read",
+                {},
+                ingress=inbound("/ygl private read", receiver_id=receiver),
+            )
+            self.assertEqual(outcome.output.status.value, "sent")
+            self.assertFalse(core.command_dialogues.pending)
+        self.assertIsNone(handler.answer)
+        self.assertEqual(len(core.output._message_port.calls), 3)
 
     async def test_owner_command_uses_shared_proof_and_releases_it_after_output(self):
         handler = _OwnerHandler()

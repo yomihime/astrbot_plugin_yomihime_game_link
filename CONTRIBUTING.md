@@ -96,7 +96,7 @@ node tests/pages/ff14/test_item_display.mjs
 全量测试需要明确指定刚构建并验证的 SDK wheel：
 
 ```powershell
-$env:YGL_TEST_SDK_WHEEL = (Resolve-Path dist/yomihime_game_link_sdk-0.1.0a25.dev59-py3-none-any.whl).Path
+$env:YGL_TEST_SDK_WHEEL = (Resolve-Path dist/yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl).Path
 python -m unittest discover -s tests -t . -v
 python scripts/check_doc_links.py
 ```
@@ -108,7 +108,7 @@ python -m unittest -v tests.storage.test_windows_ci_boundaries tests.integration
 node --test tests/packaging/build-output.test.mjs
 ```
 
-Linux 对应 `export YGL_TEST_SDK_WHEEL="$PWD/dist/yomihime_game_link_sdk-0.1.0a25.dev59-py3-none-any.whl"`。真实宿主 ZIP 冒烟测试使用独立完整宿主环境，步骤见[真实宿主验证](docs/real-host-smoke.md)。
+Linux 对应 `export YGL_TEST_SDK_WHEEL="$PWD/dist/yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl"`。真实宿主 ZIP 冒烟测试使用独立完整宿主环境，步骤见[真实宿主验证](docs/real-host-smoke.md)。
 
 每次验证应报告已通过、失败和跳过的用例，并记录真实宿主安装、浏览器交互与实际 IM 投递各自的结果。
 

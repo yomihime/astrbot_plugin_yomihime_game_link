@@ -1575,6 +1575,21 @@ class _BoundMessage:
         self.__issuer._require_message_current(self.__view)
         return result
 
+    @public_boundary("proof")
+    async def ask(self, prompt: str, *, timeout: float = 60) -> MessageContext | None:
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = self.__issuer._command_prompts.get(key)
+        if callback is None:
+            raise AccessDenied()
+        result = await callback(self.__view, prompt, timeout)
+        await self.__check()
+        self.__check_sync()
+        if self.__issuer._command_prompts.get(key) is not callback:
+            raise AccessDenied()
+        return result
+
 
 @dataclass(frozen=True, slots=True)
 class _InvocationServices(InvocationServices):

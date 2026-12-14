@@ -587,3 +587,13 @@ issuer target includes the same projection and the resource's actual query.
 A change of projection requires a new grant. The optional x-rpc-signgame
 header is a fixed application identifier of up to 16 lowercase letters,
 digits and underscores beginning with a letter.
+
+## Private command questions
+
+Call `await scope.message.ask(prompt, timeout=60)` from a direct owner command.
+The host delivers text to the same sender and returns a MessageContext for one
+matching reply. An empty prompt sends only the reply instructions. A reply timeout
+returns None. The original command deadline and cancellation still apply. The
+host checks the conversation, receiver, actor and current owner permission.
+A command allows eight sequential questions, each up to 2048 characters and
+32 lines. Tools, nested commands and background tasks cannot use this service.

@@ -427,6 +427,15 @@ class MessageAccess(Protocol):
 
     async def read(self) -> MessageContext: ...
 
+    async def ask(self, prompt: str, *, timeout: float = 60) -> MessageContext | None:
+        """Ask this direct owner command's sender, returning None on reply timeout.
+
+        Each command supports up to eight sequential text prompts. The host binds
+        each reply to this command, bot and conversation. No target can be selected.
+        The command's own deadline still applies.
+        """
+        ...
+
 
 class DiagnosticAccess(Protocol):
     """Emit only declared, trusted-policy-selected events for this invocation.
