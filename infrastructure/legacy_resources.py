@@ -7,7 +7,7 @@ from functools import partial
 
 from ..services.managed_resources import drain_on_cancel, resource_source
 from .files import _OccupiedReservation
-from .sqlite.repositories_cache_resources import (
+from .sqlite.assets import (
     SQLiteResourceRepository,
     _scope_from_row,
 )

@@ -11,7 +11,7 @@ from types import MethodType
 from unittest.mock import patch
 
 from ygl_test_subject.infrastructure.private_storage import resolve_private_storage
-from ygl_test_subject.infrastructure.windows.private_storage import (
+from ygl_test_subject.infrastructure.windows.private import (
     create_private_directory,
     identity_private_base,
 )

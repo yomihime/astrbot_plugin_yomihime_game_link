@@ -22,16 +22,16 @@ from ygl_test_subject.core.contracts.validation_boundary import validate_contrac
 from ygl_test_subject.core.lifecycle import LifecycleController
 from ygl_test_subject.core.ports import CollectionRunRequest, RevisionConflict
 from ygl_test_subject.core.registry import Registry
-from ygl_test_subject.infrastructure.sqlite import repositories_subscriptions
+from ygl_test_subject.infrastructure.sqlite import schedule as schedule_store
+from ygl_test_subject.infrastructure.sqlite.auth import SQLiteGrantStore
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_auth import SQLiteGrantStore
-from ygl_test_subject.infrastructure.sqlite.repositories_identity import (
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.digest import SQLiteDigestWindowRepository
+from ygl_test_subject.infrastructure.sqlite.identity import (
     SQLiteIdentityRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteDigestWindowRepository,
-    SQLiteSchedulerRepository,
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
+from ygl_test_subject.infrastructure.sqlite.subscriptions import (
     SQLiteSubscriptionJobRepository,
     SQLiteSubscriptionLifecycleRepository,
     SQLiteSubscriptionStore,
@@ -330,9 +330,7 @@ def _subscription(type_id: str, collector_id: str) -> SubscriptionDescriptor:
 
 class B04SubscriptionServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        repository_clock = patch.object(
-            repositories_subscriptions, "datetime", _RepositoryClock
-        )
+        repository_clock = patch.object(schedule_store, "datetime", _RepositoryClock)
         repository_clock.start()
         self.addCleanup(repository_clock.stop)
         self.temp = tempfile.TemporaryDirectory()

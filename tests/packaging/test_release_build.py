@@ -301,7 +301,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 *MAINTENANCE_HELPER_FILES,
                 *PAGE_FILES,
                 "extensions/disk_manifest.py",
-                "infrastructure/sqlite/migrations/0000_schema_migrations.sql",
+                "sql/0000_schema_migrations.sql",
                 "modules/ff14/__init__.py",
                 "modules/ff14/module.py",
                 "modules/ff14/config.py",
@@ -656,7 +656,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_reused_sdk_wheel_still_requires_the_independent_pin(self) -> None:
         with tempfile.TemporaryDirectory(prefix="yomihime-release-wheel-") as work:
             root = Path(work)
-            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl"
             wheel.write_bytes(b"not the reviewed wheel")
             output = root / "artifacts"
 

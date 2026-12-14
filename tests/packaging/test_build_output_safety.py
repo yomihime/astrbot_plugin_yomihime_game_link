@@ -88,12 +88,18 @@ class BuildOutputSafetyTests(unittest.TestCase):
         }
         self.assertEqual(after_modules, before_modules)
         self.assertIn("pages/00-game-link/module-loader.js", assets)
-        for name, content in assets.items():
-            if "/module-assets/ff14/ff14/" in name:
-                relative = name.split("/module-assets/ff14/ff14/", 1)[1]
-                self.assertEqual(
-                    content, (dashboard.ROOT / "modules/ff14" / relative).read_bytes()
-                )
+        self.assertEqual(len(dashboard._ASSET_PATHS), 5)
+        for key, path in dashboard._ASSET_PATHS.items():
+            relative = key.removeprefix("module-assets/ff14/ff14/")
+            self.assertEqual(
+                assets["pages/00-game-link/" + path],
+                (dashboard.ROOT / "modules/ff14" / relative).read_bytes(),
+            )
+            self.assertNotIn("pages/00-game-link/" + key, assets)
+        self.assertIn(
+            b"./a/ff14/entry.js", assets["pages/00-game-link/module-loader.js"]
+        )
+        self.assertIn(b"./a/ff14/view.css", assets["pages/00-game-link/index.html"])
 
     def test_release_reuses_same_path_wheel_without_copy_or_write(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -101,7 +107,7 @@ class BuildOutputSafetyTests(unittest.TestCase):
             (root / "metadata.yaml").write_text("name: sample\nversion: v0.1.2\n")
             out = root / "dist"
             out.mkdir()
-            wheel = out / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
+            wheel = out / "yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl"
             wheel.write_bytes(b"verified wheel fixture")
             before = wheel.stat()
 
@@ -139,7 +145,7 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "metadata.yaml").write_text("name: sample\nversion: v0.1.2\n")
-            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl"
             wheel.write_bytes(b"retained sentinel")
             os.link(wheel, root / "other-link")
             with self.assertRaisesRegex(ValueError, "hard link"):
@@ -261,7 +267,7 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "metadata.yaml").write_text("name: sample\nversion: v0.1.2\n")
-            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
+            wheel = root / "yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl"
             wheel.write_bytes(b"wheel")
             out = root / "out"
             out.mkdir()
@@ -294,6 +300,10 @@ class BuildOutputSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "checkout.with.dot"
             (root / "scripts").mkdir(parents=True)
+            # Copy the build-time path mapping alongside the validator.
+            mapping = Path("pages/frontend/src/asset-paths.json")
+            (root / mapping).parent.mkdir(parents=True)
+            shutil.copyfile(dashboard.ROOT / mapping, root / mapping)
             # Copy only trusted validators/runtime declarations, not generated assets.
             source = dashboard.ROOT
             for directory in (
@@ -302,6 +312,8 @@ class BuildOutputSafetyTests(unittest.TestCase):
                 "extensions",
                 "services",
                 "infrastructure",
+                "sql",
+                "utils",
                 "presentation",
                 "yomihime_game_link_sdk",
             ):
@@ -311,10 +323,6 @@ class BuildOutputSafetyTests(unittest.TestCase):
                     ignore=shutil.ignore_patterns("__pycache__", "assets"),
                 )
             (root / "modules").mkdir()
-            shutil.copyfile(
-                source / "modules/snapshot_formats.py",
-                root / "modules/snapshot_formats.py",
-            )
             shutil.copyfile(source / "__init__.py", root / "__init__.py")
             shutil.copyfile(
                 source / "scripts/build_dashboard_zip.py",

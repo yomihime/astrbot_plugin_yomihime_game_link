@@ -19,8 +19,7 @@ class SourceMigration(unittest.TestCase):
         db.row_factory = sqlite3.Row
         runner = MigrationRunner(
             db,
-            directory=Path(__file__).resolve().parents[2]
-            / "infrastructure/sqlite/migrations",
+            directory=Path(__file__).resolve().parents[2] / "sql",
         )
         before = [m for m in runner.registered if m.version <= 320]
         self.assertEqual(MigrationRunner(db, migrations=before).apply(), 320)
@@ -45,12 +44,12 @@ class SourceMigration(unittest.TestCase):
             }
 
         old = observations()
-        self.assertEqual(runner.apply(), 330)
+        self.assertEqual(runner.apply(), 340)
         upgraded = observations()
         for table in tables[:2]:
             self.assertEqual(upgraded[table], [(*row, "") for row in old[table]])
         self.assertEqual(upgraded[tables[2]], old[tables[2]])
-        self.assertEqual(runner.apply(), 330)
+        self.assertEqual(runner.apply(), 340)
         self.assertEqual(upgraded, observations())
         self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -61,9 +60,7 @@ class SourceMigration(unittest.TestCase):
                 db.execute(sql, ("duplicate", source))
 
     def test_upgrade_from_released_and_player_histories(self):
-        directory = (
-            Path(__file__).resolve().parents[2] / "infrastructure/sqlite/migrations"
-        )
+        directory = Path(__file__).resolve().parents[2] / "sql"
         for history in ("release", "exchange-only", "player", "tampered"):
             with (
                 self.subTest(history=history),
@@ -107,8 +104,8 @@ class SourceMigration(unittest.TestCase):
                     )
                     self.assertEqual(receipts(), previous)
                     continue
-                self.assertEqual(current.apply(), 330)
-                self.assertEqual(current.apply(), 330)
+                self.assertEqual(current.apply(), 340)
+                self.assertEqual(current.apply(), 340)
                 self.assertEqual(
                     dict(db.execute("SELECT version,name FROM schema_migrations")),
                     {m.version: m.name for m in current.registered},

@@ -100,6 +100,7 @@ from .services import ModuleHandlers as ModuleHandlers
 from .services import ModuleInstance as ModuleInstance
 from .services import ModuleRecords as ModuleRecords
 from .services import ModuleServices as ModuleServices
+from .services import PlayerDeviceResult as PlayerDeviceResult
 from .services import PlayerExchangeFieldsResult as PlayerExchangeFieldsResult
 from .services import PlayerExchangeResult as PlayerExchangeResult
 from .services import PlayerReadExpectation as PlayerReadExpectation
@@ -284,6 +285,7 @@ __all__ = [
     "HealthStatus",
     "HttpRequest",
     "PlayerReadExpectation",
+    "PlayerDeviceResult",
     "PlayerExchangeFieldsResult",
     "PlayerExchangeResult",
     "PlayerReferenceField",

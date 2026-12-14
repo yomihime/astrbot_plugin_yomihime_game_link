@@ -96,12 +96,24 @@ class PlayerReferenceField:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerDeviceResult:
+    """Private metadata from one issuer-confirmed device operation."""
+
+    code: int
+    fingerprint: str = field(repr=False)
+    device_id: str = field(repr=False)
+    seed_id: str = field(repr=False)
+    seed_time: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerExchangeFieldsResult:
     """One confirmed, atomic set of issuer-private references."""
 
     code: int
     fields: tuple[PlayerReferenceField, ...] = ()
     account_alias: str | None = field(default=None, repr=False)
+    profile_json: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,8 +298,20 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def exchange_player_device(
+        self, source_id: str, *, account_id: str, stage: str, input_sha256: str
+    ) -> PlayerDeviceResult:
+        """Request one authorized register, login or save operation."""
+        ...
+
     async def exchange_player_fields(
-        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+        self,
+        source_id: str,
+        *,
+        account_id: str,
+        kind: str,
+        input_sha256: str,
+        profile_id: str | None = None,
     ) -> PlayerExchangeFieldsResult:
         """Receive only the result shape selected by the host's granted issuer policy."""
         ...
@@ -402,6 +426,15 @@ class MessageAccess(Protocol):
     """Read the current invocation's message without exposing host objects."""
 
     async def read(self) -> MessageContext: ...
+
+    async def ask(self, prompt: str, *, timeout: float = 60) -> MessageContext | None:
+        """Ask this direct owner command's sender, returning None on reply timeout.
+
+        Each command supports up to eight sequential text prompts. The host binds
+        each reply to this command, bot and conversation. No target can be selected.
+        The command's own deadline still applies.
+        """
+        ...
 
 
 class DiagnosticAccess(Protocol):

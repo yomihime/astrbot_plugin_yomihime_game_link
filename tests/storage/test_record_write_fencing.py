@@ -11,10 +11,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteRecordRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.module_services import RegistryRegistrationLookup
 
 import tests.storage.test_config_records_repository as repository_fixture

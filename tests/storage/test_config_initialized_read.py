@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 
 from yomihime_game_link_sdk.services import ConfigTarget
 

@@ -1289,14 +1289,55 @@ class _BoundHttp:
         )
 
     @public_boundary("service")
-    async def exchange_player_fields(
-        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    async def exchange_player_device(
+        self, source_id: str, *, account_id: str, stage: str, input_sha256: str
     ):
+        if type(stage) is not str or stage not in (
+            "register",
+            "login",
+            "save",
+            "initialize",
+        ):
+            raise SourceHttpError("request_rejected")
         return await self.__exchange(
-            source_id, account_id, kind, input_sha256, fields=True
+            source_id,
+            account_id,
+            "device_" + stage,
+            input_sha256,
+            fields=False,
+            device=True,
         )
 
-    async def __exchange(self, source_id, account_id, kind, input_sha256, *, fields):
+    @public_boundary("service")
+    async def exchange_player_fields(
+        self,
+        source_id: str,
+        *,
+        account_id: str,
+        kind: str,
+        input_sha256: str,
+        profile_id: str | None = None,
+    ):
+        return await self.__exchange(
+            source_id,
+            account_id,
+            kind,
+            input_sha256,
+            fields=True,
+            profile_id=profile_id,
+        )
+
+    async def __exchange(
+        self,
+        source_id,
+        account_id,
+        kind,
+        input_sha256,
+        *,
+        fields,
+        device=False,
+        profile_id=None,
+    ):
         if self.__references is None:
             raise SourceHttpError("request_rejected")
         await self.__check()
@@ -1308,17 +1349,25 @@ class _BoundHttp:
                 input_sha256=input_sha256,
                 exchange=True,
                 fields=fields,
+                device=device,
+                **({"profile_id": profile_id} if profile_id is not None else {}),
             )
         except PermissionError:
             raise SourceHttpError("credentials_unavailable") from None
         self.__check_sync()
         from ..yomihime_game_link_sdk.services import (
+            PlayerDeviceResult,
             PlayerExchangeFieldsResult,
             PlayerExchangeResult,
         )
 
         _canonical_input(
-            result, PlayerExchangeFieldsResult if fields else PlayerExchangeResult
+            result,
+            PlayerDeviceResult
+            if device
+            else PlayerExchangeFieldsResult
+            if fields
+            else PlayerExchangeResult,
         )
         return result
 
@@ -1524,6 +1573,21 @@ class _BoundMessage:
         result = MessageContext(snapshot.text, snapshot.event_ref)
         self.__check_sync()
         self.__issuer._require_message_current(self.__view)
+        return result
+
+    @public_boundary("proof")
+    async def ask(self, prompt: str, *, timeout: float = 60) -> MessageContext | None:
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = self.__issuer._command_prompts.get(key)
+        if callback is None:
+            raise AccessDenied()
+        result = await callback(self.__view, prompt, timeout)
+        await self.__check()
+        self.__check_sync()
+        if self.__issuer._command_prompts.get(key) is not callback:
+            raise AccessDenied()
         return result
 
 

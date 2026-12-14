@@ -2,6 +2,20 @@
 
 验证基线为 AstrBot 4.29.1，commit `dffe922773725e9c178392c423676ad65044748c`。版本是测试出处，不是运行时精确版本开关。
 
+## 账号 Cookie 交换的应用参数绑定
+
+当凭据还需绑定指定应用参数时，在独立的标量账号交换来源上声明 PlayerDelivery.bind_cookie_application。来源合同随之变化。签发方须事先签署应用参数绑定，同一授权内不得轮换。此策略不能用于角色专用来源或多字段交换。
+
+单模板签署 `cookie_application_sha256`。同一来源需要多种模板时，改为签署非空对象 `cookie_applications`，键必须精确覆盖 `exchange_inputs.cookie`，每个值仅含 `sha256` 和布尔值 `device_enrollment`。两种格式不能并存。逐项绑定不能授予来源策略以外的设备权限，也不能通过更新回执更改其他输入的模板或权限。此格式需预先知道全部输入摘要，增加或替换输入须重新授权。既有存量设备资料仍须限定单个会话。
+
+调用方通过现有 exchange_player_reference 提交紧凑 ASCII JSON 数组 ["cookie-application-v1", 账号主体, 已授权输入摘要, 应用参数摘要] 的 SHA-256。Core 先验证完整绑定，再以原始输入摘要匹配签发服务和后续设备步骤。已确认的重复请求也须通过相同校验。只提交内部输入、替换应用或切换账号不能复用回执。具体请求模板、设备资料和协议由受信服务审核，Core 不接收应用头或游戏凭据原文。已有调度与取消语义不变。
+
+## 无游戏会话时的角色设备初始化
+
+私有写能力可单独声明一个仅供设备初始化的来源。配置 PlayerDelivery 的 role_exchange 为 device_initialize，绑定固定的角色查询、唯一签发路径和受信签发方。禁止关联资源服务器、额外资源、账号路径、设备登记链或会话交换。仍须先取得当前主体在该模块和来源下的有效签名授权。没有游戏会话并不免除宿主授权。
+
+签发声明的 exchange_inputs 两个列表均为空，单独的 device_input_sha256 限定一种已审核的初始化参数。通过既有 exchange_player_device 的 initialize 阶段提交紧凑 ASCII JSON 数组 ["role-device-v1", 主体, 角色, 区域, 参数摘要] 的 SHA-256。宿主核对外层绑定后只向签发服务提交获准的内部摘要。签发方负责执行受控操作。回执只能返回操作、父票据摘要、业务码和 PlayerDeviceResult 的四项设备元数据。不可扩展授权或变更凭据。复用已有的在途保留、确认回执、撤销检查和版本比较写入。同一授权重开可读已确认结果，新的操作须重新授权。
+
 ## 原生模块页面查询
 
 Dashboard 模块页面通过 `POST admin/module-invoke` 查询、`POST admin/module-preview` 预览图片；两者属于现有 `READ_CONFIG` 管理页面动作。请求仅含 `owner`、`page`、`runtime_id`、`module_epoch`、`page_session`、`capability_id`、`parameters`，参数对象遵守原公共查询预算。真实宿主验证、当前页面会话与服务端声明的页面能力必须同时匹配；调用与最终返回继续验证会话、代次、epoch、路由及取消状态，不提供私有能力或聊天身份。
@@ -61,6 +75,60 @@ The host may set `PlayerReadPolicy.role_query` to `PlayerRoleQuery("role_id", "s
 ## Matching a private read to a credential presented by the current player
 
 A cooperating resource server can opt in to credential-bound reads. Declare its source with `authorization_only: true` and zero redirects. In trusted host composition, set `PlayerReadPolicy.delivery` to a `PlayerDelivery` and supply the issuer's `delivery_endpoint`. The latter must use the fixed resource hostname and verified HTTPS on port 443. One policy covers one module, owner capability and source. It can allow an account GET with one account parameter and a role GET using the configured role and region parameters. The login issuer independently verifies the player's original credential, then includes its exact-byte SHA-256, the decimal account ID in `sub`, and the configured policy's `scope` in `read_contract` in the signed login ticket. A role read also needs its signed role and region.
+
+GET argument names start with a lowercase ASCII letter and accept up to 31 more ASCII letters, digits or underscores. The exact spelling is bound to the authorization and sent to the resource server. Names differing only in case cannot coexist or shadow role and region fields.
+
+The host can authorize several fixed role paths on the same source with `PlayerReadPolicy.additional_roles`. Each `PlayerRoleResource(path, query, body=None)` declares a GET with its own bounded fields, or a JSON POST when a standard PlayerRoleBody is present. All paths share the confirmed role, allowed regions, application profile and device policy. A path must be distinct from the account, exchange and other role paths. A policy accepts up to 31 additional resources. Paths, methods, field schemas and limits participate in the signed read contract. Adding or changing a resource therefore requires fresh authorization. A single-resource policy retains its existing scope.
+
+For a resource that explicitly requires JSON on GET, the host can set
+`PlayerRoleBody(get_flags=(("extended", True),))`. This is a separate signed
+contract. The SDK call is still a bodyless GET with no query or headers.
+The host builds JSON from the verified role and region plus one to eight
+distinct boolean flags. No caller fields, lists or records are accepted.
+Issuer confirmation binds the method, empty query and exact JSON. The static
+lease carries these fields only after confirmation, with cache storage disabled.
+The authenticated transport proof covers the body. The application comparison,
+when used, appends `["fixed-role-get-v1", [[name, value], ...]]` after any
+role projection and before any request identifier. A dedicated policy may
+omit the proof on the resource wire but must still include the role in JSON.
+
+A private role GET may declare a PlayerPrivateQuery layout. Each ordered
+field is a fixed string, a verified role or bounded argument prefixed by @,
+or the single @credential slot. The issuer checks the logical role query and
+layout before issuing short-lived query_value material over its TLS channel.
+Only a high-entropy value whose SHA-256 matches the opaque session reference
+is accepted. The login grant and current read both bind the reference digest.
+Core fills the slot inside its static credential lease with redirects disabled.
+The transport proof covers the final query. Raw or URL-encoded credential
+echoes are rejected in JSON and redacted in headers. Modules have no general
+query injection right. A host that logs complete URLs must exclude these sources.
+
+A session role exchange may carry one named profile. It requires a single
+profile input and no ordinary exchange inputs. The consent alias must equal
+the signed role. The caller cannot downgrade it to a scalar request.
+
+A dedicated PlayerDelivery.role_exchange source has a write capability and
+a single cookie or session selector. Its registered host and path identify
+the upstream operation. It has no resource endpoint or account read rights.
+The issuer must sign the account, role, region, credential digest and exactly
+one allowed operation digest. The SDK input is the SHA-256 of compact ASCII
+JSON ["role-exchange-v1", kind, account, role, region, credential hash,
+operation digest]. Only the inner digest goes to the issuer after verification.
+The receipt cannot replace the original credential or change consent.
+A new exchange requires a new grant. Retrying a confirmed input reuses its
+receipt without repeating the issuer operation.
+
+An ordered role GET may declare a nonempty PlayerDelivery.role_prefix.
+These names must exactly match the first fixed query fields, in order.
+The host places them before the two verified role fields and appends the
+remaining fixed fields. This requires a dedicated role GET with no body,
+no account path and no additional resources. The projection in the signed
+scope, issuer target and application comparison is
+`["ordered-role-get-v1", [prefix names], forward_proof]`. The comparison
+and exact cookie bundle digest remain mandatory even for a cookie-only
+profile. Such a profile explicitly disables proof forwarding and omits
+application headers, so its compared application list is empty. Issuer
+confirmation of the precise target and proof is still required.
 
 A module uses the private generation's public SDK:
 

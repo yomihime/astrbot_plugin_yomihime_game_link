@@ -536,6 +536,27 @@ def invocation_envelope(body):
             object_pairs_hook=_unique_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
         )
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise WebPublicRejected("request_rejected") from None
+    return _validate_invocation(data)
+
+
+def page_invocation(data):
+    """Reuse the decoded Dashboard request, preserving the original inner byte limit."""
+    payload = {
+        key: data[key] for key in ("owner", "page", "capability_id", "parameters")
+    }
+    try:
+        size = len(json.dumps(payload, allow_nan=False).encode("utf-8"))
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise WebPublicRejected("request_rejected") from None
+    if size > REQUEST_LIMIT:
+        raise WebPublicRejected("request_rejected")
+    return _validate_invocation(payload)
+
+
+def _validate_invocation(data):
+    try:
         if type(data) is not dict or set(data) != {
             "owner",
             "page",

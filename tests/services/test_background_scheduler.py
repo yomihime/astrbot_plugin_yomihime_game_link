@@ -19,16 +19,15 @@ from ygl_test_subject.core.contracts.validation_boundary import validate_contrac
 from ygl_test_subject.core.lifecycle import LifecycleController
 from ygl_test_subject.core.ports import CollectionRunRequest
 from ygl_test_subject.core.registry import Registry
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteSchedulerRepository,
-    _dump,
-    _job_key,
-)
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import job_key as _job_key
 from ygl_test_subject.services.core_runtime import CoreRuntime
+from ygl_test_subject.services.pump import BackgroundPump
 from ygl_test_subject.services.scheduler import (
     ExecutionClaimProofRegistry,
     RescheduleConfiguration,
@@ -285,9 +284,9 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             scheduler=self.scheduler,
         )
 
-        pump._maintain_caches = AsyncMock()
         pump._pump_collections = CoreRuntime._pump_collections.__get__(pump)
-        pump._dispatch_pages = CoreRuntime._dispatch_pages.__get__(pump)
+        pump._background = BackgroundPump(pump)
+        pump._background.maintain_caches = AsyncMock(return_value=None)
 
         async def finish_after_current_jobs(**_):
             if self.collector.calls == 2:
@@ -520,6 +519,50 @@ class BackgroundSchedulerTests(unittest.IsolatedAsyncioTestCase):
             ),
             0,
         )
+
+    async def test_digest_reuses_only_fixed_schema_and_matches_original_bytes(self):
+        import hashlib
+        import json
+
+        from ygl_test_subject.services import scheduler
+
+        with (
+            patch.object(
+                scheduler,
+                "_background_digest_prefix",
+                wraps=scheduler._background_digest_prefix,
+            ) as prefix,
+            patch.object(
+                self.collector, "normalize", wraps=self.collector.normalize
+            ) as normalize,
+            patch.object(
+                self.repository,
+                "reconcile_background_jobs",
+                wraps=self.repository.reconcile_background_jobs,
+            ) as persist,
+        ):
+            await self.scheduler.reconcile_background_jobs()
+            jobs = persist.await_args.args[0]
+            schedule = self.schedule
+            fields = [
+                schedule.collector_id,
+                schedule.key_version,
+                schedule.source_id,
+                schedule.data_version,
+                scheduler._plain_json(schedule.input_schema),
+                schedule.minimum_interval_seconds,
+                schedule.default_interval_seconds,
+                schedule.interval_config_key,
+                [scheduler._key_token(job.key) for job in jobs],
+            ]
+            expected = hashlib.sha256(
+                json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            self.assertTrue(jobs)
+            self.assertTrue(all(job.declaration_digest == expected for job in jobs))
+            await self.scheduler.reconcile_background_jobs()
+            prefix.assert_called_once()
+            self.assertEqual(normalize.call_count, 2 * len(jobs))
 
     async def test_unchanged_pump_performs_no_write_transactions(self):
         await self.scheduler.run_due_page()

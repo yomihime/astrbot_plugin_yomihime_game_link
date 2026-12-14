@@ -73,7 +73,7 @@ test('static copy reads exact same-origin declared bytes, with a digest check an
   const signal = new AbortController().signal;
   try {
     assert.ok(await assets.moduleCopy(module, signal));
-    assert.equal(requests[0].url, `http://localhost/plugin/view/module-assets/${owner}/${entry}`);
+    assert.equal(requests[0].url, `http://localhost/plugin/view/a/ff14/theme.js`);
     assert.equal(requests[0].options.redirect, 'error');
     content += '\n// mismatched';
     assert.equal(await assets.moduleCopy(module, signal), null);
@@ -152,7 +152,7 @@ test('shell localizes builtin copy in the Host sandbox, reuses it on home, and r
     if (options.mode === 'same-origin' && new URL(url).origin !== window.origin) {
       throw new TypeError('Request blocked from an opaque origin');
     }
-    return new Response(await (url.includes(owner) ? reply.promise : late.promise));
+    return new Response(await (url.endsWith("/a/ff14/theme.js") ? reply.promise : late.promise));
   };
   window.AstrBotPluginView = {
     ready: async () => context,

@@ -39,14 +39,18 @@ if not __package__:  # Also support an unpacked release without installing it.
     __package__ = ROOT.name + ".scripts"
 
 from ..infrastructure.private_storage import instance_identity  # noqa: E402
-from ..infrastructure.sqlite.legacy_observations import (  # noqa: E402
+from ..infrastructure.sqlite.legacy_obs import (  # noqa: E402
     LegacyReferenceError,
     retained_observations,
 )
-from ..infrastructure.sqlite.migrations import Migration, MigrationRunner  # noqa: E402
+from ..infrastructure.sqlite.migrations import (  # noqa: E402
+    DEFAULT_MIGRATIONS,
+    Migration,
+    MigrationRunner,
+)
 
 OBSERVATIONS = "b04_observations"
-MIGRATIONS = ROOT / "infrastructure" / "sqlite" / "migrations"
+MIGRATIONS = DEFAULT_MIGRATIONS
 V012_VERSIONS = tuple(range(0, 251, 10))
 SHARED_RECORD_VERSIONS = V012_VERSIONS + (260, 270)
 SUPPORTED_HISTORIES = (
@@ -57,6 +61,7 @@ SUPPORTED_HISTORIES = (
     SHARED_RECORD_VERSIONS + (280, 290, 300),
     SHARED_RECORD_VERSIONS + (280, 290, 300, 310),
     SHARED_RECORD_VERSIONS + (280, 290, 300, 310, 320, 330),
+    SHARED_RECORD_VERSIONS + (280, 290, 300, 310, 320, 330, 340),
 )
 
 
@@ -93,7 +98,7 @@ def _source_file(data_root):
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise Refused("ordinary_database_required")
     if os.name == "nt":
-        from ..infrastructure.windows.private_storage import current_user_local_app_data
+        from ..infrastructure.windows.private import current_user_local_app_data
 
         # Locate (and exclude) private storage. A read-only plan for a legacy
         # database does not open private keys or need to authorize a key write.
@@ -187,7 +192,7 @@ def _destination(directory):
     _ordinary_path(directory)
     if os.name == "nt":
         from ..infrastructure.windows.managed_key_io import _pin
-        from ..infrastructure.windows.private_storage import create_private_directory
+        from ..infrastructure.windows.private import create_private_directory
 
         if not _present(directory):
             create_private_directory(directory.parent, directory.name)

@@ -16,14 +16,13 @@ from ygl_test_subject.modules.ff14.features.news import (
     article,
     news_document,
 )
+from ygl_test_subject.presentation.ff14_site import detail_json, resolve_resource
 from ygl_test_subject.presentation.official_webpage import (
     OfficialWebpageRenderer,
-    _detail_json,
     installed_browsers,
     normalize_png,
     public_addresses,
     requested_url,
-    resource_allowed,
     without_screenshot_notice,
 )
 from ygl_test_subject.presentation.rendering import (
@@ -55,9 +54,9 @@ class ScreenshotPolicyTests(unittest.TestCase):
     def test_jsonp_keeps_module_article_identity_and_rejects_extra_script(self):
         raw = json.dumps({"Code": "0", "Data": source_row()}).encode()
         url = "https://cqnews.web.sdo.com/api/news/newsDetail?id=395410"
-        self.assertEqual(_detail_json(raw, url), raw)
+        self.assertEqual(detail_json(raw, url), raw)
         wrapped = b"_jsonp_fixture(" + raw + b");"
-        extracted = _detail_json(wrapped, url + "&callback=_jsonp_fixture")
+        extracted = detail_json(wrapped, url + "&callback=_jsonp_fixture")
         self.assertEqual(extracted, raw)
         self.assertTrue(
             NewsCollector.validate_screenshot_detail(
@@ -73,10 +72,10 @@ class ScreenshotPolicyTests(unittest.TestCase):
             ("&callback=_jsonp_fixture", b"alert(1);" + wrapped),
         ):
             with self.subTest(query=query), self.assertRaises(ValueError):
-                _detail_json(content, url + query)
+                detail_json(content, url + query)
         # A nested second call is not one JSON value inside the callback.
         with self.assertRaises(ValueError):
-            _detail_json(
+            detail_json(
                 b"_jsonp_fixture(" + raw + b");alert(1);_jsonp_fixture(" + raw + b");",
                 url + "&callback=_jsonp_fixture",
             )
@@ -118,9 +117,9 @@ class ScreenshotPolicyTests(unittest.TestCase):
             self.assertIsNone(requested_url(changed))
 
     def test_resource_allowlist_rejects_private_and_credential_paths(self):
-        self.assertTrue(resource_allowed("https://ff.web.sdo.com/web8/assetsm/test.js"))
+        self.assertTrue(resolve_resource("https://ff.web.sdo.com/web8/assetsm/test.js"))
         self.assertTrue(
-            resource_allowed("https://cqnews.web.sdo.com/api/news/newsDetail?id=1")
+            resolve_resource("https://cqnews.web.sdo.com/api/news/newsDetail?id=1")
         )
         for url in (
             "file:///etc/passwd",
@@ -133,7 +132,19 @@ class ScreenshotPolicyTests(unittest.TestCase):
             "https://static.web.sdo.com/yxzm/js/ac.js",
             "https://fu2.sdo.com/test.js",
         ):
-            self.assertFalse(resource_allowed(url), url)
+            self.assertFalse(resolve_resource(url), url)
+
+    def test_legacy_article_images_upgrade_only_on_reviewed_hosts(self):
+        self.assertEqual(
+            resolve_resource("http://fu2.sdo.com/news/picture.jpg"),
+            ("https://fu2.sdo.com/news/picture.jpg", False),
+        )
+        self.assertIsNone(resolve_resource("http://ff.web.sdo.com/web8/entry.js"))
+        self.assertIsNone(resolve_resource("http://fu2.sdo.com:80/news/picture.jpg"))
+        self.assertEqual(
+            resolve_resource("https://cqnews.web.sdo.com/api/news/newsDetail?id=1"),
+            ("https://cqnews.web.sdo.com/api/news/newsDetail?id=1", True),
+        )
 
     def test_dns_results_fail_closed_even_if_mixed_with_public(self):
         self.assertEqual(public_addresses([{"host": "8.8.8.8"}]), [{"host": "8.8.8.8"}])

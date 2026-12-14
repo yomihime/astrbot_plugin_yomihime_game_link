@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from math import isfinite
 
+HISTORY_INCOMPLETE = "历史成绩未查全，可能遗漏旧版本记录"
+
 
 class FFLogsPayloadError(ValueError):
     """An FFLogs payload does not match the bounded candidate shape."""

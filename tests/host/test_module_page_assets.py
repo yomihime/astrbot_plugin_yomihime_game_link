@@ -95,7 +95,15 @@ class ModulePageAssetTests(unittest.TestCase):
         prefix = base.rsplit("/", 1)[0] + "/"
         html = assets["pages/00-game-link/index.html"].decode()
         self.assertIn('<template id="module-style-assets"><link ', html)
-        for path in re.findall(r'data-resource="([^"]+)"', html):
+        styles = re.findall(r'data-resource="([^"]+)" href="\./([^"]+)"', html)
+        self.assertEqual(
+            dict(styles),
+            {
+                "module-assets/ff14/ff14/pages/dist/presentation-ff14.css": "a/ff14/theme.css",
+                "module-assets/ff14/ff14/pages/dist/styles.css": "a/ff14/view.css",
+            },
+        )
+        for _, path in styles:
             self.assertIn("pages/00-game-link/" + path, assets)
             self.assertTrue(
                 urlsplit(urljoin("https://host" + base, "./" + path)).path.startswith(
@@ -106,7 +114,7 @@ class ModulePageAssetTests(unittest.TestCase):
         for path in (
             "app.js",
             "module-loader.js",
-            "module-assets/ff14/ff14/pages/dist/entry.js",
+            "a/ff14/entry.js",
         ):
             source = assets.get("pages/00-game-link/" + path)
             if source is None:
@@ -132,7 +140,7 @@ class ModulePageAssetTests(unittest.TestCase):
             {
                 "runtime.js",
                 "module-loader.js",
-                "module-assets/ff14/ff14/pages/dist/entry.js",
+                "a/ff14/entry.js",
             }
             <= observed
         )

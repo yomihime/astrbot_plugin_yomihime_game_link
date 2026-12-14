@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from ...infrastructure.legacy_resources import migrate_legacy_resources
-from ...infrastructure.sqlite.legacy_observations import prune_legacy_observations
+from ...infrastructure.sqlite.legacy_obs import prune_legacy_observations
 from ...services.nightly_gc import maintenance_error
 
 log = logging.getLogger(__name__)

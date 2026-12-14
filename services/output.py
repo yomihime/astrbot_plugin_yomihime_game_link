@@ -55,6 +55,7 @@ from ..infrastructure.sync_diagnostics import measure_stage
 from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.cards import DenseCollage, WeightedCollage
 from ..yomihime_game_link_sdk.contexts import (
+    InvocationConversationKind,
     InvocationOrigin,
     InvocationSubscriptionScope,
     InvocationView,
@@ -156,6 +157,7 @@ class LifecycleApprovedSendScheduler(ApprovedSendScheduler):
 
 class OutputStatus(StrEnum):
     SENT = "sent"
+    NO_OUTPUT = "no_output"
     FAILED = "failed"
     UNKNOWN = "unknown"
     TOOL_RESULT = "tool_result"
@@ -306,6 +308,17 @@ class OutputService:
                 self._admission.check(lease)
         except Exception:
             return _failure("invocation_unavailable")
+
+        candidate = request.result if isinstance(request, CommandOutput) else request
+        if (
+            isinstance(candidate, CapabilityResult)
+            and candidate.status is ResultStatus.HANDLED_NO_OUTPUT
+            and (
+                trusted.parent_id is not None
+                or trusted.origin is not InvocationOrigin.COMMAND
+            )
+        ):
+            return _failure("origin_mismatch")
 
         # A nested capability contributes data to its parent. It never owns a
         # host conversation send or a subscription scheduling action.
@@ -565,12 +578,35 @@ class OutputService:
             if entry.users == 0 and self._locks.get(invocation_id) is entry:
                 del self._locks[invocation_id]
 
+    async def send_prompt(
+        self, invocation: InvocationView, result: CapabilityResult, index: int
+    ) -> OutputResult:
+        """Use the command send gate with a distinct, host-issued round claim."""
+        trusted = self._issuer.require(invocation)
+        self._admission.check(self._root_lease(trusted))
+        capability = self._require_current_module(trusted)
+        if (
+            trusted.origin is not InvocationOrigin.COMMAND
+            or trusted.parent_id is not None
+            or trusted.grant_id is not None
+            or trusted.conversation_kind is not InvocationConversationKind.DIRECT
+            or not trusted.bot_self_id
+            or capability is None
+            or capability.privacy_floor is not PrivacyFloor.OWNER
+            or result.privacy is not Privacy.PRIVATE
+            or result.status is not ResultStatus.SUCCESS
+            or type(index) is not int
+            or not 1 <= index <= 8
+        ):
+            return _failure("invocation_unavailable")
+        return await self._command(trusted, CommandOutput(result), prompt_index=index)
+
     async def _command(
-        self, invocation: InvocationView, request: CommandOutput
+        self, invocation: InvocationView, request: CommandOutput, *, prompt_index=None
     ) -> OutputResult:
         image = {}
         try:
-            return await self._command_output(invocation, request, image)
+            return await self._command_output(invocation, request, image, prompt_index)
         finally:
             context = image.get("context")
             if context is not None:
@@ -578,7 +614,9 @@ class OutputService:
             if image.get("collage") and not image.get("transferred"):
                 self._release_collage_image(image)
 
-    async def _command_output(self, invocation, request, image) -> OutputResult:
+    async def _command_output(
+        self, invocation, request, image, prompt_index
+    ) -> OutputResult:
         validate_contract(invocation)
         async with self._serialized_invocation(invocation.invocation_id):
             result = request.result
@@ -607,6 +645,8 @@ class OutputService:
                 )
                 await self._check_result_authority(invocation, capability, result)
                 target = await self._target(invocation, result.privacy)
+                if result.status is ResultStatus.HANDLED_NO_OUTPUT:
+                    return await self._no_output(invocation, result, target)
                 if result.analysis_request is not None:
 
                     async def analysis_current():
@@ -636,6 +676,8 @@ class OutputService:
                             image.clear()
                 self._admission.check(self._root_lease(invocation))
             except _OutputFailure as exc:
+                if prompt_index is not None:
+                    return _failure(exc.code)
                 return await self._controlled(
                     invocation,
                     result.result_id,
@@ -643,6 +685,8 @@ class OutputService:
                     exc.code,
                 )
             except Exception:
+                if prompt_index is not None:
+                    return _failure("output_unavailable")
                 return await self._controlled(
                     invocation,
                     result.result_id,
@@ -668,7 +712,9 @@ class OutputService:
                 }
             )
             try:
-                claim = await self._claim(invocation, result.result_id, fingerprint)
+                claim = await self._claim(
+                    invocation, result.result_id, fingerprint, prompt_index=prompt_index
+                )
             except _OutputInProgress:
                 return OutputResult(OutputStatus.IN_PROGRESS, result=request)
             except _OutputFailure as exc:
@@ -952,6 +998,55 @@ class OutputService:
                     error_code="host_send_timeout",
                 )
 
+    async def _no_output(self, invocation, result, target) -> OutputResult:
+        try:
+            claim = await self._claim(
+                invocation,
+                result.result_id,
+                _fingerprint({"result": result, "target": target}),
+            )
+        except _OutputInProgress:
+            return OutputResult(OutputStatus.IN_PROGRESS)
+        except _OutputFailure as exc:
+            return _failure(exc.code)
+
+        async def current():
+            await self._validate_command_current(invocation, result, target)
+            self._admission.check(self._root_lease(invocation))
+
+        try:
+            await current()
+        except (_OutputFailure, AdmissionError) as exc:
+            code = (
+                exc.code
+                if isinstance(exc, _OutputFailure)
+                else "invocation_unavailable"
+            )
+            if claim.state is RootOutputState.CLAIMED:
+                return await self._complete_controlled_claim(claim, code)
+            return _failure(code)
+        replay = self._replay(claim, None)
+        if replay is not None:
+            return replay
+        try:
+            completed = await self._root_outputs.complete(
+                claim,
+                None,
+                outcome=RootOutputOutcome.NO_OUTPUT,
+                completed_at=self._utc_now(),
+            )
+        except Exception:
+            return _failure("output_finish_unavailable")
+        if completed is None:
+            return OutputResult(OutputStatus.IN_PROGRESS)
+        try:
+            await current()
+        except _OutputFailure as exc:
+            return _failure(exc.code)
+        except AdmissionError:
+            return _failure("invocation_unavailable")
+        return OutputResult(OutputStatus.NO_OUTPUT)
+
     async def _validate_command_current(
         self,
         invocation: InvocationView,
@@ -1004,7 +1099,7 @@ class OutputService:
         now = self._utc_now()
         try:
             current = await self._root_outputs.claim(
-                invocation.invocation_id,
+                original.root_invocation_id,
                 output_identity,
                 fingerprint,
                 original.owner_token,
@@ -1952,14 +2047,21 @@ class OutputService:
         return record
 
     async def _claim(
-        self, invocation: InvocationView, output_identity: str, fingerprint: str
+        self,
+        invocation: InvocationView,
+        output_identity: str,
+        fingerprint: str,
+        *,
+        prompt_index: int | None = None,
     ) -> RootOutputClaim:
         validate_contract(invocation)
         now = self._utc_now()
         owner_token = uuid4().hex
         try:
             claim = await self._root_outputs.claim(
-                invocation.invocation_id,
+                invocation.invocation_id
+                if prompt_index is None
+                else f"prompt:{invocation.invocation_id}:{prompt_index}",
                 output_identity,
                 fingerprint,
                 owner_token,
@@ -2000,6 +2102,8 @@ class OutputService:
             return OutputResult(status, result=request, receipt=claim.receipt)
         if claim.outcome is RootOutputOutcome.TOOL_RETURNED:
             return OutputResult(OutputStatus.TOOL_RESULT, result=request)
+        if claim.outcome is RootOutputOutcome.NO_OUTPUT:
+            return OutputResult(OutputStatus.NO_OUTPUT)
         if claim.outcome is RootOutputOutcome.SUBSCRIPTION_ENQUEUED:
             return OutputResult(OutputStatus.SUBSCRIPTION_ENQUEUED, result=request)
         return _failure(claim.error_code or "output_failed")

@@ -696,7 +696,7 @@ class MarketHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_public_market_and_candidate_projection_is_closed_and_typed(self):
-        from ygl_test_subject.modules.ff14.features.public_projection import (
+        from ygl_test_subject.modules.ff14.features.projection import (
             validate_public_market_facts as _market_facts,
         )
 

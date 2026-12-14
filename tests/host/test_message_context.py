@@ -526,11 +526,13 @@ class ControlledMessageTests(unittest.IsolatedAsyncioTestCase):
             admission=runtime.lifecycle.admission,
             lifecycle=runtime.lifecycle,
         )
-        from ygl_test_subject.infrastructure.sqlite.repositories_output import (
+        from ygl_test_subject.infrastructure.sqlite.delivery import (
+            SQLiteDeliveryRepository,
+        )
+        from ygl_test_subject.infrastructure.sqlite.output import (
             SQLiteRootOutputRepository,
         )
-        from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-            SQLiteDeliveryRepository,
+        from ygl_test_subject.infrastructure.sqlite.subscriptions import (
             SQLiteSubscriptionStore,
         )
 

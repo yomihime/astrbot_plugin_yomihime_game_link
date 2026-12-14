@@ -10,6 +10,7 @@ from .display import DisplayDocument, Privacy, TimeValue
 
 
 class ResultStatus(str, Enum):
+    HANDLED_NO_OUTPUT = "handled_no_output"
     SUCCESS = "success"
     PARTIAL_SUCCESS = "partial_success"
     NEEDS_SELECTION = "needs_selection"

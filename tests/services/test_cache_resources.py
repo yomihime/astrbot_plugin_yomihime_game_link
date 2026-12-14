@@ -25,13 +25,13 @@ from ygl_test_subject.core.lifecycle import LifecycleController
 from ygl_test_subject.core.ports import ExecutionLease, RevisionConflict
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.files import LocalSafeFileStore
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_auth import SQLiteGrantStore
-from ygl_test_subject.infrastructure.sqlite.repositories_cache_resources import (
+from ygl_test_subject.infrastructure.sqlite.assets import (
     SQLiteCacheRepository,
     SQLiteResourceRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_identity import (
+from ygl_test_subject.infrastructure.sqlite.auth import SQLiteGrantStore
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.identity import (
     SQLiteIdentityRepository,
 )
 from ygl_test_subject.infrastructure.sync_diagnostics import (

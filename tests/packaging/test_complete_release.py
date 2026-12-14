@@ -44,7 +44,7 @@ class CompleteReleaseTests(unittest.TestCase):
                     "control_protocol": {"name": "ygl.control", "major": 1},
                 }
             ).encode(),
-            "infrastructure/sqlite/migrations/0000.sql": b"CREATE TABLE sample(id);",
+            "sql/0000.sql": b"CREATE TABLE sample(id);",
         }
         self.source_temp = tempfile.TemporaryDirectory(prefix="ygl-release-source-")
         self.addCleanup(self.source_temp.cleanup)
@@ -318,10 +318,14 @@ class CompleteReleaseTests(unittest.TestCase):
             "bootstrap/loader.py",
             "yomihime_game_link_sdk/declarations.py",
             "yomihime_game_link_sdk/py.typed",
-            "infrastructure/sqlite/migrations/0000_schema_migrations.sql",
+            "sql/0000_schema_migrations.sql",
             "_conf_schema.json",
         ):
             self.assertIn(name, files)
+        # Keep space for Launcher instance roots and interpreter cache suffixes.
+        for name in files:
+            units = len(name.encode("utf-16-le")) // 2
+            self.assertLessEqual(units, 40 if name.endswith(".py") else 55, name)
         self.assertFalse(any("steam_dlc" in name for name in files))
         self.assertFalse(
             any(Path(name).suffix in (".ttf", ".otf", ".pem", ".key") for name in files)

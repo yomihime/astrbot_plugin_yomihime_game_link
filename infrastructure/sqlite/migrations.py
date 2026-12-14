@@ -91,8 +91,24 @@ class Migration:
         )
 
 
+SQL_DIR = "sql"
+DEFAULT_MIGRATIONS = Path(__file__).resolve().parents[2] / SQL_DIR
+_LEGACY_PREFIX = "infrastructure/sqlite/migrations/"
+
+
 def installed_migrations(release):
-    prefix = "infrastructure/sqlite/migrations/"
+    """Select one inventory layout. A newer loader can also read an older bundle."""
+    prefixes = {
+        prefix
+        for prefix in (SQL_DIR + "/", _LEGACY_PREFIX)
+        if any(
+            name.startswith(prefix) and name.endswith(".sql")
+            for name in release.inventory
+        )
+    }
+    if len(prefixes) != 1:
+        raise MigrationDiscoveryError("expected one SQL migration directory")
+    prefix = prefixes.pop()
     return tuple(
         Migration.from_bytes(release.resource_root / name, release.read_resource(name))
         for name in release.inventory
@@ -206,6 +222,8 @@ class MigrationRunner:
                     raise MigrationError(
                         "schema migration metadata is unavailable"
                     ) from exc
+            # Track the verified version after any in-transaction relocation.
+            applied_versions: set[int] = set()
             for applied in applied_rows:
                 expected = discovered.get(int(applied[0]))
                 relocated = _PLAYER_DRAFT_VERSIONS.get((applied[0], applied[1]))
@@ -220,29 +238,15 @@ class MigrationRunner:
                         "UPDATE schema_migrations SET version = ? WHERE version = ?",
                         (relocated, applied[0]),
                     )
+                    applied_versions.add(relocated)
                     continue
                 if expected is None:
                     raise MigrationChecksumError("applied migration is missing")
                 if (applied[1], applied[2]) != expected:
                     raise MigrationChecksumError("applied migration checksum mismatch")
+                applied_versions.add(int(applied[0]))
             for migration in self._migrations:
-                try:
-                    applied = connection.execute(
-                        "SELECT checksum, name FROM schema_migrations WHERE version = ?",
-                        (migration.version,),
-                    ).fetchone()
-                except sqlite3.OperationalError as exc:
-                    if migration.version == 0 and "no such table" in str(exc).lower():
-                        applied = None
-                    else:
-                        raise MigrationError(
-                            "schema migration metadata is unavailable"
-                        ) from exc
-                if applied is not None:
-                    if applied[0] != migration.checksum or applied[1] != migration.name:
-                        raise MigrationChecksumError(
-                            "applied migration checksum mismatch"
-                        )
+                if migration.version in applied_versions:
                     continue
                 for statement in _statements(migration.sql):
                     connection.execute(statement)

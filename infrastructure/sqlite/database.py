@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from ...core.ports import RevisionConflict, UniqueConstraintViolation
-from .migrations import MigrationRunner
+from .migrations import DEFAULT_MIGRATIONS, MigrationRunner
 
 SQLITE_HEADER = b"SQLite format 3\x00"
 
@@ -92,7 +92,7 @@ class SQLiteDatabase:
         self.migrations_dir = (
             Path(migrations_dir).expanduser()
             if migrations_dir is not None
-            else Path(__file__).with_name("migrations")
+            else DEFAULT_MIGRATIONS
         )
         self.timeout = float(timeout)
         self.busy_timeout_ms = busy_timeout_ms

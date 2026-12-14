@@ -22,7 +22,7 @@ from ..core.contracts.administration import (
 )
 from ..core.contracts.validation_boundary import validate_contract
 from ..core.ports import AdmissionPort
-from ..infrastructure.sqlite.repositories_admin_credentials import (
+from ..infrastructure.sqlite.admin_creds import (
     AdminCredentialState,
     AdminCredentialStatus,
     SQLiteAdminCredentialRepository,
@@ -327,7 +327,7 @@ class AdminAuthorizationService:
         before reading or mutating protected state. It intentionally accepts
         the existing unit-of-work boundary instead of opening a second one.
         """
-        from ..infrastructure.sqlite.repositories_admin_credentials import (
+        from ..infrastructure.sqlite.admin_creds import (
             assert_generation_current,
         )
 

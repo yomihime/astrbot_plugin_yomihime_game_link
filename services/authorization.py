@@ -1052,7 +1052,16 @@ class AuthorizationService:
             raise AuthorizationPermissionError() from None
 
     async def exchange_player_reference(
-        self, invocation, source_id, *, account_id, kind, input_sha256, fields=False
+        self,
+        invocation,
+        source_id,
+        *,
+        account_id,
+        kind,
+        input_sha256,
+        fields=False,
+        device=False,
+        profile_id=None,
     ):
         from .player_live_exchange import exchange
 
@@ -1064,6 +1073,8 @@ class AuthorizationService:
             kind=kind,
             input_sha256=input_sha256,
             fields=fields,
+            device=device,
+            profile_id=profile_id,
         )
 
     def player_query_for_grant(self, policy, grant, token, **target):

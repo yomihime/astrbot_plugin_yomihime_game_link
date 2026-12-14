@@ -9,13 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from ygl_test_subject.core.contracts.subscriptions import validate_evaluation_decision
-from ygl_test_subject.infrastructure.sqlite import collection_snapshots
+from ygl_test_subject.infrastructure.sqlite import snapshots as collection_snapshots
 from ygl_test_subject.infrastructure.sqlite.migrations import MigrationRunner
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    _dump,
-    _load,
-    _put_job,
-)
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
+from ygl_test_subject.infrastructure.sqlite.sub_rows import put_job as _put_job
 from ygl_test_subject.modules.ff14.features.news import (
     RECENT_DETAILS,
     NewsCollector,
@@ -131,8 +129,7 @@ class CompactNewsTests(unittest.IsolatedAsyncioTestCase):
         db.row_factory = sqlite3.Row
         MigrationRunner(
             db,
-            directory=Path(__file__).resolve().parents[3]
-            / "infrastructure/sqlite/migrations",
+            directory=Path(__file__).resolve().parents[3] / "sql",
         ).apply()
         job = _put_job(db, KEY)
         collection_snapshots.save_snapshot(db, current, job, _dump)

@@ -50,6 +50,47 @@ class LiveIssuer:
                 "parent",
             }
             schema = policy.delivery.exchange_fields
+            projection = (
+                policy.delivery.exchange_profile if "profile_id" in body else None
+            )
+            if projection:
+                if (
+                    projection.name != body["profile_id"]
+                    or body.get("kind") != "session"
+                    or "profile_consent" not in grant
+                ):
+                    raise web.HTTPForbidden()
+                keys.add("profile_id")
+                schema = projection.fields
+            device = policy.delivery.device_enrollment and body.get("kind") in (
+                "device_register",
+                "device_login",
+                "device_save",
+                "device_initialize",
+            )
+            permitted = grant["exchange_inputs"].get(
+                "cookie" if device else body["kind"], []
+            )
+            if projection:
+                permitted = grant["profile_consent"]["inputs"]
+            if device and "device_profile" in grant:
+                profile = grant["device_profile"]
+                value = (
+                    "device-profile-v1:"
+                    + profile["session_sha256"]
+                    + ":"
+                    + profile["profile_sha256"]
+                )
+                permitted = [sha256(value.encode("ascii")).hexdigest()]
+                if profile["fingerprint_sha256"] and body["kind"] == "device_register":
+                    raise web.HTTPForbidden()
+            standalone = policy.delivery.role_exchange == "device_initialize"
+            if standalone:
+                if body.get("kind") != "device_initialize":
+                    raise web.HTTPForbidden()
+                permitted = [grant["device_input_sha256"]]
+            elif body.get("kind") == "device_initialize":
+                permitted = [grant["device_profile"]["initialize_sha256"]]
             typed = schema is not None and schema.kind == body.get("kind")
             if typed:
                 keys |= {"territory", "result_format"}
@@ -60,7 +101,8 @@ class LiveIssuer:
                 or typed
                 and (
                     body["territory"] != schema.territory
-                    or body["result_format"] != "fields-v1"
+                    or body["result_format"]
+                    != ("profile-v1" if projection else "fields-v1")
                 )
                 or action not in ("exchange", "status")
                 or grant["sub"] != body["account"]
@@ -69,8 +111,9 @@ class LiveIssuer:
                 or body["source"] != policy.source_id
                 or body["capability"] != policy.capability_id
                 or body["purpose"] != grant["scope"]
-                or body["kind"] not in ("cookie", "session")
-                or body["input_sha256"] not in grant["exchange_inputs"][body["kind"]]
+                or not (device or standalone)
+                and body["kind"] not in ("cookie", "session")
+                or body["input_sha256"] not in permitted
                 or sha256(token.encode("ascii")).hexdigest() != body["parent"]
             ):
                 raise web.HTTPForbidden()
@@ -113,6 +156,8 @@ class LiveIssuer:
                     if typed
                     else {"reference": reference}
                 )
+                if projection:
+                    details["profile_id"] = body["profile_id"]
                 fresh = dict(
                     grant,
                     exchange_inputs=inputs,
@@ -124,6 +169,22 @@ class LiveIssuer:
                         **details,
                     },
                 )
+                if standalone:
+                    result = fresh["exchange_result"]
+                    result["metadata"] = result.pop("reference")
+                elif device:
+                    previous = grant["exchange_result"]
+                    details = fresh["exchange_result"]
+                    del details["code"]
+                    details.update(
+                        reference=previous["reference"],
+                        metadata=reference,
+                        codes=[*previous.get("codes", []), code],
+                    )
+                    if body["kind"] == "device_initialize":
+                        details.update(
+                            metadata=previous["metadata"], initialization=reference
+                        )
                 if self.receipt_mutator:
                     self.receipt_mutator(fresh)
                 receipt = jwt.encode(fresh, peer.key, algorithm="EdDSA")

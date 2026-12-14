@@ -16,6 +16,7 @@ from ..core.contracts.validation_boundary import validate_contract
 from ..core.ports import FileStage
 from ..services.managed_resources import drain_on_cancel
 from ..services.runtime_effect_gate import check_current_effect
+from ..utils.paths import utf16_units
 from ..yomihime_game_link_sdk.storage import OwnerScope, ResourceMetadata
 from .resource_layout import checked_relative, relative_name
 
@@ -237,7 +238,7 @@ class LocalSafeFileStore:
 
     @staticmethod
     def _check_write_path(path: Path) -> None:
-        if os.name == "nt" and len(str(path).encode("utf-16-le")) // 2 > 240:
+        if os.name == "nt" and utf16_units(str(path)) > 240:
             raise OSError("resource cache path exceeds the Windows path budget")
 
     def _temp(self, operation_id: str, asset_id: str, scope: OwnerScope) -> Path:

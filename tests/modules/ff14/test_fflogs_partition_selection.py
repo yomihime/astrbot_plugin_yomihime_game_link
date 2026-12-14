@@ -259,7 +259,7 @@ class PartitionCacheTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         with patch(
-            "ygl_test_subject.modules.ff14.features.fflogs_history_cache.POLICY",
+            "ygl_test_subject.modules.ff14.features.fflogs_cache.POLICY",
             "explicit-standard-history-pack-v2",
         ):
             await self.run_history()

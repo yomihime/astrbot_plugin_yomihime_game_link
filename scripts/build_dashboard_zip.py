@@ -17,9 +17,19 @@ from io import BytesIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Same physical names as Vite. Logical resource keys are part of the module API.
+_ASSET_PATHS = json.loads(
+    (ROOT / "pages/frontend/src/asset-paths.json").read_text(encoding="utf8")
+)
+
+
+def _asset_path(key: str) -> str:
+    return _ASSET_PATHS.get(key, key)
+
+
 ARCHIVE = ROOT / "dist" / "astrbot_plugin_yomihime_game_link-local.zip"
 EXPECTED_WHEEL_SHA256 = (
-    "cda3ea947ffc36c17aa137f1ad65b4039a8d48c0d996d5358c00c43ffb68a999"
+    "e6a8f1ffa5cd483ac4374cacbd6ba9946f50932c9046617749c5c20a86f342ef"
 )
 EXPECTED_WHEEL_ENTRIES = {
     "yomihime_game_link_sdk/jobs.py",
@@ -35,17 +45,17 @@ EXPECTED_WHEEL_ENTRIES = {
     "yomihime_game_link_sdk/version.py",
     "yomihime_game_link_sdk/results.py",
     "yomihime_game_link_sdk/_examples/empty_module/README.md",
-    "yomihime_game_link_sdk-0.1.0a25.dev55.dist-info/licenses/SDK-LICENSE",
-    "yomihime_game_link_sdk-0.1.0a25.dev55.dist-info/METADATA",
+    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/licenses/SDK-LICENSE",
+    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/METADATA",
     "yomihime_game_link_sdk/_examples/empty_module/module.py",
     "yomihime_game_link_sdk/storage.py",
-    "yomihime_game_link_sdk-0.1.0a25.dev55.dist-info/top_level.txt",
+    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/top_level.txt",
     "yomihime_game_link_sdk/subscriptions.py",
     "yomihime_game_link_sdk/contexts.py",
-    "yomihime_game_link_sdk-0.1.0a25.dev55.dist-info/WHEEL",
+    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/WHEEL",
     "yomihime_game_link_sdk/py.typed",
     "yomihime_game_link_sdk/__init__.py",
-    "yomihime_game_link_sdk-0.1.0a25.dev55.dist-info/RECORD",
+    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/RECORD",
     "yomihime_game_link_sdk/_examples/empty_module/manifest.json",
 }
 PACKAGE_ENTRY_NAMES = {
@@ -54,7 +64,6 @@ PACKAGE_ENTRY_NAMES = {
     if name.startswith("yomihime_game_link_sdk/")
 }
 ROOT_FILES = (
-    "modules/snapshot_formats.py",
     "main.py",
     "_conf_schema.json",
     "__init__.py",
@@ -89,12 +98,13 @@ SHELL_FILES = (
     "runtime.js",
     "styles.css",
     "THIRD_PARTY_NOTICES.txt",
-    "licenses/@css-render_plugin-bem.txt",
-    "licenses/@css-render_vue3-ssr.txt",
+    "licenses/css-bem.txt",
+    "licenses/css-ssr.txt",
     "licenses/@emotion_hash.txt",
-    "licenses/@juggle_resize-observer.txt",
+    "licenses/@noble_hashes.txt",
+    "licenses/juggle-resize.txt",
     "licenses/@vue_reactivity.txt",
-    "licenses/@vue_runtime-core.txt",
+    "licenses/vue-runtime-core.txt",
     "licenses/@vue_runtime-dom.txt",
     "licenses/@vue_shared.txt",
     "licenses/css-render.txt",
@@ -121,26 +131,31 @@ REVIEWED_BUNDLE_SOURCES = {
             "config.py",
             "features/__init__.py",
             "features/calendar.py",
-            "features/calendar_diagnostics.py",
-            "features/calendar_evaluator.py",
-            "features/calendar_ics.py",
-            "features/calendar_models.py",
-            "features/calendar_snapshots.py",
-            "features/calendar_subscriptions.py",
+            "features/cal_diag.py",
+            "features/cal_eval.py",
+            "features/cal_ics.py",
+            "features/cal_models.py",
+            "features/cal_snapshots.py",
+            "features/cal_subs.py",
             "features/chat_context.py",
-            "features/diagnostic_declarations.py",
+            "features/diag_schema.py",
             "features/duty_order.py",
+            "result.py",
             "features/fflogs.py",
+            "features/fflogs_fetch.py",
+            "features/fflogs_plan.py",
+            "features/fflogs_pick.py",
+            "features/fflogs_rows.py",
             "features/fflogs_cards.py",
             "features/fflogs_catalog.py",
             "features/fflogs_chat.py",
             "features/fflogs_evidence.py",
             "features/fflogs_failures.py",
-            "features/fflogs_history_cache.py",
-            "features/fflogs_kill_counts.py",
+            "features/fflogs_cache.py",
+            "features/fflogs_kills.py",
             "features/fflogs_jobs.py",
             "features/fflogs_models.py",
-            "features/fflogs_scope_contract.py",
+            "features/fflogs_scope.py",
             "features/fflogs_server.py",
             "features/item_cards.py",
             "features/item_chat.py",
@@ -151,12 +166,12 @@ REVIEWED_BUNDLE_SOURCES = {
             "features/market_cards.py",
             "features/market_handler.py",
             "features/market_models.py",
-            "features/market_scope_chat.py",
+            "features/market_scope.py",
             "features/market_sources.py",
             "features/news.py",
-            "features/public_projection.py",
-            "features/server_directory.py",
-            "features/source_diagnostics.py",
+            "features/projection.py",
+            "features/worlds.py",
+            "features/source_diag.py",
             "features/status_cards.py",
             "models.py",
             "module.py",
@@ -177,6 +192,8 @@ FF14_BUNDLE_REQUIRED_FILES = set(REVIEWED_BUNDLE_SOURCES[("modules", "ff14")]) |
     "README.md",
 }
 RUNTIME_DIRS = (
+    "sql",
+    "utils",
     "bootstrap",
     "yomihime_game_link_sdk",
     "adapters",
@@ -466,12 +483,12 @@ def validate_wheel(path: Path) -> dict[str, bytes]:
                 "SDK wheel entry manifest differs from the reviewed artifact"
             )
         metadata_lines = set(
-            wheel.read("yomihime_game_link_sdk-0.1.0a25.dev55.dist-info/METADATA")
+            wheel.read("yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/METADATA")
             .decode("utf-8")
             .splitlines()
         )
         if (
-            not {"Name: yomihime-game-link-sdk", "Version: 0.1.0a25.dev55"}
+            not {"Name: yomihime-game-link-sdk", "Version: 0.1.0a25.dev60"}
             <= metadata_lines
         ):
             raise ValueError("SDK wheel distribution metadata is unsupported")
@@ -627,7 +644,7 @@ def _projected_page_assets(
             )
         projected = project_path(entry)
         presentation_branches.append(
-            f"case {json.dumps(projected)}: return import({json.dumps('./' + projected)});"
+            f"case {json.dumps(projected)}: return import({json.dumps('./' + _asset_path(projected))});"
         )
         if css in declared:
             styles.add(project_path(css))
@@ -641,13 +658,13 @@ def _projected_page_assets(
         for module in manifest.modules:
             owner = manifest.global_module_id(module.module_id)
             for resource in module.resources:
-                payload[f"{prefix}module-assets/{owner}/{resource.path}"] = resources[
-                    resource.path
-                ]
+                payload[
+                    prefix + _asset_path(f"module-assets/{owner}/{resource.path}")
+                ] = resources[resource.path]
             for page in module.pages:
                 entry = f"module-assets/{owner}/{page.entry}"
                 branches.append(
-                    f"case {json.dumps(entry)}: return import({json.dumps('./' + entry)});"
+                    f"case {json.dumps(entry)}: return import({json.dumps('./' + _asset_path(entry))});"
                 )
                 styles.update(f"module-assets/{owner}/{style}" for style in page.styles)
             project_presentation(module, lambda path: f"module-assets/{owner}/{path}")
@@ -668,7 +685,7 @@ def _projected_page_assets(
             for page in module.pages:
                 entry = projection_module.projected_path(owner, digest, page.entry)
                 branches.append(
-                    f"case {json.dumps(entry)}: return import({json.dumps('./' + entry)});"
+                    f"case {json.dumps(entry)}: return import({json.dumps('./' + _asset_path(entry))});"
                 )
                 styles.update(
                     projection_module.projected_path(owner, digest, path)
@@ -765,7 +782,7 @@ def _projected_page_assets(
             "Page index must declare one inert module style template and exact page identity"
         )
     links = "".join(
-        f'<link rel="stylesheet" data-resource="{html.escape(path, quote=True)}" href="./{html.escape(path, quote=True)}">'
+        f'<link rel="stylesheet" data-resource="{html.escape(path, quote=True)}" href="./{html.escape(_asset_path(path), quote=True)}">'
         for path in sorted(styles)
     )
     payload[prefix + "index.html"] = marker.sub(

@@ -16,11 +16,11 @@ from ygl_test_subject.core.contracts.administration import (
     AdminOperation,
 )
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     SQLiteAdminCredentialRepository,
     assert_generation_current,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.admin_authorization import (
     AdminAuthorizationService,
     _digest,

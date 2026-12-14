@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import struct
 import tempfile
@@ -104,6 +105,16 @@ def consumer_registry():
 
 
 class ManagedResourceConsumerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_registration_hashes_immutable_content_once(self):
+        _, bound = await self.bound()
+        data = png(87)
+        with patch("ygl_test_subject.services.managed_resources.hashlib") as hashes:
+            hashes.sha256.side_effect = hashlib.sha256
+            await bound.resources.store(
+                "image/png", data, visibility=CacheVisibility.PUBLIC
+            )
+            hashes.sha256.assert_called_once_with(data)
+
     async def test_catalog_labels_and_private_outputs_follow_the_bound_module(self):
         _, bound = await self.bound()
         files = self.runtime.repositories.resources.file_store

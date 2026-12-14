@@ -48,7 +48,7 @@ Host 适配器选用已配置模型，以新临时 session、空历史、无工�
 
 ## 实现与行为参考
 
-主要入口为 [SDK 订阅类型](../yomihime_game_link_sdk/subscriptions.py)、[订阅服务](../services/subscriptions.py)、[调度器](../services/scheduler.py)、[投递服务](../services/delivery.py)、[SQLite 持久实现](../infrastructure/sqlite/repositories_subscriptions.py)及 [Host 短评适配器](../adapters/astrbot/subscription_commentary.py)。
+主要入口为 [SDK 订阅类型](../yomihime_game_link_sdk/subscriptions.py)、[订阅服务](../services/subscriptions.py)、[调度器](../services/scheduler.py)、[投递服务](../services/delivery.py)、[SQLite 持久实现](../infrastructure/sqlite/subscriptions.py)及 [Host 短评适配器](../adapters/astrbot/commentary.py)。
 
 | 固定参考版本与路径 | 采用方式 | Core 落点 |
 | --- | --- | --- |

@@ -33,8 +33,8 @@ from ..core.ports import (
     SecretTransition,
 )
 from ..yomihime_game_link_sdk.storage import SecretRef
+from .sqlite.auth import _database, _ref
 from .sqlite.database import SQLiteDatabase, SQLiteUnitOfWork
-from .sqlite.repositories_auth import _database, _ref
 
 
 class SecretCodec(Protocol):

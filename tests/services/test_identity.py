@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ygl_test_subject.core.contracts.services import Principal
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_identity import (
+from ygl_test_subject.infrastructure.sqlite.identity import (
     SQLiteIdentityRepository,
 )
 from ygl_test_subject.services.identity import TrustedIngressPrincipalProvisioner

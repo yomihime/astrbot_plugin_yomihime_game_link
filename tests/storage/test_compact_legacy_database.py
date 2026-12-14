@@ -10,10 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ygl_test_subject.core.contracts.subscriptions import ObservationCursor
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    _dump,
-    _load,
-)
+from ygl_test_subject.infrastructure.sqlite.sub_rows import dump_row as _dump
+from ygl_test_subject.infrastructure.sqlite.sub_rows import load_row as _load
 from ygl_test_subject.scripts import compact_legacy_database as compact
 
 from yomihime_game_link_sdk.storage import OwnerScope
@@ -145,7 +143,7 @@ class CompactLegacyDatabaseTests(unittest.TestCase):
 
     def test_online_cleanup_resumes_and_preserves_each_legacy_reference(self):
         from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-        from ygl_test_subject.infrastructure.sqlite.legacy_observations import (
+        from ygl_test_subject.infrastructure.sqlite.legacy_obs import (
             prune_legacy_observations,
         )
 
@@ -303,7 +301,7 @@ class CompactLegacyDatabaseTests(unittest.TestCase):
             self.assertEqual(compact._known_schema(db), schema)
             self.assertEqual(
                 db.execute("SELECT max(version) FROM schema_migrations").fetchone(),
-                (330,),
+                (340,),
             )
             self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone(), (2,))
             self.assertEqual(
@@ -393,7 +391,7 @@ class CompactLegacyDatabaseTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows known-folder layout")
     def test_windows_legacy_plan_accepts_empty_scaffolding_but_rejects_selectors(self):
-        from ygl_test_subject.infrastructure.windows import private_storage
+        from ygl_test_subject.infrastructure.windows import private as private_storage
 
         local = self.root / "profile"
         instance = (

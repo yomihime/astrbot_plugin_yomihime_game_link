@@ -11,7 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from ..extensions.hot_update_protocol import HOST_RELEASE_SCHEMA, parse_release
-from ..infrastructure.sqlite.repositories_extension_policy import (
+from ..infrastructure.sqlite.ext_policy import (
     PolicyError,
     _identity,
     _projection,

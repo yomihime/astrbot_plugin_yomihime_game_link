@@ -3,6 +3,7 @@
 import asyncio
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from ygl_test_subject.bootstrap.coordinator import get_coordinator
 from ygl_test_subject.services.runtime_effect_gate import (
@@ -57,6 +58,28 @@ class EffectFencingTests(unittest.IsolatedAsyncioTestCase):
             authority_check=lambda: None,
             policy_assert=lambda unit: None,
         )
+
+    async def test_admission_checks_once_per_stage_with_new_and_retained_kernel(self):
+        gate = self.package("a")
+        for legacy in (False, True):
+            policy = gate.authority_check = Mock(return_value=True)
+            installed = gate.installation_guard = Mock(return_value=True)
+            advance = None if legacy else self.kernel.advance_effect_ticket
+            with (
+                self.subTest(legacy=legacy),
+                patch.object(self.kernel, "advance_effect_ticket", advance),
+                patch.object(
+                    self.kernel, "_record", wraps=self.kernel._record
+                ) as lookup,
+            ):
+                op = gate.capture()
+                try:
+                    op.mark_executing()
+                    self.assertEqual(installed.call_count, 2)
+                    self.assertEqual(policy.call_count, 2)
+                    self.assertEqual(lookup.call_count, 4 if legacy else 2)
+                finally:
+                    op.finish()
 
     async def test_queued_fence_and_sibling_isolation(self):
         a, b = self.package("a"), self.package("b")
