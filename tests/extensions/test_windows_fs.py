@@ -110,7 +110,7 @@ def _make_junction(link: Path, target: Path) -> str | None:
 
 
 class WindowsDirectoryBufferTests(unittest.TestCase):
-    def enumerate_batches(self, *batches, max_entries=1):
+    def enumerate_batches(self, *batches, max_entries=1, target_name=None):
         batches = iter(batches)
 
         def read_batch(handle, info_class, buffer, capacity):
@@ -137,7 +137,11 @@ class WindowsDirectoryBufferTests(unittest.TestCase):
             last_error=lambda: windows_fs.ERROR_NO_MORE_FILES,
         )
         return windows_fs._enumerate(
-            native, SimpleNamespace(value=1), max_entries=max_entries, max_component=255
+            native,
+            SimpleNamespace(value=1),
+            max_entries=max_entries,
+            max_component=255,
+            target_name=target_name,
         )
 
     def test_zero_id_cursor_entries_allow_enumeration_to_continue(self):
@@ -151,6 +155,17 @@ class WindowsDirectoryBufferTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(WindowsScanError) as raised:
                 self.enumerate_batches([(".", 0), (name, 0)])
             self.assertEqual(raised.exception.code, "identity_changed")
+
+    def test_exact_lookup_ignores_sibling_count_and_unrelated_names(self):
+        entries = self.enumerate_batches(
+            [("unrelated", 1), ("CHILD", 2), ("trailing.", 3)],
+            [("child", 42), ("other", 4)],
+            target_name="child",
+        )
+        self.assertEqual(entries, [windows_fs._DirectoryEntry("child", 42, 0)])
+        self.assertEqual(
+            self.enumerate_batches([("CHILD", 2)], target_name="child"), []
+        )
 
     def test_real_entries_still_exhaust_budget(self):
         with self.assertRaises(WindowsScanError) as raised:

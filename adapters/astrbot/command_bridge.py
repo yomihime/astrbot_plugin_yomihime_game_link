@@ -7,7 +7,7 @@ import math
 import random
 import re
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -147,7 +147,7 @@ class AstrBotCommandBridge:
                         return CommandInvocation(
                             module.module_id, command.operation_path, parameters
                         )
-        tokens = self._tokens(event)
+        tokens = self._tokens(message)
         if tokens is None:
             return _USAGE
         snapshot = self._registry.snapshot()
@@ -250,16 +250,7 @@ class AstrBotCommandBridge:
         )
 
     @staticmethod
-    def _tokens(event: MessageTextEvent) -> list[str] | None:
-        get_message_str: Callable[[], object] | None = getattr(
-            event, "get_message_str", None
-        )
-        if not callable(get_message_str):
-            return None
-        try:
-            message = get_message_str()
-        except Exception:
-            return None
+    def _tokens(message: object) -> list[str] | None:
         if not isinstance(message, str):
             return None
 

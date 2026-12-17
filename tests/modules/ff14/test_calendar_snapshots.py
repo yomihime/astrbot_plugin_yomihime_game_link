@@ -29,7 +29,7 @@ from tests.modules.ff14.test_calendar import (
     _Scopes,
 )
 from yomihime_game_link_sdk.errors import SourceHttpError
-from yomihime_game_link_sdk.results import ResultStatus
+from yomihime_game_link_sdk.results import ErrorCode, ResultStatus
 from yomihime_game_link_sdk.storage import OwnerScope
 from yomihime_game_link_sdk.subscriptions import (
     CollectionKey,
@@ -156,7 +156,7 @@ class CalendarSnapshotsTests(unittest.IsolatedAsyncioTestCase):
     async def test_manual_refresh_does_not_postpone_background_anchor(self):
         self.setup_services([feed("Initial"), feed("Manual"), feed("Scheduled")])
         await self.sync()
-        self.now += timedelta(hours=1)
+        self.now += timedelta(hours=6, minutes=-1)
         await self.query_cn(refresh=True)
         self.now = BASE + timedelta(hours=6)
         await self.sync()
@@ -246,6 +246,91 @@ class CalendarSnapshotsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.http.requests), 2)
         self.now += timedelta(minutes=5)
         self.assertIs((await self.query_cn()).status, ResultStatus.SUCCESS)
+        self.assertEqual(len(self.http.requests), 3)
+
+    async def test_transient_failure_cold_retry_and_longer_source_delay(self):
+        self.setup_services(
+            [
+                SourceHttpError(
+                    "upstream_error", status_code=503, retry_after_seconds=120
+                ),
+                SourceHttpError("transport_failed"),
+                SourceHttpError("timeout"),
+                feed("Recovered"),
+            ]
+        )
+        self.assertIs((await self.query_cn()).error.code, ErrorCode.UPSTREAM_ERROR)
+        self.query = CalendarQuery(self.services, clock=lambda: self.now)
+        self.now += timedelta(seconds=59)
+        blocked = await self.query_cn()
+        self.assertIs(blocked.error.code, ErrorCode.RATE_LIMITED)
+        self.assertEqual(blocked.error.retry_after_seconds, 1)
+        self.assertEqual(len(self.http.requests), 2)
+        self.now += timedelta(seconds=1)
+        # Primary still cooling, but fallback actually attempted the fetch.
+        self.assertIs((await self.query_cn()).error.code, ErrorCode.UPSTREAM_ERROR)
+        self.assertEqual(self.http.requests[-1].source_id, "ff14_calendar_fallback")
+        self.assertEqual(len(self.http.requests), 3)
+        self.now += timedelta(seconds=60)
+        self.assertIs((await self.query_cn()).status, ResultStatus.SUCCESS)
+        self.assertEqual(self.http.requests[-1].source_id, "ff14_calendar_primary")
+
+    async def test_429_just_before_scheduled_refresh_blocks_both_sources(self):
+        failure = SourceHttpError("timeout")
+        self.setup_services(
+            [
+                failure,
+                failure,
+                SourceHttpError("upstream_error", status_code=429),
+                SourceHttpError(
+                    "upstream_error", status_code=429, retry_after_seconds=5
+                ),
+                feed("Recovered"),
+            ]
+        )
+        await self.sync()
+        self.now += timedelta(hours=6) - timedelta(seconds=1)
+        await self.query_cn(refresh=True)
+        self.now += timedelta(seconds=1)
+        await self.sync()
+        blocked = await self.query_cn()
+        self.assertEqual(blocked.error.retry_after_seconds, 299)
+        self.assertEqual(len(self.http.requests), 4)
+        self.now += timedelta(seconds=299)
+        await self.sync()
+        self.assertEqual(len(self.http.requests), 5)
+        self.assertIn("Recovered", repr((await self.query_cn()).document))
+
+    async def test_429_respects_longest_upstream_delay(self):
+        error = SourceHttpError(
+            "upstream_error", status_code=429, retry_after_seconds=600
+        )
+        self.setup_services([error, error, feed()])
+        self.assertIs((await self.query_cn()).error.code, ErrorCode.UPSTREAM_ERROR)
+        self.now += timedelta(minutes=5)
+        for params in ({}, {"refresh": True}):
+            blocked = await self.query_cn(**params)
+            self.assertIs(blocked.error.code, ErrorCode.RATE_LIMITED)
+            self.assertEqual(blocked.error.retry_after_seconds, 300)
+        self.now += timedelta(minutes=5)
+        self.assertIs((await self.query_cn()).status, ResultStatus.SUCCESS)
+
+    async def test_reminder_prioritizes_completeness_in_its_own_timezone_policy(self):
+        self.setup_services(
+            [
+                SourceHttpError("timeout"),
+                feed("Usable fallback"),
+                feed("Floating primary", floating=True),
+            ]
+        )
+        await self.sync()
+        self.now += timedelta(hours=6)
+        await self.sync()
+        observation = await self.observe()
+        self.assertIs(observation.completeness, ObservationCompleteness.COMPLETE)
+        self.assertEqual(observation.payload["source_id"], "ff14_calendar_fallback")
+        self.assertIn("Usable fallback", repr(observation.payload["occurrences"]))
+        self.assertIn("Floating primary", repr((await self.query_cn()).document))
         self.assertEqual(len(self.http.requests), 3)
 
     async def test_regions_and_url_fingerprints_do_not_reuse_other_data(self):

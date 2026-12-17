@@ -182,7 +182,9 @@ class ManagedKeyTests(unittest.IsolatedAsyncioTestCase):
         restarted = ManagedKeyManager(
             self.database, self.root, self.root / "secrets", files=self.files
         )
-        self.assertEqual(await restarted.startup(), initial)
+        with patch.object(self.files, "entries", wraps=self.files.entries) as entries:
+            self.assertEqual(await restarted.startup(), initial)
+            entries.assert_called_once_with()
         self.assertEqual(restarted.get_key(), key)
         self.assertEqual(list(self.files.saved.values()), [key])
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import uuid
 from datetime import UTC, datetime, time, timedelta
 from typing import Callable, Mapping
@@ -13,6 +14,7 @@ from ....yomihime_game_link_sdk.errors import SourceHttpError
 from ....yomihime_game_link_sdk.results import (
     CapabilityResult,
     ErrorCode,
+    ErrorDetail,
     ResultStatus,
 )
 from ....yomihime_game_link_sdk.services import HttpRequest, ModuleServices, SourceHttp
@@ -361,6 +363,20 @@ class CalendarQuery:
 
         retrieved_at = _aware_utc(self._clock())
         if snapshot.completeness is ObservationCompleteness.FAILED:
+            if snapshot.retry_at is not None:
+                seconds = max(
+                    0, math.ceil((snapshot.retry_at - retrieved_at).total_seconds())
+                )
+                return CapabilityResult(
+                    result_id="ff14-calendar-error",
+                    status=ResultStatus.ERROR,
+                    privacy=Privacy.PUBLIC,
+                    error=ErrorDetail(
+                        ErrorCode.RATE_LIMITED,
+                        f"日历源正在冷却，请在 {seconds} 秒后重试。",
+                        retry_after_seconds=seconds if seconds <= 86400 else None,
+                    ),
+                )
             return _error(ErrorCode.UPSTREAM_ERROR, "日历源当前不可用，查询未完成。")
         document = build_calendar_document(
             snapshot.occurrences,

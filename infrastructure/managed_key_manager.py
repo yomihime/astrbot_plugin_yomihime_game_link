@@ -614,11 +614,11 @@ class ManagedKeyManager:
 
         def prepare(unit: SQLiteUnitOfWork):
             status = self._status_in(unit)
+            if status["ready"]:
+                return "ready", status
             inventory = self._inventory(unit)
             row = self._selection(unit)
             present, env_key, env_error = self._environment_key()
-            if status["ready"]:
-                return "ready", status
             if inventory["unknown"] or env_error is not None:
                 return "blocked", status
             pending = self._pending(unit)
@@ -673,7 +673,9 @@ class ManagedKeyManager:
         )
         if action == "create":
             await self._activate_empty_candidate(str(detail))
-        status = await self.status()
+        # A ready restart made no changes. Its transaction already checked the
+        # selected key and decrypted the inventory. Reads still verify generation.
+        status = detail if action == "ready" else await self.status()
         if status["ready"]:
             self._generation, self._revision = status["generation"], status["revision"]
         return status
