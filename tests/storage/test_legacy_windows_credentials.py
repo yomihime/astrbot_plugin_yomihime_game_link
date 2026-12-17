@@ -53,7 +53,13 @@ class LegacyWindowsCredentialTests(unittest.IsolatedAsyncioTestCase):
         shutil.copytree(
             seed.secret_root, self.data / "secrets", copy_function=shutil.copyfile
         )
-        (seed.key_data_root / "keys").rename(self.data / "keys")
+        # A Launcher restore may recreate the directory with inherited ACLs.
+        keys = self.data / "keys"
+        keys.mkdir()
+        self.assert_inherited_launcher_permissions(keys)
+        (key,) = (seed.key_data_root / "keys").glob("master-*.key")
+        shutil.copyfile(key, keys / key.name)
+        self.assert_inherited_launcher_permissions(keys / key.name)
         (self.key_file,) = (self.data / "keys").glob("master-*.key")
 
     def assert_inherited_launcher_permissions(self, path):
@@ -180,7 +186,14 @@ class LegacyWindowsCredentialTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status["source"], "managed")
             self.assertTrue(status["ready"])
             await self.save(store, b"SYNTHETIC FIRST VALUE", "first")
-        self.assertEqual(len(list((data / "keys").glob("master-*.key"))), 1)
+        (created,) = (data / "keys").glob("master-*.key")
+        from ygl_test_subject.infrastructure.windows.managed_key_io import (
+            confirm_key_durable,
+        )
+
+        # Publication always requires a private file even in this inherited tree.
+        key = confirm_key_durable(data, created.parent, created.name, 38, legacy=True)
+        self.assertEqual(len(key), 37)
 
     def create_readable_file(self, path, payload):
         from ygl_test_subject.infrastructure.windows.managed_key_io import (
@@ -223,7 +236,7 @@ class LegacyWindowsCredentialTests(unittest.IsolatedAsyncioTestCase):
             native.LocalFree(descriptor)
         path.write_bytes(payload)
 
-    async def test_readable_key_file_still_blocks_native_read(self):
+    async def test_explicitly_readable_key_file_still_blocks_native_read(self):
         key_id = "b" * 32
         decoy = self.key_file.with_name("master-" + key_id + ".key")
         self.create_readable_file(decoy, b"YGLK\x01" + bytes(32))

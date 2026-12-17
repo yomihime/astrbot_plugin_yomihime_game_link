@@ -374,7 +374,10 @@ class WindowsPrivateStorageGuard:
                             operator,
                             trusted,
                             legacy_data=self._legacy
-                            and directory.is_relative_to(self.root / "secrets"),
+                            and (
+                                directory == self.root / "keys"
+                                or directory.is_relative_to(self.root / "secrets")
+                            ),
                         )
                         != entry.file_id
                     ):
