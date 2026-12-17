@@ -454,9 +454,9 @@ def _parse_directory_buffer(
             name = bytes(raw[name_start:name_end]).decode("utf-16-le", "strict")
         except UnicodeDecodeError:
             raise WindowsScanError("unsupported_environment") from None
-        # Preserve the conventional cursor entries here. The enumerator filters
-        # them after recognizing a valid (possibly all-dot) batch.
-        if not id_value:
+        # Cursor entries may lack an ID. Keep them until the enumerator
+        # recognizes the batch, then it discards them before opening children.
+        if not id_value and name not in {".", ".."}:
             raise WindowsScanError("identity_changed")
         entries.append(_DirectoryEntry(name, id_value, int(attrs)))
         if not next_offset:

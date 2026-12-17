@@ -23,7 +23,12 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .key_provider import EnvironmentKeyProvider, SecretKeyUnavailable
-from .managed_key_file import ManagedKeyFileError, ManagedKeyFiles
+from .managed_key_file import (
+    ManagedKeyFileError,
+    ManagedKeyFiles,
+    is_desktop_metadata_name,
+    is_single_regular_file,
+)
 from .secret_codec import _MAGIC, _NONCE_BYTES, _TAG_BYTES, AESGCMSecretCodec
 from .sqlite.database import SQLiteDatabase, SQLiteUnitOfWork
 
@@ -124,9 +129,7 @@ class ManagedKeyManager:
         ).fetchone()
 
     def _environment_key(self) -> tuple[bool, bytes | None, str | None]:
-        # Membership matters: an explicitly empty variable must never fall
-        # through to a managed file or trigger fresh initialization.
-        if "YGL_SECRET_KEY" not in os.environ:
+        if not os.environ.get("YGL_SECRET_KEY"):
             return False, None, None
         try:
             return True, self.environment.get_key(), None
@@ -151,6 +154,10 @@ class ManagedKeyManager:
                 for entry in entries:
                     if not entry.is_file(follow_symlinks=False):
                         raise ManagedKeyConflict("inventory_unknown")
+                    if is_desktop_metadata_name(entry.name):
+                        # DirEntry.stat() omits the link count on Windows.
+                        if is_single_regular_file(os.lstat(entry.path)):
+                            continue
                     names.append(entry.name)
                 return tuple(sorted(names))
         except OSError:

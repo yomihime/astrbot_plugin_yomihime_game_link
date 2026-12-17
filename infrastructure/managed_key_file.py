@@ -16,6 +16,19 @@ _SIZE = len(_MAGIC) + 32
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 
 
+def is_desktop_metadata_name(name: str) -> bool:
+    return name.isascii() and name.lower() in {"desktop.ini", "thumbs.db", ".ds_store"}
+
+
+def is_single_regular_file(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not getattr(info, "st_file_attributes", 0)
+        & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 class ManagedKeyFileError(RuntimeError):
     """A safe, bounded failure; never includes a path or key material."""
 
@@ -81,7 +94,14 @@ class ManagedKeyFiles:
             raise ManagedKeyFileError() from None
         with self._posix_directory(create=False) as directory:
             try:
-                return tuple(sorted(os.listdir(directory)))
+                names = []
+                for name in os.listdir(directory):
+                    if is_desktop_metadata_name(name) and is_single_regular_file(
+                        os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    ):
+                        continue
+                    names.append(name)
+                return tuple(sorted(names))
             except OSError:
                 raise ManagedKeyFileError() from None
 
@@ -125,7 +145,7 @@ class ManagedKeyFiles:
                     not stat.S_ISDIR(info.st_mode)
                     or info.st_uid != os.geteuid()
                     or info.st_mode & 0o077
-                    or info.st_nlink < 2
+                    or info.st_nlink < 1
                 ):
                     raise ManagedKeyFileError()
                 if create or sync_parent:

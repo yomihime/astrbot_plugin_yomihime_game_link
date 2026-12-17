@@ -22,8 +22,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "03d418f8ff85a20a4d4b0518d70e6f66dcce3f838d1ccd509ef68f0ad9f308c5",
-      "size": 13124
+      "sha256": "62c68ea63277c08cf92279b3bb1e7cd5260c038c1c9ab90069228a8b0b0d7707",
+      "size": 13650
     },
     {
       "path": "LICENSE",
@@ -32,8 +32,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "737f7a45b23a33485e76ec47918713ba4fac53cf3c273690adea8d8f7ea2ce06",
-      "size": 31130
+      "sha256": "ccfbd79b1455123da2756213b5dfda8c584dd24ce4ba755fba37e4e292129b28",
+      "size": 31628
     },
     {
       "path": "SDK-LICENSE",
@@ -417,13 +417,13 @@
     },
     {
       "path": "infrastructure/managed_key_file.py",
-      "sha256": "fc957b3540a1a5c91d621397c798f586b9b96b3b9c4b980bc230ae2775fdb466",
-      "size": 9664
+      "sha256": "5a3a47c1286bb2524f94c643453cf51a1e0814ffb8056846aa2d416dced63440",
+      "size": 10365
     },
     {
       "path": "infrastructure/managed_key_manager.py",
-      "sha256": "773ba43fb179789bc7713cd07a86c3fbee531df1a983a3f2a826cb947caf545c",
-      "size": 50259
+      "sha256": "82821dd5409456c3626f95dbd80794be6388d6706cf0780f24e5be5aaf9207a2",
+      "size": 50434
     },
     {
       "path": "infrastructure/private_storage.py",
@@ -612,8 +612,8 @@
     },
     {
       "path": "infrastructure/windows/fs.py",
-      "sha256": "7ec2c6ba430c9354295716bf9a3c40b594fa3cbd6ccc877bbd57c54ea1ddd960",
-      "size": 49083
+      "sha256": "36a909dc8f4175c3e0186002f962c91185cf064097490d7ebe9fdd1de29965a4",
+      "size": 49115
     },
     {
       "path": "infrastructure/windows/maintenance.py",
@@ -622,13 +622,13 @@
     },
     {
       "path": "infrastructure/windows/managed_key_io.py",
-      "sha256": "31527836a955f324c9aaf9fb62a62823b60949c4926cd33cb48e6598b6f4c0ee",
-      "size": 16781
+      "sha256": "4084f38d8f2926e9ec761ee020f34a78d3443b0dab72be8ab7edd0dd265bc6f4",
+      "size": 18023
     },
     {
       "path": "infrastructure/windows/private.py",
-      "sha256": "ddb90a08dd5f81e3410d353311b8b2a4cd36469cda1ee5aae7b4a6debfab9e3c",
-      "size": 10475
+      "sha256": "de9998a8966c677a518abba7593aab3b05dea9cedafaa6a5f43dac0b0dfca562",
+      "size": 13802
     },
     {
       "path": "infrastructure/windows/sqlite_access.py",
@@ -1812,7 +1812,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "9f60e0cf8816e8287d2393613f56540e812625d19cb7bf385b212d637fcba965",
+  "payload_digest": "698e68118f3375e5c8fb83576827551952ed67cc8ff30308be6d773a08f7485f",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

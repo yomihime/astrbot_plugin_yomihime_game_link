@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
 
-from ..managed_key_file import ManagedKeyFileError
+from ..managed_key_file import ManagedKeyFileError, is_desktop_metadata_name
 from . import fs
 from .maintenance import (
     _PIN_ACCESS,
@@ -249,6 +249,10 @@ def _ensure_key_dir(data_root: Path, root: Path):
         yield
 
 
+class _UnlinkedFileError(ManagedKeyFileError):
+    """The opened file lost its last name before verification completed."""
+
+
 def _file_check(native, handle, expected: str, serial: int, operator, trusted):
     info = fs._get_info(native, handle)
     identity = fs._file_id(info)
@@ -257,6 +261,11 @@ def _file_check(native, handle, expected: str, serial: int, operator, trusted):
         info.nNumberOfLinks != 1
         or native.final_path(handle).casefold() != expected.casefold()
     ):
+        if (
+            info.nNumberOfLinks <= 1
+            and fs._get_info(native, handle).nNumberOfLinks == 0
+        ):
+            raise _UnlinkedFileError()
         raise ManagedKeyFileError()
     owner, aces = native.descriptor(handle)
     aces = _resolve_owner_rights(
@@ -414,6 +423,26 @@ def confirm_key_durable(data_root: Path, root: Path, name: str, limit: int) -> b
         raise ManagedKeyFileError() from None
 
 
+def _is_desktop_metadata(native, directory, serial, item) -> bool:
+    if not is_desktop_metadata_name(item.name) or item.attributes & (
+        fs.FILE_ATTRIBUTE_DIRECTORY | fs.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        return False
+    with fs._open_file_by_id(
+        native,
+        directory,
+        item.file_id,
+        directory=False,
+        access=fs.FILE_READ_ATTRIBUTES,
+        share_mode=fs.FILE_SHARE_READ | 2,
+    ) as metadata:
+        info = fs._verify_opened(
+            native, metadata, item.file_id, serial, directory=False
+        )
+        expected = native.final_path(directory).rstrip("\\") + "\\" + item.name
+        return info.nNumberOfLinks == 1 and native.final_path(metadata) == expected
+
+
 def list_keys(data_root: Path, root: Path) -> tuple[str, ...]:
     try:
         with _pin(data_root, data_root) as (
@@ -435,8 +464,8 @@ def list_keys(data_root: Path, root: Path) -> tuple[str, ...]:
                 raise ManagedKeyFileError()
             with _pin(root, data_root) as (
                 child_native,
-                _path,
-                _serial,
+                _key_path,
+                serial,
                 _operator,
                 _trusted,
                 handle,
@@ -447,7 +476,13 @@ def list_keys(data_root: Path, root: Path) -> tuple[str, ...]:
                 entries = fs._enumerate(
                     child_native, handle, max_entries=4096, max_component=maximum
                 )
-                return tuple(sorted(item.name for item in entries))
+                return tuple(
+                    sorted(
+                        item.name
+                        for item in entries
+                        if not _is_desktop_metadata(child_native, handle, serial, item)
+                    )
+                )
     except ManagedKeyFileError:
         raise
     except (OSError, ValueError, fs.WindowsScanError):

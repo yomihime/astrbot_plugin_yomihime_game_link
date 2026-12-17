@@ -109,6 +109,55 @@ def _make_junction(link: Path, target: Path) -> str | None:
     return None
 
 
+class WindowsDirectoryBufferTests(unittest.TestCase):
+    def enumerate_batches(self, *batches, max_entries=1):
+        batches = iter(batches)
+
+        def read_batch(handle, info_class, buffer, capacity):
+            batch = next(batches, None)
+            if batch is None:
+                return False
+            payload = bytearray()
+            for index, (name, file_id) in enumerate(batch):
+                encoded = name.encode("utf-16-le")
+                size = (104 + len(encoded) + 7) & ~7
+                record = bytearray(size)
+                if index + 1 < len(batch):
+                    struct.pack_into("<I", record, 0, size)
+                struct.pack_into("<I", record, 60, len(encoded))
+                struct.pack_into("<Q", record, 96, file_id)
+                record[104 : 104 + len(encoded)] = encoded
+                payload.extend(record)
+            self.assertLessEqual(len(payload), capacity)
+            ctypes.memmove(buffer, bytes(payload), len(payload))
+            return True
+
+        native = SimpleNamespace(
+            GetFileInformationByHandleEx=read_batch,
+            last_error=lambda: windows_fs.ERROR_NO_MORE_FILES,
+        )
+        return windows_fs._enumerate(
+            native, SimpleNamespace(value=1), max_entries=max_entries, max_component=255
+        )
+
+    def test_zero_id_cursor_entries_allow_enumeration_to_continue(self):
+        dots = [(".", 0), ("..", 0)]
+        self.assertEqual(self.enumerate_batches(dots, max_entries=0), [])
+        entries = self.enumerate_batches(dots, [("..", 0), ("child", 42)])
+        self.assertEqual(entries, [windows_fs._DirectoryEntry("child", 42, 0)])
+
+    def test_non_cursor_entries_require_an_identity(self):
+        for name in ("child", ".hidden", "...", ". "):
+            with self.subTest(name=name), self.assertRaises(WindowsScanError) as raised:
+                self.enumerate_batches([(".", 0), (name, 0)])
+            self.assertEqual(raised.exception.code, "identity_changed")
+
+    def test_real_entries_still_exhaust_budget(self):
+        with self.assertRaises(WindowsScanError) as raised:
+            self.enumerate_batches([(".", 0), ("one", 1)], [("two", 2)])
+        self.assertEqual(raised.exception.code, "budget_exceeded")
+
+
 class WindowsAbiTests(unittest.TestCase):
     def test_documented_win32_struct_layout(self) -> None:
         if os.name != "nt":
