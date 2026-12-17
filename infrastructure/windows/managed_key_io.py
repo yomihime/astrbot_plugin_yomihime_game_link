@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import re
 from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
@@ -49,11 +50,12 @@ def _resolve_owner_rights(native, owner, aces, allowed_owners):
 # keys and keys pending publication still require a private descriptor.
 _INHERITED_ACE = 0x10
 _MODIFY = 0x001301BF
+_READ_EXECUTE = 0x001200A9
 
 
-def _legacy_data_aces(native, aces):
-    # Authenticated Users and BUILTIN\Users only. Do not trust the group
-    # as an owner or drop any explicit, full-control or deny entry.
+def _legacy_data_aces(native, aces, *, ciphertext=False):
+    # Only legacy ciphertext can inherit read-only access from other
+    # principals. Keep key material, ownership and write checks separate.
     groups = {native._fixed_sid("S-1-5-11"), native._fixed_sid("S-1-5-32-545")}
     return tuple(
         ace
@@ -62,8 +64,10 @@ def _legacy_data_aces(native, aces):
             ace.kind == 0
             and ace.flags & _INHERITED_ACE
             and not ace.flags & ~0x1F
-            and ace.sid in groups
-            and not _mapped_mask(ace.mask) & ~_MODIFY
+            and (
+                (ace.sid in groups and not _mapped_mask(ace.mask) & ~_MODIFY)
+                or (ciphertext and not _mapped_mask(ace.mask) & ~_READ_EXECUTE)
+            )
         )
     )
 
@@ -169,10 +173,12 @@ def _check_directory_acl(native, handle, operator, trusted, role, legacy):
     allowed = {operator, *trusted}
     aces = _resolve_owner_rights(native, owner, aces, allowed)
     if legacy:
-        aces = _legacy_data_aces(native, aces)
+        aces = _legacy_data_aces(native, aces, ciphertext=role == "ciphertext")
     _check_edges(aces, allowed, _PARENT_REPLACE | _CHILD_REPLACE)
-    if role == "data":
-        _validate_descriptor(owner, aces, operator, *trusted, role=role, directory=True)
+    if role in {"data", "ciphertext"}:
+        _validate_descriptor(
+            owner, aces, operator, *trusted, role="data", directory=True
+        )
 
 
 @contextmanager
@@ -210,6 +216,12 @@ def _pin(path: Path, data_root: Path, *, private_data: bool = True, legacy=False
                 if private_data and index >= len(data.components) - 1
                 else "ancestor"
             )
+            if (
+                legacy
+                and index == len(data.components)
+                and component.casefold() == "secrets"
+            ):
+                role = "ciphertext"
             value = fs._handle_value(
                 native.CreateFileW(
                     expected,
@@ -295,7 +307,14 @@ def _file_check(
         native, owner, aces, {operator, trusted[0], trusted[1]}
     )
     if legacy_data:
-        aces = _legacy_data_aces(native, aces)
+        # The second write check sees the encrypted staging file before rename.
+        path = Path(expected)
+        ciphertext = path.parent.name.casefold() == "secrets" and (
+            path.suffix == ".blob"
+            or re.fullmatch(r"secret_[A-Za-z0-9_-]{32}\.[0-9a-f]{16}\.tmp", path.name)
+            is not None
+        )
+        aces = _legacy_data_aces(native, aces, ciphertext=ciphertext)
     _validate_descriptor(owner, aces, operator, *trusted, role="data", directory=False)
     return identity
 
