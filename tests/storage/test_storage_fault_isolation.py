@@ -363,12 +363,54 @@ class WindowsStorageFaultIsolationTests(unittest.TestCase):
         with self.layout.open_guard() as guard:
             guard.validate()
 
+    def test_unrelated_locked_sibling_and_backup_do_not_block_storage(self):
+        from ygl_test_subject.infrastructure.windows import fs
+
+        backup = self.layout.storage_root / "runtime.sqlite3-backup"
+        backup.mkdir()
+        copy = backup / "archive"
+        copy.write_bytes(b"SYNTHETIC ONLY")
+        os.link(copy, backup / "second-name")
+        note = self.layout.storage_root / "runtime.sqlite3-notes"
+        note.write_bytes(b"SYNTHETIC ONLY")
+        native = fs._Native()
+        handle = fs._handle_value(
+            native.CreateFileW(
+                str(note), fs.FILE_READ_DATA, 0, None, fs.OPEN_EXISTING, 0, None
+            )
+        )
+        self.assertIsNotNone(handle)
+        with fs._Handle(native, handle):
+            with self.layout.open_guard(isolate_credentials=True) as guard:
+                guard.assert_credentials_readable()
+                self.layout.assert_credential_writable()
+                with closing(sqlite3.connect(self.layout.database_path)) as connection:
+                    row = connection.execute("SELECT value FROM ordinary").fetchone()
+                    self.assertEqual(row, ("SYNTHETIC ONLY",))
+            with self.assertRaises(ManagedKeyFileError):
+                with self.layout.open_guard():
+                    self.fail("maintenance guard must validate the full tree")
+
+    def test_mixed_case_credential_directory_is_recursively_checked(self):
+        secrets = self.layout.storage_root / "SeCrEtS"
+        self.layout.secret_root.rename(secrets)
+        unknown = secrets / "unknown-entry"
+        unknown.write_bytes(b"SYNTHETIC ONLY")
+        os.link(unknown, secrets / "second-name")
+        with self.layout.open_guard(isolate_credentials=True) as guard:
+            with self.assertRaises(ManagedKeyFileError):
+                guard.assert_credentials_readable()
+            with self.assertRaises(PrivateStorageError):
+                self.layout.assert_credential_writable()
+
     def test_database_and_sidecar_hardlinks_never_downgrade(self):
         for name in (
             "runtime.sqlite3",
             "runtime.sqlite3-wal",
             "runtime.sqlite3-shm",
             "runtime.sqlite3-journal",
+            "RUNTIME.SQLITE3-WAL",
+            "Runtime.SQLite3-Mj H45678901",
         ):
             with self.subTest(name=name):
                 source = self.layout.storage_root / name
@@ -380,10 +422,70 @@ class WindowsStorageFaultIsolationTests(unittest.TestCase):
                     with self.assertRaises(ManagedKeyFileError):
                         with self.layout.open_guard(isolate_credentials=True):
                             self.fail("database authority cannot downgrade")
+                    with self.assertRaises(PrivateStorageError):
+                        self.layout.assert_credential_writable()
                 finally:
                     linked.unlink()
                     if name != "runtime.sqlite3":
                         source.unlink()
+
+    def test_commit_can_unlink_open_journal_during_credential_check(self):
+        from ygl_test_subject.infrastructure.windows import private
+
+        checked = private._file_check
+        database_checks = 0
+        with closing(sqlite3.connect(self.layout.database_path)) as connection:
+            connection.execute("PRAGMA journal_mode=DELETE")
+            connection.execute("INSERT INTO ordinary VALUES('SYNTHETIC')")
+
+            def commit_on_open(native, handle, expected, *args):
+                nonlocal database_checks
+                if expected.endswith("runtime.sqlite3"):
+                    database_checks += 1
+                elif expected.endswith("runtime.sqlite3-journal"):
+                    connection.commit()
+                return checked(native, handle, expected, *args)
+
+            with patch.object(private, "_file_check", commit_on_open):
+                self.layout.assert_credential_writable()
+            self.assertFalse(connection.in_transaction)
+            self.assertEqual(database_checks, 2)
+
+    def test_sidecar_churn_requires_a_stable_snapshot_of_the_same_database(self):
+        from ygl_test_subject.infrastructure.windows import private
+
+        checked = private._checked_file_id
+        journal = self.layout.database_path.with_name("runtime.sqlite3-journal")
+        for scenario in ("appear", "disappear", "persistent", "database_replaced"):
+            with self.subTest(scenario=scenario):
+                journal.unlink(missing_ok=True)
+                if scenario == "disappear":
+                    journal.write_bytes(b"SYNTHETIC")
+                checks = 0
+
+                def rotate_before_lookup(native, named, *args, **kwargs):
+                    nonlocal checks
+                    if named.endswith("\\" + journal.name):
+                        checks += 1
+                        if checks == 1 or scenario == "persistent":
+                            if journal.exists():
+                                journal.unlink()
+                            else:
+                                journal.write_bytes(b"SYNTHETIC")
+                        if checks == 1 and scenario == "database_replaced":
+                            replacement = self.layout.database_path.with_suffix(".copy")
+                            shutil.copyfile(self.layout.database_path, replacement)
+                            replacement.replace(self.layout.database_path)
+                    return checked(native, named, *args, **kwargs)
+
+                with patch.object(private, "_checked_file_id", rotate_before_lookup):
+                    if scenario in {"appear", "disappear"}:
+                        self.layout.assert_credential_writable()
+                        self.assertEqual(checks, 2)
+                    else:
+                        with self.assertRaises(PrivateStorageError):
+                            self.layout.assert_credential_writable()
+                        self.assertEqual(checks, 3 if scenario == "persistent" else 2)
 
     def test_missing_database_cannot_downgrade_a_credential_failure(self):
         self.layout.database_path.unlink()

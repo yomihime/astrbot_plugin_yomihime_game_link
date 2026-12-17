@@ -154,7 +154,7 @@ def plan_storage_migration(layout: PrivateStorageLayout) -> MigrationPlan:
         or layout.instance_root is None
     ):
         raise PrivateStorageError("migration_not_required")
-    layout.assert_credential_writable()
+    layout.assert_credential_writable(for_migration=True)
     manager = _manager(layout)
     connection = sqlite3.connect(f"{layout.database_path.as_uri()}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row

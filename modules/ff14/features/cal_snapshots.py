@@ -29,6 +29,7 @@ COLLECTION = "calendar_snapshots"
 PRIMARY = "ff14_calendar_primary"
 FALLBACK = "ff14_calendar_fallback"
 MANUAL_COOLDOWN_SECONDS = 300
+COLD_RETRY_SECONDS = 60
 SOURCE_TIMEOUT_SECONDS = 15.0
 MAX_REMINDER_AGE = timedelta(hours=48)
 
@@ -46,6 +47,7 @@ class CalendarSourceSnapshot:
     occurrences: tuple[CalendarOccurrence, ...] = ()
     warning_codes: tuple[str, ...] = ()
     fetched_at: datetime | None = None
+    retry_at: datetime | None = None
 
 
 def source_key(region: str, spec: CalendarSourceSpec) -> str:
@@ -100,20 +102,23 @@ class CalendarSnapshots:
         bound = current_bound()
         await _diagnostic("bind", code="ok")
         records = await bound.records.collection(COLLECTION)
-        return await self._synchronize_bound(
+        limited, _ = await self._synchronize_bound(
             records, bound.http, region, interval_seconds, mode
         )
+        return limited
 
     async def _synchronize_bound(self, records, http, region, interval_seconds, mode):
         cooled_down = False
+        retry_times = []
         for source_id in (PRIMARY, FALLBACK):
             spec = calendar_source_spec(region, source_id)
             if spec is None:
                 continue
-            value, limited = await self._synchronize_source(
+            value, limited, retry_at = await self._synchronize_source(
                 records, http, region, spec, interval_seconds, mode
             )
             cooled_down = cooled_down or limited
+            retry_times.append(retry_at)
             # A complete primary is sufficient, including a fresh cached one.
             # A failed/partial primary may try fallback but never merges feeds.
             if (
@@ -123,7 +128,10 @@ class CalendarSnapshots:
             ):
                 break
         await _diagnostic("sync_end", code="ok")
-        return cooled_down
+        all_cooling_until = (
+            min(retry_times) if retry_times and all(retry_times) else None
+        )
+        return cooled_down, all_cooling_until
 
     async def _synchronize_source(self, records, http, region, spec, interval, mode):
         key = source_key(region, spec)
@@ -148,30 +156,32 @@ class CalendarSnapshots:
                 # Configuration changes use the existing background anchor.
                 next_due = anchor + timedelta(seconds=interval)
             retry_after = _instant(value.get("retry_after"))
+            if mode == "due":
+                retry_after = _instant(value.get("upstream_retry_after"))
+            elif mode == "cold":
+                retry_after = _instant(value.get("cold_retry_after")) or retry_after
             if mode == "due" and next_due is not None and now < next_due:
                 await _diagnostic("source_skip", code="not_due")
-                return value, False
+                return value, False, None
             if mode == "cold" and (value.get("complete") or value.get("partial")):
                 await _diagnostic("source_skip", code="cached")
-                return value, False
-            if (
-                mode in ("cold", "manual")
-                and retry_after is not None
-                and now < retry_after
-            ):
+                return value, False, None
+            if retry_after is not None and now < retry_after:
                 await _diagnostic("source_skip", code="cooldown")
-                return value, mode == "manual"
+                return value, mode == "manual", retry_after
             # Claim before network IO. Restart and concurrent service instances
             # observe this durable bound even if the original task is cancelled.
             if mode != "manual" or next_due is None or now >= next_due:
                 anchor = now
             assert anchor is not None
+            value.pop("upstream_retry_after", None)
+            value.pop("cold_retry_after", None)
             value.update(
                 {
                     "schema_version": 1,
                     "region": region,
                     "source_id": spec.source_id,
-                    "url_fingerprint": hashlib.sha256(spec.url.encode()).hexdigest(),
+                    "url_fingerprint": fingerprint,
                     "last_attempt_at": now.isoformat(),
                     "schedule_anchor_at": anchor.isoformat(),
                     "next_due_at": (anchor + timedelta(seconds=interval)).isoformat(),
@@ -195,8 +205,10 @@ class CalendarSnapshots:
                 await _diagnostic("records_claim", code="revision_conflict")
                 latest = await records.get(key)
                 return (
-                    dict(latest.value) if latest is not None else {}
-                ), mode == "manual"
+                    (dict(latest.value) if latest is not None else {}),
+                    mode == "manual",
+                    None,
+                )
             except BaseException as exc:
                 await _diagnostic(
                     "records_claim",
@@ -205,6 +217,8 @@ class CalendarSnapshots:
                     else "call_error_commit_unknown",
                 )
                 raise
+            transient_failure = False
+            upstream_retry_at = None
             try:
                 # Each source has an independent budget. A slow primary cannot
                 # consume the fallback's full fifteen-second fetch budget.
@@ -254,8 +268,21 @@ class CalendarSnapshots:
                 )
                 if exc.code == "cancelled":
                     raise
+                transient_failure = exc.code in {"timeout", "transport_failed"} or (
+                    exc.status_code is not None and 500 <= exc.status_code <= 599
+                )
+                delay = exc.retry_after_seconds
+                if exc.status_code == 429:
+                    # A scheduled refresh can be due immediately after a manual
+                    # attempt. Both must observe the same minimum on a 429.
+                    delay = max(delay or 0, MANUAL_COOLDOWN_SECONDS)
+                upstream_retry_at = exc.next_available_at
+                if delay is not None:
+                    deadline = self._now() + timedelta(seconds=delay)
+                    upstream_retry_at = max(deadline, upstream_retry_at or deadline)
                 value["last_status"] = "failed"
             except TimeoutError:
+                transient_failure = True
                 await _diagnostic("source_end", code="source_deadline")
                 value["last_status"] = "failed"
             except UnicodeError:
@@ -264,6 +291,18 @@ class CalendarSnapshots:
             except asyncio.CancelledError:
                 await _diagnostic("source_end", code="cancelled")
                 raise
+            if upstream_retry_at is not None:
+                value["upstream_retry_after"] = upstream_retry_at.isoformat()
+                value["retry_after"] = max(
+                    datetime.fromisoformat(value["retry_after"]), upstream_retry_at
+                ).isoformat()
+            if transient_failure and not (
+                value.get("complete") or value.get("partial")
+            ):
+                cold_retry = self._now() + timedelta(seconds=COLD_RETRY_SECONDS)
+                value["cold_retry_after"] = max(
+                    cold_retry, upstream_retry_at or cold_retry
+                ).isoformat()
             # No catch for cancellation or authority/service errors: they must
             # propagate. The bound records service fences late module epochs.
             await self._record_operation(
@@ -271,7 +310,7 @@ class CalendarSnapshots:
                 records.replace(key, value, expected_revision=claim.revision),
             )
             await _diagnostic("source_end", code=value["last_status"])
-            return value, False
+            return value, False, None
 
     @staticmethod
     async def _record_operation(stage, operation):
@@ -314,11 +353,12 @@ class CalendarSnapshots:
         records = await bound.records.collection(COLLECTION)
         values = [] if manual else await self._values(records, region)
         limited = False
+        retry_at = None
         if manual or (
             cold_sync
             and not any(v.get("complete") or v.get("partial") for _, v in values)
         ):
-            limited = await self._synchronize_bound(
+            limited, retry_at = await self._synchronize_bound(
                 records,
                 bound.http,
                 region,
@@ -398,21 +438,26 @@ class CalendarSnapshots:
                 )
                 choices.append(
                     (
+                        status is ObservationCompleteness.COMPLETE,
+                        status is not ObservationCompleteness.FAILED,
+                        bool(parsed.occurrences)
+                        if status is ObservationCompleteness.PARTIAL
+                        else True,
                         field == "complete",
-                        bool(parsed.occurrences) if field == "partial" else True,
                         fetched_at,
                         spec.source_id == PRIMARY,
                         snapshot,
                     )
                 )
         if choices:
-            return max(choices, key=lambda item: item[:4])[-1]
+            return max(choices, key=lambda item: item[:-1])[-1]
         return CalendarSourceSnapshot(
             region,
             ObservationCompleteness.FAILED,
             window_start,
             window_end,
             warning_codes=("source_unavailable",),
+            retry_at=retry_at,
         )
 
     async def _values(self, records, region):

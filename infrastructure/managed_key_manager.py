@@ -23,7 +23,12 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .key_provider import EnvironmentKeyProvider, SecretKeyUnavailable
-from .managed_key_file import ManagedKeyFileError, ManagedKeyFiles
+from .managed_key_file import (
+    ManagedKeyFileError,
+    ManagedKeyFiles,
+    is_desktop_metadata_name,
+    is_single_regular_file,
+)
 from .secret_codec import _MAGIC, _NONCE_BYTES, _TAG_BYTES, AESGCMSecretCodec
 from .sqlite.database import SQLiteDatabase, SQLiteUnitOfWork
 
@@ -86,7 +91,14 @@ class ManagedKeyManager:
         self.data_root = Path(data_root)
         self.secret_root = Path(secret_root)
         self.environment = environment or EnvironmentKeyProvider("YGL_SECRET_KEY")
-        self.files = files or ManagedKeyFiles(self.data_root)
+        self.files = files or ManagedKeyFiles(
+            self.data_root,
+            legacy_windows=(
+                storage_layout is not None
+                and storage_layout.legacy_windows
+                and storage_layout.key_data_root == self.data_root
+            ),
+        )
         self.storage_security = storage_security
         self.storage_write_guard = storage_write_guard
         self.storage_read_guard = storage_read_guard
@@ -124,9 +136,7 @@ class ManagedKeyManager:
         ).fetchone()
 
     def _environment_key(self) -> tuple[bool, bytes | None, str | None]:
-        # Membership matters: an explicitly empty variable must never fall
-        # through to a managed file or trigger fresh initialization.
-        if "YGL_SECRET_KEY" not in os.environ:
+        if not os.environ.get("YGL_SECRET_KEY"):
             return False, None, None
         try:
             return True, self.environment.get_key(), None
@@ -151,6 +161,10 @@ class ManagedKeyManager:
                 for entry in entries:
                     if not entry.is_file(follow_symlinks=False):
                         raise ManagedKeyConflict("inventory_unknown")
+                    if is_desktop_metadata_name(entry.name):
+                        # DirEntry.stat() omits the link count on Windows.
+                        if is_single_regular_file(os.lstat(entry.path)):
+                            continue
                     names.append(entry.name)
                 return tuple(sorted(names))
         except OSError:
@@ -310,6 +324,16 @@ class ManagedKeyManager:
             "key_names": set(key_names),
         }
 
+    def read_encrypted_payload(self, path: Path) -> bytes:
+        if self.storage_layout is not None and self.storage_layout.legacy_windows:
+            from .windows.managed_key_io import read_legacy_blob
+
+            try:
+                return read_legacy_blob(self.storage_layout.storage_root, path)
+            except ManagedKeyFileError:
+                raise OSError("credential file unavailable") from None
+        return path.read_bytes()
+
     def _decrypt_all(self, key: bytes, inventory: dict) -> None:
         try:
             cipher = AESGCM(key)
@@ -323,7 +347,7 @@ class ManagedKeyManager:
                 before = path.lstat()
                 if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
                     raise ManagedKeyConflict("inventory_unknown")
-                raw = path.read_bytes()
+                raw = self.read_encrypted_payload(path)
                 after = path.lstat()
                 if (before.st_dev, before.st_ino, before.st_size) != (
                     after.st_dev,
@@ -590,11 +614,11 @@ class ManagedKeyManager:
 
         def prepare(unit: SQLiteUnitOfWork):
             status = self._status_in(unit)
+            if status["ready"]:
+                return "ready", status
             inventory = self._inventory(unit)
             row = self._selection(unit)
             present, env_key, env_error = self._environment_key()
-            if status["ready"]:
-                return "ready", status
             if inventory["unknown"] or env_error is not None:
                 return "blocked", status
             pending = self._pending(unit)
@@ -649,7 +673,9 @@ class ManagedKeyManager:
         )
         if action == "create":
             await self._activate_empty_candidate(str(detail))
-        status = await self.status()
+        # A ready restart made no changes. Its transaction already checked the
+        # selected key and decrypted the inventory. Reads still verify generation.
+        status = detail if action == "ready" else await self.status()
         if status["ready"]:
             self._generation, self._revision = status["generation"], status["revision"]
         return status

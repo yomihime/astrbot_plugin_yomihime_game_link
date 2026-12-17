@@ -311,7 +311,7 @@ def verify_committed_storage(layout, selector=None, *, deep=True):
     target writes do not have to preserve that historical content hash.
     """
     try:
-        layout.assert_credential_writable()
+        layout.assert_credential_writable(for_migration=True)
         selector = selector or _read_selector(layout.instance_root, layout.data_root)
         if selector is None:
             raise ValueError
