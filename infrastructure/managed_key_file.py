@@ -42,7 +42,8 @@ class ManagedKeyFileError(RuntimeError):
 class ManagedKeyFiles:
     """Read or exclusively create one 32-byte key in an owner-private directory."""
 
-    def __init__(self, data_root: str | Path) -> None:
+    def __init__(self, data_root: str | Path, *, legacy_windows=False) -> None:
+        self._legacy_windows = legacy_windows
         self.data_root = Path(data_root)
         if not self.data_root.is_absolute() or ".." in self.data_root.parts:
             raise ManagedKeyFileError("key_file_invalid")
@@ -246,22 +247,28 @@ class ManagedKeyFiles:
     def _windows_create(self, name: str, key: bytes) -> None:
         from .windows.managed_key_io import create_key
 
-        create_key(self.data_root, self.root, name, _MAGIC + key)
+        create_key(
+            self.data_root, self.root, name, _MAGIC + key, legacy=self._legacy_windows
+        )
 
     def _windows_read(self, name: str) -> bytes:
         from .windows.managed_key_io import read_key
 
-        return read_key(self.data_root, self.root, name, _SIZE + 1)
+        return read_key(
+            self.data_root, self.root, name, _SIZE + 1, legacy=self._legacy_windows
+        )
 
     def _windows_confirm(self, name: str) -> bytes:
         from .windows.managed_key_io import confirm_key_durable
 
-        return confirm_key_durable(self.data_root, self.root, name, _SIZE + 1)
+        return confirm_key_durable(
+            self.data_root, self.root, name, _SIZE + 1, legacy=self._legacy_windows
+        )
 
     def _windows_entries(self) -> tuple[str, ...]:
         from .windows.managed_key_io import list_keys
 
-        return list_keys(self.data_root, self.root)
+        return list_keys(self.data_root, self.root, legacy=self._legacy_windows)
 
 
 __all__ = ["ManagedKeyFileError", "ManagedKeyFiles"]

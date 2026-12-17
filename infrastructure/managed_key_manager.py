@@ -91,7 +91,14 @@ class ManagedKeyManager:
         self.data_root = Path(data_root)
         self.secret_root = Path(secret_root)
         self.environment = environment or EnvironmentKeyProvider("YGL_SECRET_KEY")
-        self.files = files or ManagedKeyFiles(self.data_root)
+        self.files = files or ManagedKeyFiles(
+            self.data_root,
+            legacy_windows=(
+                storage_layout is not None
+                and storage_layout.legacy_windows
+                and storage_layout.key_data_root == self.data_root
+            ),
+        )
         self.storage_security = storage_security
         self.storage_write_guard = storage_write_guard
         self.storage_read_guard = storage_read_guard
@@ -317,6 +324,16 @@ class ManagedKeyManager:
             "key_names": set(key_names),
         }
 
+    def read_encrypted_payload(self, path: Path) -> bytes:
+        if self.storage_layout is not None and self.storage_layout.legacy_windows:
+            from .windows.managed_key_io import read_legacy_blob
+
+            try:
+                return read_legacy_blob(self.storage_layout.storage_root, path)
+            except ManagedKeyFileError:
+                raise OSError("credential file unavailable") from None
+        return path.read_bytes()
+
     def _decrypt_all(self, key: bytes, inventory: dict) -> None:
         try:
             cipher = AESGCM(key)
@@ -330,7 +347,7 @@ class ManagedKeyManager:
                 before = path.lstat()
                 if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
                     raise ManagedKeyConflict("inventory_unknown")
-                raw = path.read_bytes()
+                raw = self.read_encrypted_payload(path)
                 after = path.lstat()
                 if (before.st_dev, before.st_ino, before.st_size) != (
                     after.st_dev,

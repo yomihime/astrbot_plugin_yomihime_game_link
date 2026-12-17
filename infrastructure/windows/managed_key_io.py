@@ -44,14 +44,39 @@ def _resolve_owner_rights(native, owner, aces, allowed_owners):
     )
 
 
+# The old Launcher tree commonly inherits NTFS Modify / Read & Execute.
+# This exception belongs only to legacy data, never to the raw master key.
+_INHERITED_ACE = 0x10
+_MODIFY = 0x001301BF
+
+
+def _legacy_data_aces(native, aces):
+    # Authenticated Users and BUILTIN\Users only. Do not trust the group
+    # as an owner or drop any explicit, full-control or deny entry.
+    groups = {native._fixed_sid("S-1-5-11"), native._fixed_sid("S-1-5-32-545")}
+    return tuple(
+        ace
+        for ace in aces
+        if not (
+            ace.kind == 0
+            and ace.flags & _INHERITED_ACE
+            and not ace.flags & ~0x1F
+            and ace.sid in groups
+            and not _mapped_mask(ace.mask) & ~_MODIFY
+        )
+    )
+
+
 def _edge_acl(native, handle, operator, trusted, *, parent: bool, volume: bool = False):
     owner, aces = native.descriptor(handle)
-    allowed_owners = {operator, *trusted}
+    allowed = {operator, *trusted}
     if volume:
-        allowed_owners.add(native._fixed_sid(_TRUSTED_INSTALLER))
-    aces = _resolve_owner_rights(native, owner, aces, allowed_owners)
-    allowed = allowed_owners
-    forbidden = _PARENT_REPLACE if parent else _CHILD_REPLACE
+        allowed.add(native._fixed_sid(_TRUSTED_INSTALLER))
+    aces = _resolve_owner_rights(native, owner, aces, allowed)
+    _check_edges(aces, allowed, _PARENT_REPLACE if parent else _CHILD_REPLACE)
+
+
+def _check_edges(aces, allowed, forbidden):
     for ace in aces:
         if ace.kind not in {0, 1} or ace.flags & ~0x1F:
             raise ManagedKeyFileError()
@@ -136,11 +161,24 @@ def _private_descriptor(native: _SecurityNative):
             native.LocalFree(sid_text)
 
 
+def _check_directory_acl(native, handle, operator, trusted, role, legacy_data):
+    # Inspect one descriptor per open/recheck. Each directory is both a
+    # child of the previous component and a parent of the next one.
+    owner, aces = native.descriptor(handle)
+    allowed = {operator, *trusted}
+    aces = _resolve_owner_rights(native, owner, aces, allowed)
+    if legacy_data:
+        aces = _legacy_data_aces(native, aces)
+    _check_edges(aces, allowed, _PARENT_REPLACE | _CHILD_REPLACE)
+    if role == "data":
+        _validate_descriptor(owner, aces, operator, *trusted, role=role, directory=True)
+
+
 @contextmanager
-def _pin(path: Path, data_root: Path, *, private_data: bool = True):
+def _pin(path: Path, data_root: Path, *, private_data: bool = True, legacy=False):
     """Hold no-delete handles for each ancestor, validating ACL and FileID."""
     handles: list[fs._Handle] = []
-    proofs: list[tuple[fs._Handle, int, str, str]] = []
+    proofs: list[tuple[fs._Handle, int, str, str, bool]] = []
     try:
         fs._check_runtime()
         native = _SecurityNative()
@@ -163,7 +201,13 @@ def _pin(path: Path, data_root: Path, *, private_data: bool = True):
         serial, maximum = fs._volume_serial(native, volume)
         _edge_acl(native, volume, operator, trusted, parent=True, volume=True)
         expected = guid.rstrip("\\")
+        root_depth = len(data.components)
         for index, component in enumerate(spec.components):
+            # When opening keys, only its ancestors get legacy compatibility.
+            legacy_data = legacy and (
+                index < root_depth
+                or spec.components[root_depth].casefold() == "secrets"
+            )
             fs._validate_component(component, maximum)
             expected += "\\" + component
             role = (
@@ -191,36 +235,18 @@ def _pin(path: Path, data_root: Path, *, private_data: bool = True):
             fs._verify_opened(native, handle, identity, serial, directory=True)
             if native.final_path(handle).rstrip("\\").casefold() != expected.casefold():
                 raise ManagedKeyFileError()
-            _edge_acl(native, handle, operator, trusted, parent=True)
-            _edge_acl(native, handle, operator, trusted, parent=False)
-            if role == "data":
-                owner, aces = native.descriptor(handle)
-                aces = _resolve_owner_rights(
-                    native, owner, aces, {operator, trusted[0], trusted[1]}
-                )
-                _validate_descriptor(
-                    owner, aces, operator, *trusted, role=role, directory=True
-                )
-            proofs.append((handle, identity, expected, role))
+            _check_directory_acl(native, handle, operator, trusted, role, legacy_data)
+            proofs.append((handle, identity, expected, role, legacy_data))
         yield native, expected, serial, operator, trusted, handles[-1], maximum
         _edge_acl(native, volume, operator, trusted, parent=True, volume=True)
-        for handle, identity, expected_path, role in proofs:
+        for handle, identity, expected_path, role, legacy_data in proofs:
             fs._verify_opened(native, handle, identity, serial, directory=True)
             if (
                 native.final_path(handle).rstrip("\\").casefold()
                 != expected_path.casefold()
             ):
                 raise ManagedKeyFileError()
-            _edge_acl(native, handle, operator, trusted, parent=True)
-            _edge_acl(native, handle, operator, trusted, parent=False)
-            if role == "data":
-                owner, aces = native.descriptor(handle)
-                aces = _resolve_owner_rights(
-                    native, owner, aces, {operator, trusted[0], trusted[1]}
-                )
-                _validate_descriptor(
-                    owner, aces, operator, *trusted, role=role, directory=True
-                )
+            _check_directory_acl(native, handle, operator, trusted, role, legacy_data)
     except ManagedKeyFileError:
         raise
     except (OSError, ValueError, fs.WindowsScanError):
@@ -231,9 +257,9 @@ def _pin(path: Path, data_root: Path, *, private_data: bool = True):
 
 
 @contextmanager
-def _ensure_key_dir(data_root: Path, root: Path):
+def _ensure_key_dir(data_root: Path, root: Path, *, legacy=False):
     # Retain the verified parent and ancestor handles through key-file flush.
-    with _pin(data_root, data_root) as (
+    with _pin(data_root, data_root, legacy=legacy) as (
         native,
         _path,
         _serial,
@@ -253,7 +279,9 @@ class _UnlinkedFileError(ManagedKeyFileError):
     """The opened file lost its last name before verification completed."""
 
 
-def _file_check(native, handle, expected: str, serial: int, operator, trusted):
+def _file_check(
+    native, handle, expected: str, serial: int, operator, trusted, legacy_data=False
+):
     info = fs._get_info(native, handle)
     identity = fs._file_id(info)
     fs._verify_opened(native, handle, identity, serial, directory=False)
@@ -271,15 +299,19 @@ def _file_check(native, handle, expected: str, serial: int, operator, trusted):
     aces = _resolve_owner_rights(
         native, owner, aces, {operator, trusted[0], trusted[1]}
     )
+    if legacy_data:
+        aces = _legacy_data_aces(native, aces)
     _validate_descriptor(owner, aces, operator, *trusted, role="data", directory=False)
     return identity
 
 
-def create_key(data_root: Path, root: Path, name: str, payload: bytes) -> None:
+def create_key(
+    data_root: Path, root: Path, name: str, payload: bytes, *, legacy=False
+) -> None:
     try:
         with (
-            _ensure_key_dir(data_root, root),
-            _pin(root, data_root) as (
+            _ensure_key_dir(data_root, root, legacy=legacy),
+            _pin(root, data_root, legacy=legacy) as (
                 native,
                 root_path,
                 serial,
@@ -327,9 +359,27 @@ def create_key(data_root: Path, root: Path, name: str, payload: bytes) -> None:
         raise ManagedKeyFileError() from None
 
 
-def read_key(data_root: Path, root: Path, name: str, limit: int) -> bytes:
+def read_key(
+    data_root: Path, root: Path, name: str, limit: int, *, legacy=False
+) -> bytes:
+    return _read_verified_file(
+        data_root, root, name, limit, legacy=legacy, legacy_data=False
+    )
+
+
+def read_legacy_blob(data_root: Path, path: Path) -> bytes:
+    """Read ciphertext from the same handle that passed the legacy ACL policy."""
+    root = data_root / "secrets"
+    if path.parent != root or not path.name.endswith(".blob") or ":" in path.name:
+        raise ManagedKeyFileError()
+    return _read_verified_file(
+        data_root, root, path.name, None, legacy=True, legacy_data=True
+    )
+
+
+def _read_verified_file(data_root, root, name, limit, *, legacy, legacy_data):
     try:
-        with _pin(root, data_root) as (
+        with _pin(root, data_root, legacy=legacy) as (
             native,
             root_path,
             serial,
@@ -353,29 +403,30 @@ def read_key(data_root: Path, root: Path, name: str, limit: int) -> bytes:
             if value is None:
                 raise ManagedKeyFileError()
             with fs._Handle(native, value) as handle:
-                _file_check(native, handle, expected, serial, operator, trusted)
-                buffer = ctypes.create_string_buffer(limit)
-                read = wintypes.DWORD()
-                if not native.ReadFile(
-                    wintypes.HANDLE(handle.value),
-                    buffer,
-                    limit,
-                    ctypes.byref(read),
-                    None,
-                ):
-                    raise ManagedKeyFileError()
-                _file_check(native, handle, expected, serial, operator, trusted)
-                return bytes(buffer.raw[: read.value])
+                _file_check(
+                    native, handle, expected, serial, operator, trusted, legacy_data
+                )
+                info = fs._get_info(native, handle)
+                size = (int(info.nFileSizeHigh) << 32) | int(info.nFileSizeLow)
+                raw = fs._read_source_handle(
+                    native, handle, size, size if limit is None else limit
+                )
+                _file_check(
+                    native, handle, expected, serial, operator, trusted, legacy_data
+                )
+                return raw
     except ManagedKeyFileError:
         raise
     except (OSError, ValueError, fs.WindowsScanError):
         raise ManagedKeyFileError() from None
 
 
-def confirm_key_durable(data_root: Path, root: Path, name: str, limit: int) -> bytes:
+def confirm_key_durable(
+    data_root: Path, root: Path, name: str, limit: int, *, legacy=False
+) -> bytes:
     """Flush a previously written candidate through its verified file handle."""
     try:
-        with _pin(root, data_root) as (
+        with _pin(root, data_root, legacy=legacy) as (
             native,
             root_path,
             serial,
@@ -443,9 +494,9 @@ def _is_desktop_metadata(native, directory, serial, item) -> bool:
         return info.nNumberOfLinks == 1 and native.final_path(metadata) == expected
 
 
-def list_keys(data_root: Path, root: Path) -> tuple[str, ...]:
+def list_keys(data_root: Path, root: Path, *, legacy=False) -> tuple[str, ...]:
     try:
-        with _pin(data_root, data_root) as (
+        with _pin(data_root, data_root, legacy=legacy) as (
             native,
             _parent_path,
             _serial,
@@ -462,7 +513,7 @@ def list_keys(data_root: Path, root: Path) -> tuple[str, ...]:
                 return ()
             if len(child) != 1:
                 raise ManagedKeyFileError()
-            with _pin(root, data_root) as (
+            with _pin(root, data_root, legacy=legacy) as (
                 child_native,
                 _key_path,
                 serial,

@@ -211,6 +211,8 @@ Core、Host、SDK、FF14 的职责与模块入口见[模块维护速查](https:/
 
 ### Windows 文件系统要求
 
+Windows 旧实例的数据库仍在插件数据目录。使用加密凭据时，Launcher 及数据目录、SQLite 文件和存放密文的 `secrets/` 可继承“已验证用户”或“用户”组的常见读取、修改权限。`keys/` 和主密钥文件仍需限制访问，插件不会更改原有 ACL 或自动换钥。FFLogs 等业务凭据以 AES-GCM 密文保存。请保护主密钥文件和备份，同一运行账号下的恶意程序仍有可能读取密钥。
+
 Windows 下，数据和插件目录使用本地 NTFS 盘符路径。Core 使用 Win32 文件句柄校验文件身份、链接与访问权限，并在调用前检查所需的原生结构布局。32 位和 64 位 Python 3.13.9 均已实测原生文件操作。完整宿主的验证环境见上文。UNC 路径、重解析点和硬链接仍受现有文件操作限制。
 
-全新且无旧数据库、密钥或秘密库存的 Windows 实例由存储选择器在运行身份的 KnownFolder LocalAppData 下建立实例专属私密目录，敏感数据库、密钥及相关临时和恢复文件使用选中的布局；不信任 `LOCALAPPDATA` 环境变量，也不先改整个 AstrBot 数据目录的 ACL。对现有布局，Host 先核验权威存储根和数据库；通过后才尝试隔离凭据子树。若子树权限不合格，安全状态会显示 blocked/unknown，环境密钥和库存摘要保持未知，所有秘密读写被锁存拒绝。身份或访问条件修正后需正常冷重启同一 Host；selector、数据库及原密钥保留。不要用手动改 ACL、清 selector、删除数据或重填原密钥排障。CLI 只提供只读计划，生产旧库迁移 adapter 尚不支持。原有目录 ACL 不会被自动修复；详见[凭据存储合同](docs/credential-storage.md)和[Windows 文件系统要求](#windows-文件系统要求)。
+全新且无旧数据库、密钥或秘密库存的 Windows 实例由存储选择器在运行身份的 KnownFolder LocalAppData 下建立实例专属私密目录，敏感数据库、密钥及相关临时和恢复文件使用选中的布局；不信任 `LOCALAPPDATA` 环境变量，也不先改整个 AstrBot 数据目录的 ACL。对私有布局，Host 先核验权威存储根和数据库；通过后才尝试隔离凭据子树。若子树权限不合格，安全状态会显示 blocked/unknown，环境密钥和库存摘要保持未知，所有秘密读写被锁存拒绝。身份或访问条件修正后需正常冷重启同一 Host；selector、数据库及原密钥保留。不要用手动改 ACL、清 selector、删除数据或重填原密钥排障。CLI 只提供只读计划，生产旧库迁移 adapter 尚不支持。原有目录 ACL 不会被自动修复；详见[凭据存储合同](docs/credential-storage.md)和[Windows 文件系统要求](#windows-文件系统要求)。

@@ -135,7 +135,9 @@ _DATABASE_FILES = tuple(
 )
 
 
-def _checked_file_id(native, named, serial, operator, trusted, *, optional=False):
+def _checked_file_id(
+    native, named, serial, operator, trusted, *, optional=False, legacy_data=False
+):
     value = fs._handle_value(
         native.CreateFileW(
             named,
@@ -152,7 +154,7 @@ def _checked_file_id(native, named, serial, operator, trusted, *, optional=False
             return None
         raise ManagedKeyFileError()
     with fs._Handle(native, value) as child:
-        return _file_check(native, child, named, serial, operator, trusted)
+        return _file_check(native, child, named, serial, operator, trusted, legacy_data)
 
 
 class WindowsPrivateStorageGuard:
@@ -164,7 +166,9 @@ class WindowsPrivateStorageGuard:
         *,
         create_children: bool = True,
         isolate_credentials: bool = False,
+        legacy: bool = False,
     ):
+        self._legacy = legacy and not create_children
         self.root = root
         self.create_children = create_children
         self.isolate_credentials = isolate_credentials
@@ -176,7 +180,7 @@ class WindowsPrivateStorageGuard:
             raise ManagedKeyFileError()
         stack = ExitStack()
         try:
-            stack.enter_context(_pin(self.root, self.root))
+            stack.enter_context(_pin(self.root, self.root, legacy=self._legacy))
             self._stack = stack
             self._credentials_blocked = False
             if self.isolate_credentials or not self.create_children:
@@ -224,7 +228,7 @@ class WindowsPrivateStorageGuard:
         credentials = {name: [] for name in _CREDENTIAL_DIRECTORIES}
         fixed_files = {}
         count = 0
-        with _pin(self.root, self.root) as (
+        with _pin(self.root, self.root, legacy=self._legacy) as (
             native,
             expected,
             serial,
@@ -257,7 +261,12 @@ class WindowsPrivateStorageGuard:
                     fixed_files[name] = entry.file_id
                 elif (
                     _checked_file_id(
-                        native, expected + "\\" + entry.name, serial, operator, trusted
+                        native,
+                        expected + "\\" + entry.name,
+                        serial,
+                        operator,
+                        trusted,
+                        legacy_data=self._legacy,
                     )
                     != entry.file_id
                 ):
@@ -273,6 +282,7 @@ class WindowsPrivateStorageGuard:
                         operator,
                         trusted,
                         optional=True,
+                        legacy_data=self._legacy,
                     )
                 except _UnlinkedFileError:
                     # A commit can unlink the journal while our handle is open.
@@ -306,7 +316,9 @@ class WindowsPrivateStorageGuard:
                 if not self.create_children:
                     continue
                 child = create_private_directory(self.root, name)
-            native, _, _, _, _, handle, _ = stack.enter_context(_pin(child, self.root))
+            native, _, _, _, _, handle, _ = stack.enter_context(
+                _pin(child, self.root, legacy=self._legacy)
+            )
             if (
                 identities
                 and fs._file_id(fs._get_info(native, handle)) != identities[0]
@@ -330,7 +342,7 @@ class WindowsPrivateStorageGuard:
             directory, depth = pending.pop()
             if depth > 32:
                 raise ManagedKeyFileError()
-            with _pin(directory, self.root) as (
+            with _pin(directory, self.root, legacy=self._legacy) as (
                 native,
                 expected,
                 serial,
@@ -361,6 +373,8 @@ class WindowsPrivateStorageGuard:
                             serial,
                             operator,
                             trusted,
+                            legacy_data=self._legacy
+                            and directory.is_relative_to(self.root / "secrets"),
                         )
                         != entry.file_id
                     ):
