@@ -62,7 +62,7 @@ class LegacyWindowsCredentialTests(unittest.IsolatedAsyncioTestCase):
         self.assert_inherited_launcher_permissions(keys / key.name)
         (self.key_file,) = (self.data / "keys").glob("master-*.key")
 
-    def assert_inherited_launcher_permissions(self, path):
+    def inherited_permissions(self, path):
         native = _SecurityNative()
         value = fs._handle_value(
             native.CreateFileW(
@@ -78,11 +78,15 @@ class LegacyWindowsCredentialTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(value)
         with fs._Handle(native, value) as handle:
             _, aces = native.descriptor(handle)
-        effective_inherited = {
+        return {
             (ace.sid, ace.mask)
             for ace in aces
             if ace.kind == 0 and ace.flags & 0x10 and not ace.flags & 0x08
         }
+
+    def assert_inherited_launcher_permissions(self, path):
+        native = _SecurityNative()
+        effective_inherited = self.inherited_permissions(path)
         self.assertIn((native._fixed_sid("S-1-5-11"), 0x1301BF), effective_inherited)
         self.assertIn(
             (native._fixed_sid("S-1-5-32-545"), 0x1200A9), effective_inherited
@@ -169,6 +173,39 @@ class LegacyWindowsCredentialTests(unittest.IsolatedAsyncioTestCase):
             hashlib.sha256(self.key_file.read_bytes()).digest(), key_digest
         )
         self.assert_inherited_launcher_permissions(self.data)
+
+    async def test_extra_inherited_reader_on_old_ciphertext_allows_reopen_and_save(
+        self,
+    ):
+        fixture = native_fixture.WindowsPrivateStorageTests
+        secrets = self.data / "secrets"
+        original = secrets.rename(self.owned / "original")
+        fixture.descriptor_directory(
+            self, secrets.relative_to(self.owned), "(A;OICIID;0x1200a9;;;WD)"
+        )
+        shutil.copytree(
+            original, secrets, copy_function=shutil.copyfile, dirs_exist_ok=True
+        )
+        layout = self.legacy_layout()
+        blob = layout.secret_root / (self.old_ref.token + ".blob")
+        for path in (layout.secret_root, blob):
+            self.assertIn(
+                (_SecurityNative()._fixed_sid("S-1-1-0"), 0x1200A9),
+                self.inherited_permissions(path),
+            )
+        owner = SecretOwner("owner", "game_link/ff14", "client_secret", "previous")
+        async with self.services(layout) as (manager, store):
+            self.assertTrue((await manager.startup())["ready"])
+            self.assertEqual(
+                await store.read(self.old_ref, owner=owner), b"SYNTHETIC LEGACY VALUE"
+            )
+            ref = await self.save(store, b"UPDATED CIPHERTEXT", "updated")
+        async with self.services(self.legacy_layout()) as (manager, store):
+            self.assertTrue((await manager.startup())["ready"])
+            updated = SecretOwner("owner", "game_link/ff14", "client_secret", "updated")
+            self.assertEqual(
+                await store.read(ref, owner=updated), b"UPDATED CIPHERTEXT"
+            )
 
     async def test_existing_database_initializes_its_first_private_key(self):
         data = self.data.with_name("another-data")

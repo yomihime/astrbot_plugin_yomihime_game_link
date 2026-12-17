@@ -142,6 +142,26 @@ class ManagedKeyAclBoundariesTests(unittest.TestCase):
         with self.assertRaises(WindowsMaintenanceError):
             check((*grants, _Ace(0, inherited, 1, b"outside")))
 
+    def test_extra_inherited_read_only_access_is_specific_to_legacy_ciphertext(self):
+        reader = _Ace(0, 0x10, 0x1200A9, b"outside")
+
+        def check(ace, *, role="ciphertext", legacy=True):
+            _check_directory_acl(
+                _Descriptor(OPERATOR, (ace,)), object(), OPERATOR, TRUSTED, role, legacy
+            )
+
+        check(reader)
+        with self.assertRaises(WindowsMaintenanceError):
+            check(reader, role="data")
+        with self.assertRaises(WindowsMaintenanceError):
+            check(reader, legacy=False)
+        for flags, rights in ((0, 0x1200A9), (0x10, 0x1200AB), (0x10, 0x1301BF)):
+            with (
+                self.subTest(rights=rights),
+                self.assertRaises((ManagedKeyFileError, WindowsMaintenanceError)),
+            ):
+                check(_Ace(0, flags, rights, b"outside"))
+
     def test_inherit_only_allow_is_not_effective_on_ancestor_edge(self):
         inherited_for_children = _Ace(
             0, INHERIT_ONLY_ACE | 3, FULL_CONTROL, AUTHENTICATED_USERS

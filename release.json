@@ -22,8 +22,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "a684343ff90fe983853ff46779d8e56f2ab25b6fe4363b0073556fc8eba70448",
-      "size": 14634
+      "sha256": "02b3e3376fbc64be5eb2624c6f02c53331f142ef5b5cf525519c5440ed9bb214",
+      "size": 14891
     },
     {
       "path": "LICENSE",
@@ -32,8 +32,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "d6fe3ce7bc96a76a0027dd05435b11db048ae276dab1b91b5648ebc57005a5f9",
-      "size": 32127
+      "sha256": "debdeedb561ee6e6826df118efc819c2794cfc2da21a72593899e2e6d6dc5a2e",
+      "size": 32288
     },
     {
       "path": "SDK-LICENSE",
@@ -622,8 +622,8 @@
     },
     {
       "path": "infrastructure/windows/managed_key_io.py",
-      "sha256": "789d9ef8ad46d300144b436405f66699d5bf5b4467bb462fbacd6999ba2a8b41",
-      "size": 19308
+      "sha256": "6478f80bad4f2c2c27c54a12e1f1406392fff2cef30ed0d965768007f4b5463c",
+      "size": 20095
     },
     {
       "path": "infrastructure/windows/private.py",
@@ -642,12 +642,12 @@
     },
     {
       "path": "main.py",
-      "sha256": "4d399358cc988b1aac7d5ce790aca76414698c820302431bda7111a3c77e2fb5",
+      "sha256": "7b4ba5751259976fe35519c1184316ea88e901087fe1f5e526849646c2cba1d2",
       "size": 18447
     },
     {
       "path": "metadata.yaml",
-      "sha256": "60a1716f8026b328c83b2a4a0f07238573e143b5670cbf1bfe092dc5214a79a3",
+      "sha256": "e930a8e462985d3f50e1e84a9d8963fc559f56563f7b2af91b4d4924ea702f8f",
       "size": 338
     },
     {
@@ -1812,11 +1812,11 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "f8929ec43c26af8afc5054cbfa26eed28f52e1a9295ba1d956ee8cf85191a734",
+  "payload_digest": "5bd0ea2d16f89ed944370fa141c92e66807027c67dd07651255bf7d1f728325c",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"
   },
-  "release": "0.2.15",
+  "release": "0.2.16",
   "schema": "ygl.release/2"
 }
