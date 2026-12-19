@@ -133,6 +133,45 @@ class ManagedKeyFilesTests(unittest.TestCase):
         self.store.create(self.second, b"z" * 32)
         self.assertEqual(self.store.read(self.second), b"z" * 32)
 
+    def test_inventory_preserves_unknown_and_linked_desktop_files(self):
+        self.store.create(self.first, bytes(range(32)))
+        key_name = f"master-{self.first}.key"
+        root = self.store.root
+        if os.name == "nt":
+            root.rename(self.data / "KeYs")
+        for name in ("DESKTOP.INI", "Thumbs.Db", ".DS_Store"):
+            (root / name).write_bytes(b"synthetic desktop metadata")
+        self.assertEqual(self.store.entries(), (key_name,))
+        os.link(root / "Thumbs.Db", self.data / "second-link")
+        (root / "DESKTOP.INI").unlink()
+        (root / "DESKTOP.INI").mkdir()
+        (root / "other.ini").touch()
+        self.assertEqual(
+            set(self.store.entries()),
+            {key_name, "Thumbs.Db", "DESKTOP.INI", "other.ini"},
+        )
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory link counts")
+    def test_linked_directory_may_report_one_on_overlay_filesystems(self):
+        self.store.create(self.first, bytes(range(32)))
+        directory = self.store.root.stat()
+        real_fstat = os.fstat
+
+        def fstat(fd):
+            info = real_fstat(fd)
+            if os.path.samestat(directory, info):
+                fields = list(info)
+                fields[3] = links  # st_nlink in the portable stat_result tuple
+                return os.stat_result(fields)
+            return info
+
+        with patch("os.fstat", side_effect=fstat):
+            links = 1
+            self.assertEqual(self.store.read(self.first), bytes(range(32)))
+            links = 0
+            with self.assertRaises(ManagedKeyFileError):
+                self.store.read(self.first)
+
     def test_invalid_names_and_lengths_never_create(self):
         for identifier in ("../escape", "A" * 32, "", "a" * 31):
             with (

@@ -66,6 +66,8 @@ class _Event:
     cancelled: bool
     sequence: int
     stamp: datetime | None
+    rdates: tuple[Any, ...]
+    exdates: tuple[Any, ...]
 
 
 def parse_ics(
@@ -127,8 +129,6 @@ def parse_ics(
     for component in events:
         try:
             item = _read_event(component, display_tz, reject_floating=reject_floating)
-            if sum(1 for _ in component.property_items()) > MAX_PROPERTIES_PER_EVENT:
-                raise _SeriesProblem("PROPERTY_LIMIT")
             groups.setdefault(item.uid, []).append(item)
         except _SeriesProblem as problem:
             uid = _safe_uid(component)
@@ -232,9 +232,14 @@ def _read_event(
 ) -> _Event:
     if any(name in component for name in ("DURATION", "EXRULE")):
         raise _SeriesProblem("INVALID_EVENT")
-    if any(
-        len(_properties(component, name)) > 1
-        for name in (
+    # Keep property_items() semantics for repeated and nested properties.
+    # Expand it once per event, including the recurrence date lists.
+    seen = set()
+    rdates, exdates = [], []
+    properties = component.property_items()
+    for key, value in properties:
+        name = str(key).upper()
+        if name in {
             "UID",
             "DTSTART",
             "DTEND",
@@ -243,9 +248,14 @@ def _read_event(
             "DTSTAMP",
             "RECURRENCE-ID",
             "RRULE",
-        )
-    ):
-        raise _SeriesProblem("INVALID_EVENT")
+        }:
+            if name in seen:
+                raise _SeriesProblem("INVALID_EVENT")
+            seen.add(name)
+        elif name == "RDATE":
+            rdates.append(value)
+        elif name == "EXDATE":
+            exdates.append(value)
     uid = _safe_uid(component)
     if uid is None:
         raise _SeriesProblem("INVALID_EVENT")
@@ -307,6 +317,8 @@ def _read_event(
         raise
     except (KeyError, TypeError, ValueError, OverflowError):
         raise _SeriesProblem("INVALID_EVENT") from None
+    if len(properties) > MAX_PROPERTIES_PER_EVENT:
+        raise _SeriesProblem("PROPERTY_LIMIT")
     return _Event(
         component,
         uid,
@@ -317,6 +329,8 @@ def _read_event(
         status == "CANCELLED",
         sequence,
         stamp,
+        tuple(rdates),
+        tuple(exdates),
     )
 
 
@@ -473,9 +487,7 @@ def _expand_series(
     rdates: list[date | datetime] = []
     exdate_count = 0
     try:
-        if len(_properties(component, "RRULE")) > 1:
-            raise _SeriesProblem("UNSUPPORTED_RECURRENCE")
-        for prop in _properties(component, "EXDATE"):
+        for prop in master.exdates:
             for value in prop.dts:
                 exdate_count += 1
                 candidate = _temporal(
@@ -483,7 +495,7 @@ def _expand_series(
                 )
                 _validate_same_temporal_kind(start, candidate)
                 exdates.add(_identity(candidate))
-        for prop in _properties(component, "RDATE"):
+        for prop in master.rdates:
             if str(prop.params.get("VALUE", "")).upper() == "PERIOD":
                 raise _SeriesProblem("UNSUPPORTED_RECURRENCE")
             for value in prop.dts:
@@ -735,12 +747,6 @@ def _bounded_recurrence(
     except Exception:
         raise _SeriesProblem("UNSUPPORTED_RECURRENCE") from None
     return recurrence, target, work
-
-
-def _properties(component: Any, name: str) -> list[Any]:
-    return [
-        value for key, value in component.property_items() if str(key).upper() == name
-    ]
 
 
 def _add_duration(value: date | datetime, duration: timedelta | Any) -> date | datetime:

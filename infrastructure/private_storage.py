@@ -86,13 +86,23 @@ class PrivateStorageLayout:
         # not prevent unrelated Core/global settings from starting.
         return nullcontext(self)
 
-    def assert_credential_writable(self):
+    @property
+    def legacy_windows(self):
+        return (
+            os.name == "nt"
+            and self.security_status == "legacy_review_required"
+            and self.storage_root == self.data_root
+        )
+
+    def assert_credential_writable(self, *, for_migration=False):
         if os.name == "nt":
             from .windows.private import WindowsPrivateStorageGuard
 
             try:
                 with WindowsPrivateStorageGuard(
-                    self.storage_root, create_children=False
+                    self.storage_root,
+                    create_children=False,
+                    legacy=self.legacy_windows and not for_migration,
                 ):
                     pass
             except Exception:

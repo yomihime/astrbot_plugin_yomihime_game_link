@@ -930,6 +930,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         registry = _registry()
         controller = LifecycleController(registry)
         state, _ = await _activate(registry, controller)
+        self.assertIs(controller.state("pkg/mod"), state)
         issuer = controller.issuer
         view = issuer.issue(
             origin=InvocationOrigin.COMMAND,
@@ -961,6 +962,10 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             ),
             {"other": validate_contract(ModuleHandlers({"read": _Handler()}, {}, {}))},
         )
+        projected = controller.state("pkg/mod")
+        self.assertEqual(projected.registry_revision, registry.snapshot().revision)
+        self.assertGreater(projected.registry_revision, state.registry_revision)
+        self.assertEqual(projected.health_revisions, state.health_revisions)
         controller.guard(
             "pkg/mod",
             epoch=state.epoch,

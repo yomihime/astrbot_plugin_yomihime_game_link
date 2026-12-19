@@ -95,9 +95,9 @@ async def bounded_body(request):
         raise ValueError("invalid management body")
     body = bytearray()
     async for chunk in request._request.stream():
-        body.extend(chunk)
-        if len(body) > BODY_LIMIT:
+        if len(body) + len(chunk) > BODY_LIMIT:
             raise ValueError("management body is too large")
+        body.extend(chunk)
 
     def unique(pairs):
         result = {}
@@ -160,7 +160,7 @@ async def bounded_font_upload(request):
     )
     if header_match is None:
         raise ValueError("invalid upload")
-    content = bytes(body[header_end + 4 : -len(suffix)])
+    content = bytes(memoryview(body)[header_end + 4 : -len(suffix)])
     if len(content) != FONT_SIZE:
         raise ValueError("invalid upload")
     return {"content": content}

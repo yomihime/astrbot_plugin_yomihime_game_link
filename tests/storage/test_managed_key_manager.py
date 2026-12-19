@@ -115,6 +115,7 @@ class ManagedKeyTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_ciphertext_blocks_creation_and_restore_validates_all(
         self,
     ) -> None:
+        os.environ["YGL_SECRET_KEY"] = ""
         old_key = bytes(range(32))
         self._insert_secret(old_key)
         status = await self.manager.startup()
@@ -172,11 +173,76 @@ class ManagedKeyTests(unittest.IsolatedAsyncioTestCase):
         finally:
             connection.close()
 
-    async def test_explicit_empty_environment_never_falls_back(self) -> None:
+    async def test_empty_environment_initializes_once_and_reuses_managed_key(self):
+        os.environ["YGL_SECRET_KEY"] = ""
+        initial = await self.manager.startup()
+        self.assertEqual(initial["source"], "managed")
+        self.assertFalse(initial["environment_present"])
+        key = self.manager.get_key()
+        restarted = ManagedKeyManager(
+            self.database, self.root, self.root / "secrets", files=self.files
+        )
+        with patch.object(self.files, "entries", wraps=self.files.entries) as entries:
+            self.assertEqual(await restarted.startup(), initial)
+            entries.assert_called_once_with()
+        self.assertEqual(restarted.get_key(), key)
+        self.assertEqual(list(self.files.saved.values()), [key])
+
+    async def test_empty_environment_cannot_replace_selected_environment_key(self):
+        os.environ["YGL_SECRET_KEY"] = base64.b64encode(bytes(range(32))).decode()
+        initial = await self.manager.startup()
+        self.assertEqual(initial["source"], "environment")
         os.environ["YGL_SECRET_KEY"] = ""
         status = await self.manager.startup()
-        self.assertEqual(status["state"], "initialization_failed")
+        self.assertEqual(status["reason_code"], "environment_key_missing")
+        self.assertEqual(status["revision"], initial["revision"])
+        with self.assertRaises(SecretKeyUnavailable):
+            self.manager.get_key()
         self.assertEqual(self.files.saved, {})
+
+    async def test_malformed_environment_and_conflicting_key_block_use(self):
+        for value in (" ", "invalid"):
+            with self.subTest(value=value):
+                os.environ["YGL_SECRET_KEY"] = value
+                self.assertEqual(
+                    (await self.manager.startup())["reason_code"],
+                    "environment_key_invalid",
+                )
+                self.assertEqual(self.files.saved, {})
+        del os.environ["YGL_SECRET_KEY"]
+        await self.manager.startup()
+        saved = self.files.saved.copy()
+        for value, reason in (
+            (" ", "environment_key_invalid"),
+            (base64.b64encode(b"x" * 32).decode(), "environment_key_conflict"),
+        ):
+            with self.subTest(reason=reason):
+                os.environ["YGL_SECRET_KEY"] = value
+                self.assertEqual((await self.manager.startup())["reason_code"], reason)
+                with self.assertRaises(SecretKeyUnavailable):
+                    self.manager.get_key()
+                self.assertEqual(self.files.saved, saved)
+
+    async def test_secrets_inventory_ignores_only_regular_desktop_metadata(self):
+        directory = self.root / "secrets"
+        directory.mkdir()
+        before = await self.manager.status()
+        for name in ("DESKTOP.INI", "Thumbs.Db", ".DS_Store"):
+            (directory / name).write_bytes(b"synthetic desktop metadata")
+        self.assertEqual(await self.manager.status(), before)
+        (directory / ".DS_Store").unlink()
+        for name in ("desktop.ini.bak", ".d\u017f_store"):
+            with self.subTest(name=name):
+                file = directory / name
+                file.touch()
+                self.assertEqual((await self.manager.startup())["state"], "unknown")
+                file.unlink()
+        link = self.root / "other-link"
+        os.link(directory / "DESKTOP.INI", link)
+        self.assertEqual((await self.manager.startup())["state"], "unknown")
+        self.assertEqual(self.files.saved, {})
+        link.unlink()
+        self.assertTrue((await self.manager.startup())["ready"])
 
     async def test_corrupt_selected_file_restores_to_new_id_without_overwrite(
         self,

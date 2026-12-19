@@ -12,6 +12,7 @@ from ygl_test_subject.infrastructure.windows.maintenance import (
     _validate_descriptor,
 )
 from ygl_test_subject.infrastructure.windows.managed_key_io import (
+    _check_directory_acl,
     _edge_acl,
     _resolve_owner_rights,
 )
@@ -106,6 +107,60 @@ class ManagedKeyAclBoundariesTests(unittest.TestCase):
                 role="data",
                 directory=True,
             )
+
+    def test_legacy_compatibility_is_limited_to_common_inherited_data_rights(self):
+        inherited = 0x10
+        modify = 0x1301BF
+        grants = (
+            _Ace(0, inherited, modify, AUTHENTICATED_USERS),
+            _Ace(0, inherited | INHERIT_ONLY_ACE, modify, AUTHENTICATED_USERS),
+            _Ace(0, inherited, 0x1200A9, b"S-1-5-32-545"),
+        )
+
+        def check(aces, *, legacy=True, owner=OPERATOR, role="data"):
+            _check_directory_acl(
+                _Descriptor(owner, aces), object(), OPERATOR, TRUSTED, role, legacy
+            )
+
+        check(grants)
+        check(grants, role="ancestor")
+        with self.assertRaises(ManagedKeyFileError):
+            check(grants, legacy=False)
+        with self.assertRaises(ManagedKeyFileError):
+            check(grants, owner=AUTHENTICATED_USERS)
+        for ace in (
+            _Ace(0, 0, modify, AUTHENTICATED_USERS),
+            _Ace(0, inherited, DELETE, b"outside"),
+            _Ace(0, inherited, FILE_DELETE_CHILD, AUTHENTICATED_USERS),
+            _Ace(0, inherited, 0x40000, AUTHENTICATED_USERS),
+            _Ace(0, inherited, 0x80000, b"S-1-5-32-545"),
+            _Ace(0, inherited, FULL_CONTROL, AUTHENTICATED_USERS),
+            _Ace(0, inherited, 0x10000000, AUTHENTICATED_USERS),
+        ):
+            with self.subTest(ace=ace), self.assertRaises(ManagedKeyFileError):
+                check((*grants, ace))
+        with self.assertRaises(WindowsMaintenanceError):
+            check((*grants, _Ace(0, inherited, 1, b"outside")))
+
+    def test_extra_inherited_read_only_access_is_specific_to_legacy_ciphertext(self):
+        reader = _Ace(0, 0x10, 0x1200A9, b"outside")
+
+        def check(ace, *, role="ciphertext", legacy=True):
+            _check_directory_acl(
+                _Descriptor(OPERATOR, (ace,)), object(), OPERATOR, TRUSTED, role, legacy
+            )
+
+        check(reader)
+        with self.assertRaises(WindowsMaintenanceError):
+            check(reader, role="data")
+        with self.assertRaises(WindowsMaintenanceError):
+            check(reader, legacy=False)
+        for flags, rights in ((0, 0x1200A9), (0x10, 0x1200AB), (0x10, 0x1301BF)):
+            with (
+                self.subTest(rights=rights),
+                self.assertRaises((ManagedKeyFileError, WindowsMaintenanceError)),
+            ):
+                check(_Ace(0, flags, rights, b"outside"))
 
     def test_inherit_only_allow_is_not_effective_on_ancestor_edge(self):
         inherited_for_children = _Ace(

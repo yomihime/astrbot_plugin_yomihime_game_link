@@ -16,7 +16,13 @@ from pathlib import Path
 from ..managed_key_file import ManagedKeyFileError
 from . import fs
 from .maintenance import READ_CONTROL
-from .managed_key_io import _bindings, _file_check, _pin, _private_descriptor
+from .managed_key_io import (
+    _bindings,
+    _file_check,
+    _pin,
+    _private_descriptor,
+    _UnlinkedFileError,
+)
 
 
 def current_user_local_app_data() -> Path:
@@ -122,7 +128,33 @@ def publish_private_document(instance: Path, name: str, payload: bytes) -> None:
             raise ManagedKeyFileError()
 
 
-_CREDENTIAL_DIRECTORIES = frozenset({"keys", "secrets", "temp", "recovery"})
+_CREDENTIAL_DIRECTORIES = ("keys", "secrets", "temp", "recovery")
+_DATABASE_NAME = "runtime.sqlite3"
+_DATABASE_FILES = tuple(
+    _DATABASE_NAME + suffix for suffix in ("", "-wal", "-shm", "-journal")
+)
+
+
+def _checked_file_id(
+    native, named, serial, operator, trusted, *, optional=False, legacy_data=False
+):
+    value = fs._handle_value(
+        native.CreateFileW(
+            named,
+            READ_CONTROL | fs.FILE_READ_ATTRIBUTES | fs.FILE_READ_DATA,
+            7,
+            None,
+            fs.OPEN_EXISTING,
+            fs.FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    )
+    if value is None:
+        if optional and native.last_error() == 2:  # ERROR_FILE_NOT_FOUND
+            return None
+        raise ManagedKeyFileError()
+    with fs._Handle(native, value) as child:
+        return _file_check(native, child, named, serial, operator, trusted, legacy_data)
 
 
 class WindowsPrivateStorageGuard:
@@ -134,7 +166,9 @@ class WindowsPrivateStorageGuard:
         *,
         create_children: bool = True,
         isolate_credentials: bool = False,
+        legacy: bool = False,
     ):
+        self._legacy = legacy and not create_children
         self.root = root
         self.create_children = create_children
         self.isolate_credentials = isolate_credentials
@@ -146,22 +180,20 @@ class WindowsPrivateStorageGuard:
             raise ManagedKeyFileError()
         stack = ExitStack()
         try:
-            stack.enter_context(_pin(self.root, self.root))
+            stack.enter_context(_pin(self.root, self.root, legacy=self._legacy))
             self._stack = stack
             self._credentials_blocked = False
-            if self.isolate_credentials:
+            if self.isolate_credentials or not self.create_children:
                 # Prove the database boundary before touching credential trees.
                 # Missing DB + unsafe credentials is not a fresh installation.
-                database_exists, count = self._validate_tree(
-                    [(self.root, 0)], exclude_credentials=True
-                )
+                database_exists, credentials, count = self._inspect_storage_root()
                 children = ExitStack()
                 try:
-                    roots = self._pin_credentials(children)
+                    roots = self._pin_credentials(children, credentials)
                     self._validate_tree(roots, initial_count=count)
                 except (ManagedKeyFileError, OSError, fs.WindowsScanError):
                     children.close()
-                    if not database_exists:
+                    if not self.isolate_credentials or not database_exists:
                         raise
                     # This exact handle set stays blocked until a cold reopen.
                     # No key, secret, fallback layout or replacement DB is read.
@@ -177,15 +209,121 @@ class WindowsPrivateStorageGuard:
             stack.close()
             raise
 
-    def _pin_credentials(self, stack):
+    def _inspect_storage_root(self):
+        # SQLite may create or remove a journal after enumeration. Only repeat
+        # a clean inspection with a different sidecar identity, on the same DB.
+        first_database = None
+        for attempt in range(3):
+            database, credentials, count, changed = self._inspect_storage_root_once()
+            if attempt == 0:
+                first_database = database
+            elif first_database != database:
+                raise ManagedKeyFileError()
+            if not changed:
+                return database is not None, credentials, count
+        raise ManagedKeyFileError()
+
+    def _inspect_storage_root_once(self):
+        sidecars_changed = False
+        credentials = {name: [] for name in _CREDENTIAL_DIRECTORIES}
+        fixed_files = {}
+        count = 0
+        with _pin(self.root, self.root, legacy=self._legacy) as (
+            native,
+            expected,
+            serial,
+            operator,
+            trusted,
+            handle,
+            maximum,
+        ):
+            for entry in fs._enumerate(
+                native, handle, max_entries=8192, max_component=maximum
+            ):
+                name = entry.name.casefold()
+                if name in credentials:
+                    credentials[name].append(entry.file_id)
+                    continue
+                if name not in _DATABASE_FILES and not name.startswith(
+                    _DATABASE_NAME + "-mj"
+                ):
+                    continue
+                count += 1
+                if entry.attributes & (
+                    fs.FILE_ATTRIBUTE_DIRECTORY
+                    | fs.FILE_ATTRIBUTE_DEVICE
+                    | fs.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise ManagedKeyFileError()
+                if name in _DATABASE_FILES:
+                    if name in fixed_files:
+                        raise ManagedKeyFileError()
+                    fixed_files[name] = entry.file_id
+                elif (
+                    _checked_file_id(
+                        native,
+                        expected + "\\" + entry.name,
+                        serial,
+                        operator,
+                        trusted,
+                        legacy_data=self._legacy,
+                    )
+                    != entry.file_id
+                ):
+                    raise ManagedKeyFileError()
+            # Match what SQLite will actually open, including absent names.
+            # Enumeration alone does not prove the result of an NTFS name lookup.
+            for name in _DATABASE_FILES:
+                try:
+                    identity = _checked_file_id(
+                        native,
+                        expected + "\\" + name,
+                        serial,
+                        operator,
+                        trusted,
+                        optional=True,
+                        legacy_data=self._legacy,
+                    )
+                except _UnlinkedFileError:
+                    # A commit can unlink the journal while our handle is open.
+                    # Force a new scan even if it wasn't present in the first one.
+                    if name == _DATABASE_NAME:
+                        raise
+                    sidecars_changed = True
+                    continue
+                if identity != fixed_files.get(name):
+                    if name == _DATABASE_NAME:
+                        raise ManagedKeyFileError()
+                    sidecars_changed = True
+        return fixed_files.get(_DATABASE_NAME), credentials, count, sidecars_changed
+
+    def _pin_credentials(self, stack, credentials=None):
         roots = []
-        for name in ("keys", "secrets", "temp", "recovery"):
+        for name in _CREDENTIAL_DIRECTORIES:
             child = self.root / name
-            if self.create_children:
+            identities = credentials[name] if credentials is not None else []
+            if len(identities) > 1:
+                raise ManagedKeyFileError()
+            if credentials is not None and not identities:
+                try:
+                    child.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    # A short name or other alias resolved to an unrelated entry.
+                    raise ManagedKeyFileError()
+            if not identities:
+                if not self.create_children:
+                    continue
                 child = create_private_directory(self.root, name)
-            elif not child.exists():
-                continue
-            stack.enter_context(_pin(child, self.root))
+            native, _, _, _, _, handle, _ = stack.enter_context(
+                _pin(child, self.root, legacy=self._legacy)
+            )
+            if (
+                identities
+                and fs._file_id(fs._get_info(native, handle)) != identities[0]
+            ):
+                raise ManagedKeyFileError()
             roots.append((child, 1))
         return roots
 
@@ -198,14 +336,13 @@ class WindowsPrivateStorageGuard:
             raise ManagedKeyFileError()
         self._validate_tree([(self.root, 0)])
 
-    def _validate_tree(self, roots, *, exclude_credentials=False, initial_count=0):
+    def _validate_tree(self, roots, *, initial_count=0):
         pending, count = list(roots), initial_count
-        database_exists = False
         while pending:
             directory, depth = pending.pop()
             if depth > 32:
                 raise ManagedKeyFileError()
-            with _pin(directory, self.root) as (
+            with _pin(directory, self.root, legacy=self._legacy) as (
                 native,
                 expected,
                 serial,
@@ -217,28 +354,6 @@ class WindowsPrivateStorageGuard:
                 for entry in fs._enumerate(
                     native, handle, max_entries=8192, max_component=maximum
                 ):
-                    if (
-                        exclude_credentials
-                        and directory == self.root
-                        and entry.name in _CREDENTIAL_DIRECTORIES
-                    ):
-                        continue
-                    if (
-                        not self.create_children
-                        and directory == self.root
-                        and entry.name
-                        not in {
-                            "runtime.sqlite3",
-                            "runtime.sqlite3-wal",
-                            "runtime.sqlite3-shm",
-                            "runtime.sqlite3-journal",
-                            "keys",
-                            "secrets",
-                            "temp",
-                            "recovery",
-                        }
-                    ):
-                        continue
                     count += 1
                     if count > 8192 or entry.attributes & (
                         fs.FILE_ATTRIBUTE_REPARSE_POINT | fs.FILE_ATTRIBUTE_DEVICE
@@ -251,29 +366,22 @@ class WindowsPrivateStorageGuard:
                             raise ManagedKeyFileError()
                         pending.append((directory / entry.name, depth + 1))
                         continue
-                    named = expected + "\\" + entry.name
-                    value = fs._handle_value(
-                        native.CreateFileW(
-                            named,
-                            READ_CONTROL | fs.FILE_READ_ATTRIBUTES | fs.FILE_READ_DATA,
-                            7,
-                            None,
-                            fs.OPEN_EXISTING,
-                            fs.FILE_FLAG_OPEN_REPARSE_POINT,
-                            None,
+                    if (
+                        _checked_file_id(
+                            native,
+                            expected + "\\" + entry.name,
+                            serial,
+                            operator,
+                            trusted,
+                            legacy_data=self._legacy
+                            and (
+                                directory == self.root / "keys"
+                                or directory.is_relative_to(self.root / "secrets")
+                            ),
                         )
-                    )
-                    if value is None:
+                        != entry.file_id
+                    ):
                         raise ManagedKeyFileError()
-                    with fs._Handle(native, value) as child:
-                        if (
-                            _file_check(native, child, named, serial, operator, trusted)
-                            != entry.file_id
-                        ):
-                            raise ManagedKeyFileError()
-                    if directory == self.root and entry.name == "runtime.sqlite3":
-                        database_exists = True
-        return database_exists, count
 
     def close(self):
         stack, self._stack = self._stack, None

@@ -16,6 +16,19 @@ _SIZE = len(_MAGIC) + 32
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 
 
+def is_desktop_metadata_name(name: str) -> bool:
+    return name.isascii() and name.lower() in {"desktop.ini", "thumbs.db", ".ds_store"}
+
+
+def is_single_regular_file(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not getattr(info, "st_file_attributes", 0)
+        & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 class ManagedKeyFileError(RuntimeError):
     """A safe, bounded failure; never includes a path or key material."""
 
@@ -29,7 +42,8 @@ class ManagedKeyFileError(RuntimeError):
 class ManagedKeyFiles:
     """Read or exclusively create one 32-byte key in an owner-private directory."""
 
-    def __init__(self, data_root: str | Path) -> None:
+    def __init__(self, data_root: str | Path, *, legacy_windows=False) -> None:
+        self._legacy_windows = legacy_windows
         self.data_root = Path(data_root)
         if not self.data_root.is_absolute() or ".." in self.data_root.parts:
             raise ManagedKeyFileError("key_file_invalid")
@@ -81,7 +95,14 @@ class ManagedKeyFiles:
             raise ManagedKeyFileError() from None
         with self._posix_directory(create=False) as directory:
             try:
-                return tuple(sorted(os.listdir(directory)))
+                names = []
+                for name in os.listdir(directory):
+                    if is_desktop_metadata_name(name) and is_single_regular_file(
+                        os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    ):
+                        continue
+                    names.append(name)
+                return tuple(sorted(names))
             except OSError:
                 raise ManagedKeyFileError() from None
 
@@ -125,7 +146,7 @@ class ManagedKeyFiles:
                     not stat.S_ISDIR(info.st_mode)
                     or info.st_uid != os.geteuid()
                     or info.st_mode & 0o077
-                    or info.st_nlink < 2
+                    or info.st_nlink < 1
                 ):
                     raise ManagedKeyFileError()
                 if create or sync_parent:
@@ -226,22 +247,28 @@ class ManagedKeyFiles:
     def _windows_create(self, name: str, key: bytes) -> None:
         from .windows.managed_key_io import create_key
 
-        create_key(self.data_root, self.root, name, _MAGIC + key)
+        create_key(
+            self.data_root, self.root, name, _MAGIC + key, legacy=self._legacy_windows
+        )
 
     def _windows_read(self, name: str) -> bytes:
         from .windows.managed_key_io import read_key
 
-        return read_key(self.data_root, self.root, name, _SIZE + 1)
+        return read_key(
+            self.data_root, self.root, name, _SIZE + 1, legacy=self._legacy_windows
+        )
 
     def _windows_confirm(self, name: str) -> bytes:
         from .windows.managed_key_io import confirm_key_durable
 
-        return confirm_key_durable(self.data_root, self.root, name, _SIZE + 1)
+        return confirm_key_durable(
+            self.data_root, self.root, name, _SIZE + 1, legacy=self._legacy_windows
+        )
 
     def _windows_entries(self) -> tuple[str, ...]:
         from .windows.managed_key_io import list_keys
 
-        return list_keys(self.data_root, self.root)
+        return list_keys(self.data_root, self.root, legacy=self._legacy_windows)
 
 
 __all__ = ["ManagedKeyFileError", "ManagedKeyFiles"]

@@ -1362,11 +1362,18 @@ class LifecycleController:
                 module.epoch,
                 snapshot.revision,
             )
+        epoch = max(state.epoch, module.epoch)
+        if (
+            state.enabled == module.enabled
+            and state.registry_revision == snapshot.revision
+            and state.epoch == epoch
+        ):
+            return state
         return replace_state(
             state,
             enabled=module.enabled,
             registry_revision=snapshot.revision,
-            epoch=max(state.epoch, module.epoch),
+            epoch=epoch,
         )
 
     def status(self, module_id: str) -> ModuleStatus:

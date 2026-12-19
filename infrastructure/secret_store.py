@@ -638,7 +638,11 @@ class SQLiteSecretStore:
             return None
         path = self._path(ref.token)
         try:
-            encoded = path.read_bytes()
+            encoded = (
+                self.key_manager.read_encrypted_payload(path)
+                if self.key_manager is not None
+                else path.read_bytes()
+            )
             value = codec.decrypt(encoded)
             return value if isinstance(value, bytes) else None
         except (OSError, ValueError, TypeError):
