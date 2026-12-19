@@ -333,10 +333,13 @@ class CommandHostTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.event.calls)
 
     async def test_unconfirmed_and_partially_failed_sends_do_not_replay(self):
-        for decisions, status, count in (
-            ((False,), MessageStatus.FAILED, 1),
-            ((True, False), MessageStatus.UNKNOWN, 2),
-            ((None, True), MessageStatus.UNKNOWN, 2),
+        for decisions, status, count, complete in (
+            ((False,), MessageStatus.FAILED, 1, False),
+            ((True, False), MessageStatus.UNKNOWN, 2, False),
+            ((None, True), MessageStatus.UNKNOWN, 2, True),
+            ((None, None), MessageStatus.UNKNOWN, 2, True),
+            ((None, False), MessageStatus.UNKNOWN, 2, False),
+            ((None, "bad"), MessageStatus.UNKNOWN, 2, False),
         ):
             with self.subTest(decisions=decisions):
                 calls = []
@@ -350,7 +353,9 @@ class CommandHostTests(unittest.IsolatedAsyncioTestCase):
                 self.event.send = send
                 self.ingress = self.receiver.make(self.event)
                 prepared = await self.prepare(CommandReply(((text(),), (text(),))))
-                self.assertIs((await prepared.dispatch()).status, status)
+                receipt = await prepared.dispatch()
+                self.assertIs(receipt.status, status)
+                self.assertIs(receipt.dispatched_without_ack, complete)
                 self.assertIs(
                     (await (await self.prepare(reply(text()))).dispatch()).status,
                     MessageStatus.UNKNOWN,
@@ -376,10 +381,9 @@ class CommandHostTests(unittest.IsolatedAsyncioTestCase):
                 raise PermissionError("retired")
 
         prepared = await self.prepare(CommandReply(((text(),), (text(),))))
-        self.assertIs(
-            (await prepared.dispatch(require_active=require_active)).status,
-            MessageStatus.UNKNOWN,
-        )
+        partial = await prepared.dispatch(require_active=require_active)
+        self.assertIs(partial.status, MessageStatus.UNKNOWN)
+        self.assertFalse(partial.dispatched_without_ack)
         self.assertEqual(len(self.event.calls), 1)
 
     async def test_prompt_and_final_markers_are_monotonic(self):

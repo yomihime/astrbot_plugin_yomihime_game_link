@@ -199,17 +199,23 @@ class CommandDialogues:
             outcome = await self.runtime.output.send_prompt(view, result, index + 1)
             # Some adapters return None even after queueing an exact-event chain.
             # Never resend. Only a matching user reply can confirm that turn.
-            uncertain = (
-                outcome.status is OutputStatus.UNKNOWN and outcome.receipt is not None
+            unconfirmed = (
+                outcome.receipt if outcome.status is OutputStatus.UNKNOWN else None
             )
-            if outcome.status is not OutputStatus.SENT and not uncertain:
+            if outcome.status is not OutputStatus.SENT and unconfirmed is None:
                 raise ServiceUnavailable()
             self._check(view)
             try:
                 reply, text = await asyncio.wait_for(pending.future, timeout)
             except TimeoutError:
                 await self._authorize(view, ingress)
-                if uncertain:
+                # A void adapter can finish every call without a platform
+                # acknowledgement. No answer is a timeout in that case. A
+                # partial send or exception gives no such evidence.
+                if unconfirmed is not None and (
+                    not unconfirmed.dispatched_without_ack
+                    or outcome.error_code is not None
+                ):
                     raise ServiceUnavailable() from None
                 return None
             await self._authorize(view, ingress)

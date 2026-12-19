@@ -206,6 +206,7 @@ class PreparedReply:
     async def dispatch(self, *, require_active=None):
         """Never replay an unconfirmed frame or report a partial send as success."""
         started = unknown = False
+        ordinary_returns = True
         try:
             self.check_current()
             if self.spent or hasattr(self.event, "_ygl_command_send_marker"):
@@ -230,8 +231,10 @@ class PreparedReply:
                     )
                 started = True
                 unknown |= sent is not True
+                ordinary_returns &= sent is True or sent is None
         except Exception:
             return MessageReceipt(MessageStatus.UNKNOWN)
         return MessageReceipt(
-            MessageStatus.UNKNOWN if unknown else MessageStatus.ACCEPTED
+            MessageStatus.UNKNOWN if unknown else MessageStatus.ACCEPTED,
+            dispatched_without_ack=unknown and ordinary_returns,
         )

@@ -2361,6 +2361,42 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(handler.answer)
         self.assertEqual(len(core.output._message_port.calls), 3)
 
+    async def test_prompt_void_dispatch_and_incomplete_send_are_distinct(self):
+        from yomihime_game_link_sdk import ServiceUnavailable
+
+        observed = []
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                try:
+                    observed.append(await bound.message.ask("prompt", timeout=0.01))
+                except ServiceUnavailable:
+                    observed.append("unavailable")
+                return await super().invoke(view, parameters)
+
+        core, inbound = await self._dialogue_runtime(Handler())
+        port = core.output._message_port
+        send = port.send
+        prompts = []
+
+        async def issue(target, payload):
+            if "prompt" in payload.text:
+                prompts.append(payload)
+                return MessageReceipt(
+                    MessageStatus.UNKNOWN, dispatched_without_ack=len(prompts) == 1
+                )
+            return await send(target, payload)
+
+        port.send = issue
+        for _ in range(2):
+            await core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+            self.assertFalse(core.command_dialogues.pending)
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(observed, [None, "unavailable"])
+
     async def test_owner_command_uses_shared_proof_and_releases_it_after_output(self):
         handler = _OwnerHandler()
         runtime = self._runtime(source=_FactorySource(_OwnerFactory(handler)))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import Enum, StrEnum
 from math import isfinite
@@ -650,10 +651,19 @@ class MessageReceipt:
 
     status: "MessageStatus"
     platform_message_id: str | None = None
+    # Ephemeral evidence from a live adapter call. Durable claims still record
+    # UNKNOWN and cannot be used to resume a prompt after restart.
+    dispatched_without_ack: bool = dataclass_field(
+        default=False, kw_only=True, compare=False
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, MessageStatus):
             raise TypeError("message receipt status must be a MessageStatus")
+        if type(self.dispatched_without_ack) is not bool:
+            raise TypeError("invalid dispatch evidence")
+        if self.dispatched_without_ack and self.status is not MessageStatus.UNKNOWN:
+            raise ValueError("dispatch without an acknowledgement must remain unknown")
         if self.platform_message_id is not None and not isinstance(
             self.platform_message_id, str
         ):
