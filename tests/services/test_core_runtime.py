@@ -2776,11 +2776,19 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         runtime = self._runtime(ingress_validator=validator)
         await runtime.start()
-        ingress = _ingress()
-        request = asyncio.create_task(
-            runtime.invoke_command("missing/module", "read", {}, ingress=ingress)
-        )
+        request = None
         try:
+            # Exercise the ingress deadline, not cancellation of the initial
+            # database scan. The pump is drained before the validator on close.
+            async with asyncio.timeout(5):
+                while not all(
+                    status.successful_scans
+                    for status in runtime._background.workers.values()
+                ):
+                    await asyncio.sleep(0.005)
+            request = asyncio.create_task(
+                runtime.invoke_command("missing/module", "read", {}, ingress=_ingress())
+            )
             await asyncio.wait_for(entered.wait(), timeout=1)
             with self.assertRaises(CoreRuntimeCleanupPending) as caught:
                 await runtime.close(timeout=0.02)
@@ -2792,7 +2800,8 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await request
         finally:
             release.set()
-            await asyncio.gather(request, return_exceptions=True)
+            if request is not None:
+                await asyncio.gather(request, return_exceptions=True)
             self.assertTrue(await runtime.close(timeout=0.5))
 
     async def test_close_quiesces_modules_before_pending_pump_drain(self) -> None:
