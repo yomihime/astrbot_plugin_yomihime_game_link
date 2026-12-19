@@ -956,8 +956,20 @@ function Ie(e, t) {
 	});
 }
 //#endregion
+//#region src/asset-paths.json
+var Le = {
+	"module-assets/ff14/ff14/assets/ff14-meteor.svg": "a/ff14/logo.svg",
+	"module-assets/ff14/ff14/pages/dist/entry.js": "a/ff14/entry.js",
+	"module-assets/ff14/ff14/pages/dist/styles.css": "a/ff14/view.css",
+	"module-assets/ff14/ff14/pages/dist/presentation-ff14.js": "a/ff14/theme.js",
+	"module-assets/ff14/ff14/pages/dist/presentation-ff14.css": "a/ff14/theme.css"
+};
+//#endregion
 //#region src/module-assets.ts
-function Le(e, t) {
+function Re(e) {
+	return Object.hasOwn(Le, e) ? Le[e] : e;
+}
+function ze(e, t) {
 	return JSON.stringify([
 		e.module_id,
 		e.runtime_id,
@@ -973,7 +985,7 @@ function Le(e, t) {
 		])
 	]);
 }
-function Re(e) {
+function Be(e) {
 	if (e.state !== "loaded" || !e.runtime_id || !/^[a-z][a-z0-9_.-]*\/[a-z][a-z0-9_.-]*$/.test(e.module_id)) return null;
 	let t = `module-assets/${e.module_id}/`, n = `${t}pages/p${e.asset_version}/`, r = /^[0-9a-f]{64}$/.test(e.asset_version) ? e.pages.find((e) => e.entry.startsWith(n)) : void 0;
 	if (!r && e.source?.kind !== "builtin") return null;
@@ -985,7 +997,7 @@ function Re(e) {
 		page: r
 	};
 }
-function ze(e) {
+function Ve(e) {
 	if (!e || typeof e != "object" || Object.keys(e).some((e) => e !== "presentation" && e !== "mountLogo")) throw Error("invalid_presentation");
 	let { presentation: t, mountLogo: n } = e;
 	if (!t && !n || Object.hasOwn(e, "mountLogo") && typeof n != "function" || Object.hasOwn(e, "presentation") && (!t || t.schemaVersion !== 1 || Object.keys(t).some((e) => e !== "schemaVersion" && e !== "appearance") || Object.hasOwn(t, "appearance") && !Fe(t.appearance))) throw Error("invalid_presentation");
@@ -994,12 +1006,12 @@ function ze(e) {
 		mountLogo: n
 	};
 }
-function Be(e, t, n, r, i) {
+function He(e, t, n, r, i) {
 	let a = /* @__PURE__ */ new Map();
 	async function o(t, r, i, a) {
 		let o = e.defaultView;
 		if (!o?.fetch || i.revoked || a.aborted) return null;
-		let s = new URL("./" + t, e.location.href);
+		let s = new URL("./" + Re(t), e.location.href);
 		if (s.origin !== e.location.origin || !["http:", "https:"].includes(s.protocol)) return null;
 		let c = new AbortController(), l = () => c.abort();
 		i.scope.signal.addEventListener("abort", l, { once: !0 }), a.addEventListener("abort", l, { once: !0 });
@@ -1153,7 +1165,7 @@ function Be(e, t, n, r, i) {
 		}
 	}
 	function h(e) {
-		let t = e.module_id, n = Le(e, ""), r = a.get(t);
+		let t = e.module_id, n = ze(e, ""), r = a.get(t);
 		if (r && r.identity !== n && (m(t), r = a.get(t)), !r) {
 			let e = {
 				identity: n,
@@ -1196,7 +1208,7 @@ function Be(e, t, n, r, i) {
 	}
 	return {
 		async moduleCopy(e, t) {
-			let n = Re(e);
+			let n = Be(e);
 			if (!n || t.aborted) return null;
 			try {
 				let r = h(e), i;
@@ -1216,8 +1228,8 @@ function Be(e, t, n, r, i) {
 			let r = e.display?.logo_resource;
 			if (!n.isCurrent() || e.state !== "loaded" || !e.runtime_id || t.role !== "home" || !e.pages.includes(t) || !r || !/\.(?:svg|png|jpg|jpeg)$/.test(r) || !e.resources.some((e) => e.path === r)) return;
 			let i = `module-assets/${e.module_id}/`, o = `${i}pages/p${e.asset_version}/`, s = a.get(e.module_id);
-			if (!s || s.revoked || s.identity !== Le(e, "")) return;
-			if (!t.entry.startsWith(o)) return e.source?.kind === "builtin" && t.entry.startsWith(i) && r.startsWith(i) && !r.startsWith(o) ? "./" + r : void 0;
+			if (!s || s.revoked || s.identity !== ze(e, "")) return;
+			if (!t.entry.startsWith(o)) return e.source?.kind === "builtin" && t.entry.startsWith(i) && r.startsWith(i) && !r.startsWith(o) ? "./" + Re(r) : void 0;
 			if (!r.startsWith(o)) return;
 			let c = s.projections.get(t.route_id);
 			if (!c) return;
@@ -1227,7 +1239,7 @@ function Be(e, t, n, r, i) {
 			return n.onDispose(() => URL.revokeObjectURL(d)), d;
 		},
 		async presentation(e, t = () => !0) {
-			let n = Re(e);
+			let n = Be(e);
 			if (!n) return null;
 			let r = h(e), a = n.page ? await c(e, n.page, r) : null;
 			if (r.revoked || !t()) throw Error("asset_revoked");
@@ -1240,7 +1252,7 @@ function Be(e, t, n, r, i) {
 				} else await g(e.module_id, r, n.style);
 			}
 			if (r.revoked || !t()) throw Error("asset_revoked");
-			r.presentation ||= (async () => ze(a && o ? await f(a.payload, n.entry.slice(n.prefix.length), r, o, !0) : await i(n.entry)))();
+			r.presentation ||= (async () => Ve(a && o ? await f(a.payload, n.entry.slice(n.prefix.length), r, o, !0) : await i(n.entry)))();
 			let s = await r.presentation;
 			if (r.revoked || !t()) throw Error("asset_revoked");
 			return s;
@@ -1284,11 +1296,11 @@ function Be(e, t, n, r, i) {
 }
 //#endregion
 //#region src/i18n/page-language.ts
-var Ve = (e) => typeof e == "object" && !!e && !Array.isArray(e);
-function He(e) {
-	if (!Ve(e) || !Ve(e["game_link/core"])) return null;
+var Ue = (e) => typeof e == "object" && !!e && !Array.isArray(e);
+function We(e) {
+	if (!Ue(e) || !Ue(e["game_link/core"])) return null;
 	let t = e["game_link/core"];
-	if (typeof t.revision != "number" || !Number.isSafeInteger(t.revision) || t.revision < 0 || !Ve(t.fields) || !Ve(t.fields.page_locale)) return null;
+	if (typeof t.revision != "number" || !Number.isSafeInteger(t.revision) || t.revision < 0 || !Ue(t.fields) || !Ue(t.fields.page_locale)) return null;
 	let n = t.fields.page_locale;
 	return typeof n.present != "boolean" || n.source !== (n.present ? "sqlite" : "default") ? null : n.state === "invalid" && n.value === null && n.present ? {
 		revision: t.revision,
@@ -1300,7 +1312,7 @@ function He(e) {
 }
 //#endregion
 //#region src/controller.ts
-function Ue({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, changed: a, timeoutMs: o = 8e3, expectedPlugin: s = "astrbot_plugin_yomihime_game_link", expectedPage: c = "00-game-link", confirmClear: l = async () => !1 }) {
+function Ge({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, changed: a, timeoutMs: o = 8e3, expectedPlugin: s = "astrbot_plugin_yomihime_game_link", expectedPage: c = "00-game-link", confirmClear: l = async () => !1 }) {
 	let u = "auto", d = -1, f, p = "shell.connecting", m = !1, h = (e, t = !1) => {
 		p = e, m = t;
 	}, g = {
@@ -1324,7 +1336,7 @@ function Ue({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, ch
 		settingsOwner: null,
 		moduleOwner: null,
 		moduleSection: null
-	}, _ = !1, v = !1, y = 0, b = 0, x = "", S = !1, w, T = null, E = "", D = "", O = null, k = Be(t.ownerDocument, r, o, i ? {
+	}, _ = !1, v = !1, y = 0, b = 0, x = "", S = !1, w, T = null, E = "", D = "", O = null, k = He(t.ownerDocument, r, o, i ? {
 		bridge: e,
 		runtimeUrl: i
 	} : void 0), A = /* @__PURE__ */ new Map(), j = /* @__PURE__ */ new Set(), M = /* @__PURE__ */ new Map(), N = () => I ? "shell.assetsRevoked" : M.get(g.selected?.owner || "") || "shell.assetsRevoked";
@@ -1416,7 +1428,7 @@ function Ue({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, ch
 		j.add(e), R === e && Z(), k.invalidate(e), ae();
 	}
 	function Y(e) {
-		let t = new Map((e.modules || []).filter((e) => e.state === "loaded").map((e) => [e.module_id, Le(e, x)]));
+		let t = new Map((e.modules || []).filter((e) => e.state === "loaded").map((e) => [e.module_id, ze(e, x)]));
 		if (L) {
 			for (let [e, n] of A) t.get(e) !== n && J(e);
 			for (let e of t.keys()) A.has(e) || J(e);
@@ -1426,7 +1438,7 @@ function Ue({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, ch
 		L = !0;
 	}
 	function X(e) {
-		return v && !_ && !I && !j.has(e.module_id) && A.get(e.module_id) === Le(e, x);
+		return v && !_ && !I && !j.has(e.module_id) && A.get(e.module_id) === ze(e, x);
 	}
 	function Z() {
 		H ||= (b++, z++, B = -1, D = "", E = "", g.mounted = !1, {
@@ -1559,7 +1571,7 @@ function Ue({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, ch
 	}
 	function ce(e) {
 		if (!v || _ || I) return;
-		let t = He(e);
+		let t = We(e);
 		if (!t || t.revision < d || (d = t.revision, u = t.preference, !se())) return;
 		let n = K();
 		n && T && T.update(q(n.module)), a();
@@ -1666,7 +1678,7 @@ function Ue({ bridge: e, container: t, window: n, loadPage: r, runtimeUrl: i, ch
 }
 //#endregion
 //#region src/module-presentation.ts
-function We(e) {
+function Ke(e) {
 	let t = e.display?.logo_resource;
 	if (!t) return null;
 	let n = `module-assets/${e.module_id}/pages/p${e.asset_version}/`;
@@ -1675,7 +1687,7 @@ function We(e) {
 		live: t.startsWith(n)
 	};
 }
-function Ge(e, t, n) {
+function qe(e, t, n) {
 	let r = /* @__PURE__ */ new Map(), i = !1;
 	function a(e) {
 		let t = e.surface;
@@ -1713,7 +1725,7 @@ function Ge(e, t, n) {
 		}
 	}
 	function c(r) {
-		if (r.surface || r.failed || !n(r.module) || !Re(r.module)) return;
+		if (r.surface || r.failed || !n(r.module) || !Be(r.module)) return;
 		let o = {
 			scope: U(() => !i && !r.revoked && r.surface === o && !o.retiring && n(r.module)),
 			host: null,
@@ -1747,7 +1759,7 @@ function Ge(e, t, n) {
 		if (i) return;
 		let p = new Map(u.filter((e) => e.state === "loaded" && e.runtime_id).map((e) => {
 			let t = JSON.stringify([
-				Le(e, d.boundary),
+				ze(e, d.boundary),
 				e.source?.kind,
 				e.display?.logo_resource
 			]);
@@ -1776,11 +1788,11 @@ function Ge(e, t, n) {
 				l(u, f), c(u);
 				continue;
 			}
-			let p = We(a), m = {
+			let p = Ke(a), m = {
 				module: a,
 				identity: o,
 				context: f,
-				url: p && !p.live && a.source?.kind === "builtin" ? "./" + p.path : null,
+				url: p && !p.live && a.source?.kind === "builtin" ? "./" + Re(p.path) : null,
 				appearance: Ie(f.theme),
 				exports: null,
 				surface: null,
@@ -1820,7 +1832,7 @@ function Ge(e, t, n) {
 }
 //#endregion
 //#region src/navigation.ts
-function Ke(e) {
+function Je(e) {
 	e && (e.focus({ preventScroll: !0 }), e.scrollIntoView({
 		block: "start",
 		inline: "nearest",
@@ -1829,18 +1841,18 @@ function Ke(e) {
 }
 //#endregion
 //#region src/setting-choices.ts
-var qe = (e) => e.group === "reply_style" && (e.module_id === "game_link/core" ? e.name === "image_theme" : e.name === "reply_theme"), Je = (e) => qe(e) && e.module_id !== "game_link/core" && e.default === null && e.choices?.[0]?.value === null, Ye = (e) => e.choices?.map((e) => e.value) ?? e.value_schema?.enum ?? (e.value_schema?.type === "boolean" ? [!1, !0] : null), Xe = (e) => typeof e == "object" && !!e && !Array.isArray(e) && [Object.prototype, null].includes(Object.getPrototypeOf(e)), Ze = (e, t) => Xe(e) && Object.keys(e).sort().join("\0") === [...t].sort().join("\0"), Qe = /^[a-z][a-z0-9_]*(?:[.-][a-z0-9_]+)*$/, $ = (e = "invalid_config") => {
+var Ye = (e) => e.group === "reply_style" && (e.module_id === "game_link/core" ? e.name === "image_theme" : e.name === "reply_theme"), Xe = (e) => Ye(e) && e.module_id !== "game_link/core" && e.default === null && e.choices?.[0]?.value === null, Ze = (e) => e.choices?.map((e) => e.value) ?? e.value_schema?.enum ?? (e.value_schema?.type === "boolean" ? [!1, !0] : null), Qe = (e) => typeof e == "object" && !!e && !Array.isArray(e) && [Object.prototype, null].includes(Object.getPrototypeOf(e)), $e = (e, t) => Qe(e) && Object.keys(e).sort().join("\0") === [...t].sort().join("\0"), et = /^[a-z][a-z0-9_]*(?:[.-][a-z0-9_]+)*$/, $ = (e = "invalid_config") => {
 	throw Error(e);
-}, $e = (e) => JSON.stringify([e.module_id, e.name]), et = (e, t) => e.fields.filter((e) => e.module_id === t), tt = (e) => [...e].length;
-function nt(e, t = 32, n = 65536) {
+}, tt = (e) => JSON.stringify([e.module_id, e.name]), nt = (e, t) => e.fields.filter((e) => e.module_id === t), rt = (e) => [...e].length;
+function it(e, t = 32, n = 65536) {
 	let r = /* @__PURE__ */ new Set(), i = 0;
 	function a(e, o) {
 		if ((++i > n || o > t) && $(), typeof e == "string") {
-			tt(e) > 4096 && $();
+			rt(e) > 4096 && $();
 			return;
 		}
 		if (!(e === null || typeof e == "boolean" || typeof e == "number" && Number.isFinite(e))) {
-			if ((!Xe(e) && !Array.isArray(e) || r.has(e)) && $(), r.add(e), Array.isArray(e)) {
+			if ((!Qe(e) && !Array.isArray(e) || r.has(e)) && $(), r.add(e), Array.isArray(e)) {
 				Object.keys(e).length !== e.length && $();
 				for (let t of e) a(t, o + 1);
 			} else for (let [t, n] of Object.entries(e)) a(t, o + 1), a(n, o + 1);
@@ -1849,11 +1861,11 @@ function nt(e, t = 32, n = 65536) {
 	}
 	a(e, 0), new TextEncoder().encode(JSON.stringify(e)).length > 262144 && $();
 }
-function rt(e, t) {
-	return e === null ? !0 : e.enum && !e.enum.includes(t) ? !1 : e.type === "string" ? typeof t == "string" && (e.minLength === void 0 || tt(t) >= e.minLength) && (e.maxLength === void 0 || tt(t) <= e.maxLength) : ["integer", "number"].includes(e.type) ? (e.type === "integer" ? Number.isSafeInteger(t) : typeof t == "number" && Number.isFinite(t)) && (e.minimum === void 0 || t >= e.minimum) && (e.maximum === void 0 || t <= e.maximum) : e.type === "boolean" ? typeof t == "boolean" : e.type === "array" ? Array.isArray(t) && t.every((t) => rt(e.items, t)) : e.type === "object" && Xe(t) && (e.required || []).every((e) => Object.hasOwn(t, e)) && Object.entries(t).every(([t, n]) => Object.hasOwn(e.properties || {}, t) && rt(e.properties[t], n));
+function at(e, t) {
+	return e === null ? !0 : e.enum && !e.enum.includes(t) ? !1 : e.type === "string" ? typeof t == "string" && (e.minLength === void 0 || rt(t) >= e.minLength) && (e.maxLength === void 0 || rt(t) <= e.maxLength) : ["integer", "number"].includes(e.type) ? (e.type === "integer" ? Number.isSafeInteger(t) : typeof t == "number" && Number.isFinite(t)) && (e.minimum === void 0 || t >= e.minimum) && (e.maximum === void 0 || t <= e.maximum) : e.type === "boolean" ? typeof t == "boolean" : e.type === "array" ? Array.isArray(t) && t.every((t) => at(e.items, t)) : e.type === "object" && Qe(t) && (e.required || []).every((e) => Object.hasOwn(t, e)) && Object.entries(t).every(([t, n]) => Object.hasOwn(e.properties || {}, t) && at(e.properties[t], n));
 }
-function it(e, t = 0) {
-	(!Xe(e) || t > 16 || ![
+function ot(e, t = 0) {
+	(!Qe(e) || t > 16 || ![
 		"string",
 		"integer",
 		"number",
@@ -1863,25 +1875,25 @@ function it(e, t = 0) {
 	].includes(e.type)) && $();
 	let n = ["type", "description"];
 	if ("description" in e && (typeof e.description != "string" || !e.description.trim()) && $(), e.type === "object") {
-		n.push("properties", "required", "additionalProperties"), ("properties" in e && !Xe(e.properties) || "additionalProperties" in e && e.additionalProperties !== !1) && $();
+		n.push("properties", "required", "additionalProperties"), ("properties" in e && !Qe(e.properties) || "additionalProperties" in e && e.additionalProperties !== !1) && $();
 		let r = e.properties || {};
-		for (let [e, n] of Object.entries(r)) e.trim() || $(), it(n, t + 1);
+		for (let [e, n] of Object.entries(r)) e.trim() || $(), ot(n, t + 1);
 		"required" in e && (!Array.isArray(e.required) || new Set(e.required).size !== e.required.length || !e.required.every((e) => typeof e == "string" && Object.hasOwn(r, e))) && $();
-	} else if (e.type === "array") n.push("items"), it(e.items, t + 1);
+	} else if (e.type === "array") n.push("items"), ot(e.items, t + 1);
 	else {
 		n.push("enum");
 		let t = e.type === "string" ? ["minLength", "maxLength"] : ["integer", "number"].includes(e.type) ? ["minimum", "maximum"] : [];
 		n.push(...t);
 		for (let n of t) n in e && (!Number.isFinite(e[n]) || e.type !== "number" && !Number.isSafeInteger(e[n]) || e.type === "string" && e[n] < 0) && $();
-		t.length && t.every((t) => t in e) && e[t[0]] > e[t[1]] && $(), "enum" in e && (!Array.isArray(e.enum) || !e.enum.length || new Set(e.enum).size !== e.enum.length || !e.enum.every((t) => rt({
+		t.length && t.every((t) => t in e) && e[t[0]] > e[t[1]] && $(), "enum" in e && (!Array.isArray(e.enum) || !e.enum.length || new Set(e.enum).size !== e.enum.length || !e.enum.every((t) => at({
 			...e,
 			enum: void 0
 		}, t))) && $();
 	}
 	Object.keys(e).some((e) => !n.includes(e)) && $();
 }
-function at(e) {
-	nt(e), (!Ze(e, ["schema_version", "fields"]) || e.schema_version !== 1 || !Array.isArray(e.fields) || e.fields.length > 128) && $();
+function st(e) {
+	it(e), (!$e(e, ["schema_version", "fields"]) || e.schema_version !== 1 || !Array.isArray(e.fields) || e.fields.length > 128) && $();
 	let t = [
 		"module_id",
 		"name",
@@ -1894,14 +1906,14 @@ function at(e) {
 		"editable",
 		"blocked_reason"
 	], n = /* @__PURE__ */ new Set();
-	for (let r of e.fields) if ((!Xe(r) || !Ze(r, Object.hasOwn(r, "choices") ? [...t, "choices"] : t) || typeof r.module_id != "string" || r.module_id.split("/").length !== 2 || !r.module_id.split("/").every((e) => Qe.test(e)) || typeof r.name != "string" || !r.name || tt(r.name) > 128 || /[\s\x00-\x1f]/u.test(r.name) || typeof r.description != "string" || !(r.group === null || typeof r.group == "string" && Qe.test(r.group)) || ![
+	for (let r of e.fields) if ((!Qe(r) || !$e(r, Object.hasOwn(r, "choices") ? [...t, "choices"] : t) || typeof r.module_id != "string" || r.module_id.split("/").length !== 2 || !r.module_id.split("/").every((e) => et.test(e)) || typeof r.name != "string" || !r.name || rt(r.name) > 128 || /[\s\x00-\x1f]/u.test(r.name) || typeof r.description != "string" || !(r.group === null || typeof r.group == "string" && et.test(r.group)) || ![
 		r.required,
 		r.readable,
 		r.editable
-	].every((e) => typeof e == "boolean")) && $(), (r.blocked_reason === null ? !r.readable || !r.editable : r.blocked_reason === "not_granted" ? r.readable || r.editable : r.blocked_reason !== "semantic_validator_unavailable" || !r.readable || r.editable) && $(), n.has($e(r)) && $(), n.add($e(r)), r.value_schema !== null && (nt(r.value_schema, 16, 2048), it(r.value_schema), r.default !== null && !rt(r.value_schema, r.default) && $()), Object.hasOwn(r, "choices")) {
-		(!qe(r) || r.value_schema?.type !== "string" || !Array.isArray(r.value_schema.enum) || !Array.isArray(r.choices)) && $();
+	].every((e) => typeof e == "boolean")) && $(), (r.blocked_reason === null ? !r.readable || !r.editable : r.blocked_reason === "not_granted" ? r.readable || r.editable : r.blocked_reason !== "semantic_validator_unavailable" || !r.readable || r.editable) && $(), n.has(tt(r)) && $(), n.add(tt(r)), r.value_schema !== null && (it(r.value_schema, 16, 2048), ot(r.value_schema), r.default !== null && !at(r.value_schema, r.default) && $()), Object.hasOwn(r, "choices")) {
+		(!Ye(r) || r.value_schema?.type !== "string" || !Array.isArray(r.value_schema.enum) || !Array.isArray(r.choices)) && $();
 		let e = r.module_id !== "game_link/core", t = e ? [null, ...r.value_schema.enum] : r.value_schema.enum;
-		(e ? r.default !== null : !rt(r.value_schema, r.default)) && $(), (r.choices.length !== t.length || !r.choices.every((e, n) => Ze(e, ["value", "label"]) && e.value === t[n] && typeof e.label == "string" && e.label.trim().length > 0 && tt(e.label) <= 128 && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(e.label))) && $();
+		(e ? r.default !== null : !at(r.value_schema, r.default)) && $(), (r.choices.length !== t.length || !r.choices.every((e, n) => $e(e, ["value", "label"]) && e.value === t[n] && typeof e.label == "string" && e.label.trim().length > 0 && rt(e.label) <= 128 && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(e.label))) && $();
 	}
 	let r = JSON.parse(JSON.stringify(e)), i = (e) => {
 		if (e && typeof e == "object") {
@@ -1912,53 +1924,53 @@ function at(e) {
 	};
 	return i(r);
 }
-function ot(e, t) {
-	t || $(), nt(e);
+function ct(e, t) {
+	t || $(), it(e);
 	let n = [...new Set(t.fields.filter((e) => e.readable).map((e) => e.module_id))];
-	Ze(e, n) || $();
+	$e(e, n) || $();
 	for (let r of n) {
-		let n = e[r], i = et(t, r).filter((e) => e.readable);
-		(!Ze(n, ["revision", "fields"]) || !Number.isSafeInteger(n.revision) || n.revision < 1 || !Ze(n.fields, i.map((e) => e.name))) && $();
+		let n = e[r], i = nt(t, r).filter((e) => e.readable);
+		(!$e(n, ["revision", "fields"]) || !Number.isSafeInteger(n.revision) || n.revision < 1 || !$e(n.fields, i.map((e) => e.name))) && $();
 		for (let e of i) {
 			let t = n.fields[e.name];
-			(!Ze(t, [
+			(!$e(t, [
 				"value",
 				"state",
 				"present",
 				"source"
-			]) || !["valid", "invalid"].includes(t.state) || typeof t.present != "boolean" || !["sqlite", "default"].includes(t.source) || (t.state === "invalid" ? t.value !== null : !(t.value === null && Je(e) && t.present === !1 && t.source === "default") && !rt(e.value_schema, t.value))) && $();
+			]) || !["valid", "invalid"].includes(t.state) || typeof t.present != "boolean" || !["sqlite", "default"].includes(t.source) || (t.state === "invalid" ? t.value !== null : !(t.value === null && Xe(e) && t.present === !1 && t.source === "default") && !at(e.value_schema, t.value))) && $();
 		}
 	}
 	return e;
 }
-var st = (e) => e.value_schema !== null && [
+var lt = (e) => e.value_schema !== null && [
 	"string",
 	"integer",
 	"number",
 	"boolean"
 ].includes(e.value_schema.type);
-function ct(e, t) {
+function ut(e, t) {
 	let n = e.value_schema, r = t;
 	if (n.enum || n.type === "boolean") {
-		let n = Ye(e);
+		let n = Ze(e);
 		(!/^\d+$/.test(t) || !Object.hasOwn(n, Number(t))) && $(), r = n[Number(t)];
 	} else ["integer", "number"].includes(n.type) && ((typeof t != "string" || !t.trim() || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(t.trim())) && $(), r = Number(t));
-	return !(r === null && Je(e)) && !rt(n, r) && $(), r;
+	return !(r === null && Xe(e)) && !at(n, r) && $(), r;
 }
-function lt(e, t, n, r) {
-	(!r || !Xe(n) || !Number.isSafeInteger(t) || t < 1) && $();
-	let i = et(r, e), a = [];
+function dt(e, t, n, r) {
+	(!r || !Qe(n) || !Number.isSafeInteger(t) || t < 1) && $();
+	let i = nt(r, e), a = [];
 	(!i.length || Object.keys(n).some((e) => !i.some((t) => t.name === e))) && $();
 	for (let [e, t] of Object.entries(n)) {
 		let n = i.find((t) => t.name === e);
-		if ((!Xe(t) || ![
+		if ((!Qe(t) || ![
 			"keep",
 			"replace",
 			"clear"
 		].includes(t.mode)) && $(), t.mode === "keep") continue;
-		(!n.readable || !n.editable || !st(n)) && $("admin_authorization_denied");
-		let r = t.mode === "clear" ? null : ct(n, t.value);
-		a.push(t.mode === "clear" || r === null && Je(n) ? {
+		(!n.readable || !n.editable || !lt(n)) && $("admin_authorization_denied");
+		let r = t.mode === "clear" ? null : ut(n, t.value);
+		a.push(t.mode === "clear" || r === null && Xe(n) ? {
 			field: e,
 			mode: "clear"
 		} : {
@@ -1973,8 +1985,8 @@ function lt(e, t, n, r) {
 		updates: a
 	};
 }
-function ut(e) {
-	nt(e);
+function ft(e) {
+	it(e);
 	let t = [
 		"state",
 		"reason_code",
@@ -1991,7 +2003,7 @@ function ut(e) {
 		"environment_matches",
 		"recovery_action"
 	], r = Object.hasOwn(e || {}, "storage_security");
-	(!Ze(e, r ? [...t, ...n] : t) || ![
+	(!$e(e, r ? [...t, ...n] : t) || ![
 		"ready",
 		"needs_restore",
 		"source_conflict",
@@ -2002,11 +2014,11 @@ function ut(e) {
 		"environment",
 		"managed"
 	].includes(e.source) || !Number.isSafeInteger(e.generation) || e.generation < 0 || !Number.isSafeInteger(e.revision) || e.revision < 0 || typeof e.inventory_digest != "string" || !(/^[0-9a-f]{64}$/.test(e.inventory_digest) || e.inventory_digest === "") || !Number.isSafeInteger(e.unknown_count) || e.unknown_count < 0 || !Array.isArray(e.impact) || e.impact.length > 128) && $("operation_unavailable");
-	for (let t of e.impact) (!Ze(t, [
+	for (let t of e.impact) (!$e(t, [
 		"module_id",
 		"config_count",
 		"grant_count"
-	]) || typeof t.module_id != "string" || t.module_id.length > 128 || !t.module_id.split("/").every((e) => Qe.test(e)) || !Number.isSafeInteger(t.config_count) || t.config_count < 0 || !Number.isSafeInteger(t.grant_count) || t.grant_count < 0) && $("operation_unavailable");
+	]) || typeof t.module_id != "string" || t.module_id.length > 128 || !t.module_id.split("/").every((e) => et.test(e)) || !Number.isSafeInteger(t.config_count) || t.config_count < 0 || !Number.isSafeInteger(t.grant_count) || t.grant_count < 0) && $("operation_unavailable");
 	let i = e.storage_security === "blocked" && e.environment_present === null && e.environment_matches === null;
 	return r && (![
 		"private",
@@ -2022,7 +2034,7 @@ function ut(e) {
 }
 //#endregion
 //#region src/management-requests.js
-var dt = /* @__PURE__ */ new Set([
+var pt = /* @__PURE__ */ new Set([
 	"catalog",
 	"read",
 	"update",
@@ -2036,8 +2048,8 @@ var dt = /* @__PURE__ */ new Set([
 	"legacy-config-plan",
 	"legacy-config-execute"
 ]);
-function ft(e, t, n = !1) {
-	return (!Ze(e, n ? [
+function mt(e, t, n = !1) {
+	return (!$e(e, n ? [
 		"policy_id",
 		"status",
 		"target_revision",
@@ -2057,8 +2069,8 @@ function ft(e, t, n = !1) {
 		"copied"
 	].includes(e.status) || !Number.isSafeInteger(e.target_revision) || e.target_revision < 1 || !n && (!Number.isSafeInteger(e.source_revision) || e.source_revision < 1) || typeof e.migration_pending != "boolean" || typeof e.written != "boolean" || !n && e.written || e.migration_pending !== (e.status === "migration_pending")) && $("operation_unavailable"), Object.freeze({ ...e });
 }
-function pt(e) {
-	return (!Ze(e, [
+function ht(e) {
+	return (!$e(e, [
 		"operation_id",
 		"source_identity",
 		"generation",
@@ -2079,16 +2091,16 @@ function pt(e) {
 		e.files_digest
 	].every((e) => typeof e == "string" && /^[0-9a-f]{64}$/.test(e)) || e.source_retained !== !0 || e.requires_stopped_host !== !0) && $("operation_unavailable"), Object.freeze({ ...e });
 }
-function mt(e, t) {
+function gt(e, t) {
 	return async function(n, r, i) {
-		dt.has(n) || $("operation_unavailable"), t(i) || $("stale_context");
+		pt.has(n) || $("operation_unavailable"), t(i) || $("stale_context");
 		let a = await e.apiPost(`admin/${n}`, r);
-		return t(i) || $("stale_context"), n === "catalog" ? at(a) : n === "read" ? a : n.startsWith("legacy-config-") ? ft(a, r.policy_id, n === "legacy-config-execute") : n === "master-key-migration-plan" ? pt(a) : n.startsWith("master-key-") ? ut(a) : (n === "update" && (!Ze(a, ["module_id", "revision"]) || a.module_id !== r.module_id || !Number.isSafeInteger(a.revision) || a.revision <= r.expected_revision) && $("operation_unavailable"), n === "recover" && (!Ze(a, ["recovered"]) || a.recovered !== !0) && $("operation_unavailable"), a);
+		return t(i) || $("stale_context"), n === "catalog" ? st(a) : n === "read" ? a : n.startsWith("legacy-config-") ? mt(a, r.policy_id, n === "legacy-config-execute") : n === "master-key-migration-plan" ? ht(a) : n.startsWith("master-key-") ? ft(a) : (n === "update" && (!$e(a, ["module_id", "revision"]) || a.module_id !== r.module_id || !Number.isSafeInteger(a.revision) || a.revision <= r.expected_revision) && $("operation_unavailable"), n === "recover" && (!$e(a, ["recovered"]) || a.recovered !== !0) && $("operation_unavailable"), a);
 	};
 }
 //#endregion
 //#region src/font-settings.ts
-function ht(e) {
+function _t(e) {
 	let t = e;
 	if (!t || typeof t != "object" || !Number.isSafeInteger(t.revision) || t.revision < 0 || ![
 		"checking",
@@ -2103,16 +2115,16 @@ function ht(e) {
 	].includes(t.source) || !(t.error === null || typeof t.error == "string" && /^[a-z_]{1,80}$/.test(t.error)) || typeof t.filename != "string" || !/^[A-Za-z0-9._-]{1,128}\.otf$/.test(t.filename) || !Number.isSafeInteger(t.size) || t.size < 1 || t.size > 20971520 || typeof t.sha256 != "string" || !/^[a-f0-9]{64}$/.test(t.sha256) || typeof t.download_url != "string") throw Error("invalid_font_status");
 	return { ...t };
 }
-function gt(e) {
+function vt(e) {
 	return e && /^https:\/\/raw\.githubusercontent\.com\/notofonts\/noto-cjk\/[a-f0-9]{40}\/Sans\/OTF\/SimplifiedChinese\/NotoSansCJKsc-Regular\.otf$/.test(e.download_url) ? e.download_url : null;
 }
-function _t(e, t = "zh-CN") {
+function yt(e, t = "zh-CN") {
 	let n = (e) => C(t, e);
 	if (!e) return n("font.unavailable");
 	let r = e.source === "system" ? n("font.fallbackSystem") : e.source === "none" ? n("font.fallbackNone") : "";
 	return e.state === "ready" && e.source === "canonical" ? n("font.ready") : e.state === "checking" ? n("font.checking") + r : e.state === "downloading" ? n("font.downloading") + r : e.error ? n("font.sourceFailed") + r : (e.source === "system" ? n("font.system") : n("font.standardUnavailable")) + (e.source === "none" ? n("font.fallbackNone") : "");
 }
-function vt(e, t, n, r, i = () => {}, a = () => "zh-CN") {
+function bt(e, t, n, r, i = () => {}, a = () => "zh-CN") {
 	let o = 0, s = !1, c, l = "", u = "", d = "", f = {
 		visible: !1,
 		busy: !1,
@@ -2157,7 +2169,7 @@ function vt(e, t, n, r, i = () => {}, a = () => "zh-CN") {
 		let r = o;
 		f.busy = !0, l = "", u = t, h(), p();
 		try {
-			let t = ht(await e());
+			let t = _t(await e());
 			if (!m(r)) return;
 			f.status = t, u = "";
 		} catch (e) {
@@ -2197,7 +2209,7 @@ function vt(e, t, n, r, i = () => {}, a = () => "zh-CN") {
 }
 //#endregion
 //#region src/ui/presentation.ts
-function yt(e, t) {
+function xt(e, t) {
 	return e.module_id === "game_link/core" && e.name === "page_locale" ? {
 		label: C(t, "settings.language"),
 		hint: C(t, "settings.languageHint"),
@@ -2210,13 +2222,13 @@ function yt(e, t) {
 		}
 	} : e.module_id === "game_link/core" && e.name === "image_theme" ? { label: C(t, "settings.imageTheme") } : {};
 }
-function bt(e, t) {
+function St(e, t) {
 	return e === "reply_style" ? C(t, "settings.replyStyle") : e === "page_appearance" ? C(t, "settings.pageAppearance") : e || C(t, "settings.general");
 }
 //#endregion
 //#region src/confirmation.ts
-var xt = (e) => typeof e == "function" ? e() : e;
-function St(e, t = () => "取消") {
+var Ct = (e) => typeof e == "function" ? e() : e;
+function wt(e, t = () => "取消") {
 	let i = s(null), a = 0, o = !1, c = null;
 	function d(t, n, s = !1) {
 		if (i.value !== t) return;
@@ -2252,7 +2264,7 @@ function St(e, t = () => "取消") {
 		render() {
 			let e = i.value;
 			if (!e) return null;
-			let r = xt(e.title);
+			let r = Ct(e.title);
 			return n("section", {
 				key: e.id,
 				role: "group",
@@ -2266,11 +2278,11 @@ function St(e, t = () => "取消") {
 					t.key === "Escape" && (t.preventDefault(), d(e, !1, !0));
 				}
 			}, [n(u, { title: r }, { default: () => [
-				n("p", xt(e.message)),
+				n("p", Ct(e.message)),
 				n(l, {
 					"data-action": "confirm-" + e.kind,
 					onClick: () => d(e, !0)
-				}, () => xt(e.confirmLabel)),
+				}, () => Ct(e.confirmLabel)),
 				n(l, {
 					"data-action": "cancel-" + e.kind,
 					"data-confirm-cancel": "",
@@ -2282,7 +2294,7 @@ function St(e, t = () => "取消") {
 }
 //#endregion
 //#region src/management-view.ts
-var Ct = {
+var Tt = {
 	key_missing: "keys.missing",
 	key_unselected: "keys.unselected",
 	environment_key_missing: "keys.envMissing",
@@ -2297,8 +2309,8 @@ var Ct = {
 	inventory_unavailable: "keys.inventoryUnavailable",
 	manager_unavailable: "keys.storageUnavailable"
 };
-Ct.inventory_unknown = "keys.inventoryRetry", Ct.encryption_component_unavailable = "keys.encryptionUnavailable", Ct.unsafe_storage_layout = "keys.unsafeStorage";
-function wt(e) {
+Tt.inventory_unknown = "keys.inventoryRetry", Tt.encryption_component_unavailable = "keys.encryptionUnavailable", Tt.unsafe_storage_layout = "keys.unsafeStorage";
+function Et(e) {
 	let t = /* @__PURE__ */ new Map();
 	for (let n of e) {
 		let e = n.field.group || "";
@@ -2306,11 +2318,11 @@ function wt(e) {
 	}
 	return [...t].map(([e, t]) => ({
 		group: e,
-		items: t.sort((e, t) => (yt(e.field).order || 0) - (yt(t.field).order || 0))
+		items: t.sort((e, t) => (xt(e.field).order || 0) - (xt(t.field).order || 0))
 	}));
 }
-function Tt(r, i = r.getElementById("management-root"), a = "settings") {
-	let o = s(null), c = s(/* @__PURE__ */ new Map()), l = s(null), u = s([]), p = s([]), m = s({}), h = s(null), S = s(!1), w = s(null), T = s(0), E = () => {}, D = () => o.value ?? ve(m.value.locale) ?? "zh-CN", O = (e, t) => C(D(), e, t), k = (e) => e === "game_link/core" ? O("shell.global") : c.value.get(e) || O("settings.moduleFallback", { id: e }), A = St(r, () => O("common.cancel")), j = () => {
+function Dt(r, i = r.getElementById("management-root"), a = "settings") {
+	let o = s(null), c = s(/* @__PURE__ */ new Map()), l = s(null), u = s([]), p = s([]), m = s({}), h = s(null), S = s(!1), w = s(null), T = s(0), E = () => {}, D = () => o.value ?? ve(m.value.locale) ?? "zh-CN", O = (e, t) => C(D(), e, t), k = (e) => e === "game_link/core" ? O("shell.global") : c.value.get(e) || O("settings.moduleFallback", { id: e }), A = wt(r, () => O("common.cancel")), j = () => {
 		T.value++, E();
 	}, M = (e, t) => n("button", {
 		id: e,
@@ -2318,8 +2330,8 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 		disabled: !0
 	}, t), N = (e) => !!(e.mode && e.mode.value !== "keep");
 	function P(e) {
-		let t = e.field, r = t.value_schema, i = yt(t, D()), a = `config-${encodeURIComponent(t.module_id)}-${encodeURIComponent(t.name)}`, o = Ye(t), s = () => e.inheritBaseline && !e.writePending && !e.baselineUnverified ? "keep" : "clear", c = () => {
-			e.mode && (e.mode.value = Je(t) && e.input?.value !== "" && o?.[Number(e.input?.value)] === null ? s() : "replace"), e.draftVersion++, j();
+		let t = e.field, r = t.value_schema, i = xt(t, D()), a = `config-${encodeURIComponent(t.module_id)}-${encodeURIComponent(t.name)}`, o = Ze(t), s = () => e.inheritBaseline && !e.writePending && !e.baselineUnverified ? "keep" : "clear", c = () => {
+			e.mode && (e.mode.value = Xe(t) && e.input?.value !== "" && o?.[Number(e.input?.value)] === null ? s() : "replace"), e.draftVersion++, j();
 		};
 		return n(f, {
 			controlId: a,
@@ -2368,7 +2380,7 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 			}, o ? [n("option", {
 				value: "",
 				disabled: !0
-			}, O("settings.placeholder")), ...o.map((e, r) => n("option", { value: String(r) }, qe(t) ? x(e, t.choices?.[r]?.label || String(e), D()) : i.optionLabels?.[String(e)] || t.choices?.[r]?.label || (i.booleanLabels && typeof e == "boolean" ? i.booleanLabels[String(e)] : String(e))))] : void 0),
+			}, O("settings.placeholder")), ...o.map((e, r) => n("option", { value: String(r) }, Ye(t) ? x(e, t.choices?.[r]?.label || String(e), D()) : i.optionLabels?.[String(e)] || t.choices?.[r]?.label || (i.booleanLabels && typeof e == "boolean" ? i.booleanLabels[String(e)] : String(e))))] : void 0),
 			n("button", {
 				type: "button",
 				"data-action": "default",
@@ -2395,7 +2407,7 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 			"aria-busy": String(e.busy)
 		}, [
 			n("h2", O("settings.font")),
-			n(v, { id: "font-status" }, { default: () => e.progress || e.message || _t(e.status, D()) }),
+			n(v, { id: "font-status" }, { default: () => e.progress || e.message || yt(e.status, D()) }),
 			n("p", {
 				class: "field-hint",
 				id: "font-help"
@@ -2426,8 +2438,8 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 					}
 				})
 			] }),
-			e.status ? n("p", { class: "field-hint" }, [O("settings.fontFile") + e.status.filename + " ", gt(e.status) ? n("a", {
-				href: gt(e.status),
+			e.status ? n("p", { class: "field-hint" }, [O("settings.fontFile") + e.status.filename + " ", vt(e.status) ? n("a", {
+				href: vt(e.status),
 				target: "_blank",
 				rel: "noopener noreferrer"
 			}, O("settings.fontDownload")) : null]) : null
@@ -2448,22 +2460,22 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 					id: "fields",
 					"aria-label": O("settings.ordinaryConfig")
 				}, p.value.map((e) => {
-					let t = e.controls.filter((e) => yt(e.field).advanced || e.field.editable === !1), r = e.controls.filter((e) => !t.includes(e));
+					let t = e.controls.filter((e) => xt(e.field).advanced || e.field.editable === !1), r = e.controls.filter((e) => !t.includes(e));
 					return n("section", {
 						class: "card",
 						key: e.target,
 						"data-owner": e.target,
 						hidden: w.value !== null && w.value !== e.target
 					}, [
-						...wt(r).map((e) => n(g, {
-							title: bt(e.group, D()),
+						...Et(r).map((e) => n(g, {
+							title: St(e.group, D()),
 							fieldset: !0,
 							class: "config-group",
 							"data-group": e.group || "general",
 							key: e.group
 						}, { default: () => e.items.map(P) })),
-						t.length ? n("details", { class: "advanced-config" }, [n("summary", O("settings.advanced")), ...wt(t).map((e) => n(g, {
-							title: bt(e.group, D()),
+						t.length ? n("details", { class: "advanced-config" }, [n("summary", O("settings.advanced")), ...Et(t).map((e) => n(g, {
+							title: St(e.group, D()),
 							key: e.group
 						}, { default: () => e.items.map(P) }))]) : null,
 						n(d, { class: "ordinary-actions" }, { default: () => [
@@ -2575,7 +2587,7 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 						n(v, {
 							id: "master-key-status",
 							tone: e.state === "ready" ? "success" : "warning"
-						}, { default: () => e.state === "ready" ? O("keys.ready") : O("keys.actionNeeded", { reason: O(Ct[e.reason] || "keys.unknown") }) }),
+						}, { default: () => e.state === "ready" ? O("keys.ready") : O("keys.actionNeeded", { reason: O(Tt[e.reason] || "keys.unknown") }) }),
 						n(v, {
 							id: "storage-security",
 							tone: e.storageSecurity === "private" ? "success" : "warning"
@@ -2678,7 +2690,7 @@ function Tt(r, i = r.getElementById("management-root"), a = "settings") {
 }
 //#endregion
 //#region src/ui/notice.ts
-function Et(e, t) {
+function Ot(e, t) {
 	let n = 0, r = null, i = () => {
 		n++, r !== null && e.clearTimeout(r), r = null;
 	};
@@ -2699,7 +2711,7 @@ function Et(e, t) {
 }
 //#endregion
 //#region src/management.js
-var Dt = (e) => [
+var kt = (e) => [
 	e?.code,
 	e?.error_code,
 	e?.message
@@ -2708,11 +2720,11 @@ var Dt = (e) => [
 	"stale_context",
 	"page_revoked",
 	"asset_revoked"
-].includes(e)) || [e?.status, e?.response?.status].some((e) => e === 401 || e === 403), Ot = /* @__PURE__ */ new Map([
+].includes(e)) || [e?.status, e?.response?.status].some((e) => e === 401 || e === 403), At = /* @__PURE__ */ new Map([
 	["原密钥格式无效，请输入标准 Base64 编码的 32 字节密钥；旧凭据未更改。", "manage.invalidOriginal"],
 	["所填密钥与当前密钥不一致；旧凭据未更改，请核对后重试。", "manage.originalMismatch"],
 	["所填密钥未能解开现有凭据；旧凭据未被替换，请核对原密钥后重试。", "manage.originalDecrypt"]
-]), kt = /* @__PURE__ */ new Set([
+]), jt = /* @__PURE__ */ new Set([
 	"theme",
 	"isDark",
 	"locale",
@@ -2720,22 +2732,22 @@ var Dt = (e) => [
 	"displayName",
 	"pageTitle"
 ]);
-function At(e, t) {
-	(!Xe(e) || !Object.hasOwn(e, "pluginName") || !Object.hasOwn(e, "pageName") || e.pluginName !== "astrbot_plugin_yomihime_game_link" || e.pageName !== t) && $("invalid_context");
-	let n = Object.fromEntries(Object.entries(e).filter(([e]) => !kt.has(e)));
-	nt(n);
+function Mt(e, t) {
+	(!Qe(e) || !Object.hasOwn(e, "pluginName") || !Object.hasOwn(e, "pageName") || e.pluginName !== "astrbot_plugin_yomihime_game_link" || e.pageName !== t) && $("invalid_context");
+	let n = Object.fromEntries(Object.entries(e).filter(([e]) => !jt.has(e)));
+	it(n);
 	let r = (e) => {
 		if (typeof e == "number" && Object.is(e, -0) && $("invalid_context"), e && typeof e == "object") for (let t of Object.values(e)) r(t);
 	};
 	r(n);
-	let i = (e) => Array.isArray(e) ? e.map(i) : Xe(e) ? Object.fromEntries(Object.keys(e).sort().map((t) => [t, i(e[t])])) : e;
+	let i = (e) => Array.isArray(e) ? e.map(i) : Qe(e) ? Object.fromEntries(Object.keys(e).sort().map((t) => [t, i(e[t])])) : e;
 	return JSON.stringify(i(n));
 }
-function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getElementById("management-root"), scope: o = "settings", initiallySuspended: s = !1, beforeMaintenance: c = async (e) => !1, onDraftMutation: l = () => {}, onConfigurationSaved: u = () => {}, onConfigurationRead: d = (e) => {}, onCapabilities: f = (e, t = !1) => {} } = {}) {
+function Nt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getElementById("management-root"), scope: o = "settings", initiallySuspended: s = !1, beforeMaintenance: c = async (e) => !1, onDraftMutation: l = () => {}, onConfigurationSaved: u = () => {}, onConfigurationRead: d = (e) => {}, onCapabilities: f = (e, t = !1) => {} } = {}) {
 	a || $("invalid_container");
-	let p = (e) => Array.from(a.querySelectorAll("[id]")).find((t) => t.id === e) || null, m = null, h = null, g = null, _ = null, v = !1, y = !1, b = !0, x = 0, S = null, w = !1, T = null, E = null, D = Tt(e, a, o), O = /* @__PURE__ */ new Map(), k = /* @__PURE__ */ new Map(), A = p("status"), j = s, M = [], N = 0, P = /* @__PURE__ */ new Map(), F = null, I = "game_link/core", L = null, R, z = () => L ?? ve(R) ?? "zh-CN", B = (e) => C(z(), e), V = vt(t, n, (e) => D.font(e), () => ce(), () => {
+	let p = (e) => Array.from(a.querySelectorAll("[id]")).find((t) => t.id === e) || null, m = null, h = null, g = null, _ = null, v = !1, y = !1, b = !0, x = 0, S = null, w = !1, T = null, E = null, D = Dt(e, a, o), O = /* @__PURE__ */ new Map(), k = /* @__PURE__ */ new Map(), A = p("status"), j = s, M = [], N = 0, P = /* @__PURE__ */ new Map(), F = null, I = "game_link/core", L = null, R, z = () => L ?? ve(R) ?? "zh-CN", B = (e) => C(z(), e), V = bt(t, n, (e) => D.font(e), () => ce(), () => {
 		D.cancelConfirmation(), q();
-	}, z), ee = "[[],[]]", te = ee, ne = null, H = Et(n, (e, t) => {
+	}, z), ee = "[[],[]]", te = ee, ne = null, H = Ot(n, (e, t) => {
 		e || (ne = null), A.textContent = e, A.dataset.tone = t;
 	}), U = (e, t = "error") => {
 		ne = e, H.show(B(e), t);
@@ -2750,7 +2762,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 		])]);
 		e !== te && (te = e, l()), D.drafts(), Y();
 	}
-	let G = (e) => !y && v && x === e, ie = (e) => e.readable && e.editable && st(e), K = (e) => !e || e.disabled || e.getAttribute("aria-disabled") === "true";
+	let G = (e) => !y && v && x === e, ie = (e) => e.readable && e.editable && lt(e), K = (e) => !e || e.disabled || e.getAttribute("aria-disabled") === "true";
 	function q() {
 		let e = p("master-key-restore-input");
 		e && (e.value = ""), D.resetConfirmation();
@@ -2800,17 +2812,17 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 		J(p("recover"), !t || m.fields.some((e) => e.readable && !e.editable));
 		for (let [e, n] of O) {
 			let r = I === null || I === e;
-			J(n.save, !t || !r || !m || !et(m, e).some(ie)), n.discard && J(n.discard, !v || y || E !== null || !r);
+			J(n.save, !t || !r || !m || !nt(m, e).some(ie)), n.discard && J(n.discard, !v || y || E !== null || !r);
 		}
 		for (let e of k.values()) {
 			let t = !y && v && !j && (I === null || I === e.field.module_id) && ie(e.field);
 			e.mode.disabled = !t, e.input.disabled = !t, e.reset && (e.reset.disabled = !t);
 		}
 	}
-	let X = mt(t, G);
+	let X = gt(t, G);
 	function Z(e, t) {
-		let n = Ye(e);
-		return t === null && !Je(e) ? "" : String(n ? n.findIndex((e) => e === t) : t);
+		let n = Ze(e);
+		return t === null && !Xe(e) ? "" : String(n ? n.findIndex((e) => e === t) : t);
 	}
 	function Q(e) {
 		return {
@@ -2824,14 +2836,14 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 	function oe(e) {
 		let t = O.get(e).save;
 		K(t) || ge(async (t) => {
-			let n = Object.fromEntries(et(m, e).map((e) => {
-				let t = k.get($e(e));
+			let n = Object.fromEntries(nt(m, e).map((e) => {
+				let t = k.get(tt(e));
 				return [e.name, {
 					mode: t.mode.value,
 					value: t.input.value,
 					draftVersion: t.draftVersion
 				}];
-			})), r = lt(e, h[e].revision, n, m), i = r.updates.map((t) => k.get(JSON.stringify([e, t.field])));
+			})), r = dt(e, h[e].revision, n, m), i = r.updates.map((t) => k.get(JSON.stringify([e, t.field])));
 			for (let e of i) e.writePending = !0, e.baselineUnverified = !0;
 			try {
 				await X("update", r, t), u();
@@ -2839,7 +2851,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 					await he(t);
 				} catch (e) {
 					if (!G(t)) throw e;
-					b = !0, $(Dt(e) ? "write_ack_authorization_denied" : "write_ack_readback_unverified");
+					b = !0, $(kt(e) ? "write_ack_authorization_denied" : "write_ack_readback_unverified");
 				}
 				for (let [t, r] of Object.entries(n)) {
 					if (r.mode === "keep") continue;
@@ -2854,8 +2866,8 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 	}
 	function se(e) {
 		if (!y && v && E === null && h?.[e]) {
-			for (let t of et(m, e)) {
-				let n = k.get($e(t)), r = h[e].fields[t.name];
+			for (let t of nt(m, e)) {
+				let n = k.get(tt(t)), r = h[e].fields[t.name];
 				n && n.mode && n.input && r && (n.draftVersion++, n.mode.value = "keep", n.input.value = r.state === "valid" ? Z(t, r.value) : "");
 			}
 			re(), U("manage.discarded", "success");
@@ -2899,8 +2911,8 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 				r = await X("master-key-" + e, a, n);
 			} catch (t) {
 				if (!G(n)) throw t;
-				if (e === "restore" && Ot.has(t?.message)) {
-					U(Ot.get(t.message));
+				if (e === "restore" && At.has(t?.message)) {
+					U(At.get(t.message));
 					return;
 				}
 				throw t;
@@ -2909,7 +2921,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 				await he(n);
 			} catch (e) {
 				if (!G(n)) throw e;
-				b = !0, $(Dt(e) ? "write_ack_authorization_denied" : "write_ack_readback_unverified");
+				b = !0, $(kt(e) ? "write_ack_authorization_denied" : "write_ack_readback_unverified");
 			}
 			(!g || g.revision !== r.revision || g.generation !== r.generation) && (b = !0, $("write_ack_readback_unverified")), U(r.ready ? "manage.keyReady" : "manage.keyRecorded", r.ready ? "success" : "warning");
 		});
@@ -2957,7 +2969,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 		});
 	}
 	async function me() {
-		let e = [...new Set(m.fields.filter((e) => e.module_id === "game_link/core").map((e) => e.module_id))], t = new Set(m.fields.map($e));
+		let e = [...new Set(m.fields.filter((e) => e.module_id === "game_link/core").map((e) => e.module_id))], t = new Set(m.fields.map(tt));
 		for (let e of k.keys()) t.has(e) || k.delete(e);
 		for (let t of O.keys()) e.includes(t) || O.delete(t);
 		let n = [];
@@ -2971,11 +2983,11 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 				onSave: () => oe(t),
 				onDiscard: () => se(t)
 			}, O.set(t, e)), e.controls = [];
-			for (let r of et(m, t)) {
-				let i = $e(r), a = JSON.stringify(r), o = k.get(i);
+			for (let r of nt(m, t)) {
+				let i = tt(r), a = JSON.stringify(r), o = k.get(i);
 				(!o || o.signature !== a) && (o = Q(r), k.set(i, o)), o.baselineUnverified = !1;
 				let s = r.readable ? h[t].fields[r.name] : null;
-				o.inheritBaseline = !!(Je(r) && s?.state === "valid" && s.value === null && s.present === !1 && s.source === "default"), o.problem = r.readable ? r.editable ? st(r) ? s?.state === "invalid" ? "manage.invalidValue" : "" : "manage.unsupported" : "manage.readonly" : "manage.noAccess", st(r) ? (!o.mode || o.mode.value === "keep") && n.push([
+				o.inheritBaseline = !!(Xe(r) && s?.state === "valid" && s.value === null && s.present === !1 && s.source === "default"), o.problem = r.readable ? r.editable ? lt(r) ? s?.state === "invalid" ? "manage.invalidValue" : "" : "manage.unsupported" : "manage.readonly" : "manage.noAccess", lt(r) ? (!o.mode || o.mode.value === "keep") && n.push([
 					o,
 					s?.state === "valid" ? Z(r, s.value) : "",
 					o.mode?.value,
@@ -2996,7 +3008,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 	}
 	async function he(e) {
 		_ = null, P.clear(), D.cancelConfirmation(), D.resetConfirmation(), b = !0, Y();
-		let t = await X("catalog", {}, e), n = ot(await X("read", {}, e), t);
+		let t = await X("catalog", {}, e), n = ct(await X("read", {}, e), t);
 		if (G(e) || $("stale_context"), m = t, h = n, d(n), o === "settings") try {
 			g = await X("master-key-status", {}, e);
 		} catch (t) {
@@ -3020,7 +3032,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 				"requires_stopped_host",
 				"source_exclusivity_unproven",
 				"offline_supervisor_unavailable"
-			].includes(e?.message) ? (_ = null, U("manage.migrationUnsupported", "warning")) : e?.message === "invalid_config" ? U("manage.invalidInput") : Dt(e) ? ce() : (q(), b = !0, U("manage.failure"));
+			].includes(e?.message) ? (_ = null, U("manage.migrationUnsupported", "warning")) : e?.message === "invalid_config" ? U("manage.invalidInput") : kt(e) ? ce() : (q(), b = !0, U("manage.failure"));
 		} finally {
 			E === t && (E = null, Y());
 		}
@@ -3039,7 +3051,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 				await he(t);
 			} catch (e) {
 				if (!G(t)) throw e;
-				b = !0, $(Dt(e) ? "write_ack_authorization_denied" : "write_ack_readback_unverified");
+				b = !0, $(kt(e) ? "write_ack_authorization_denied" : "write_ack_readback_unverified");
 			}
 			u(), U("manage.recovered", "success");
 		}
@@ -3048,7 +3060,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 		if (y) return;
 		let n;
 		try {
-			n = At(t, i);
+			n = Mt(t, i);
 		} catch {
 			D.cancelConfirmation(), _ = null, P.clear(), V.invalidate(), f(null), q(), w = !0, x++, v = !1, b = !0, E = null, S = null, m = null, h = null, g = null, D.fields([], re), D.masterKey(null), O.clear(), k.clear(), te = ee, Y(), U("manage.contextInvalid");
 			return;
@@ -3123,7 +3135,7 @@ function jt(e, t, n, { expectedPage: i = "00-game-link", container: a = e.getEle
 }
 //#endregion
 //#region src/installation-management.ts
-var Mt = /* @__PURE__ */ new Set([
+var Pt = /* @__PURE__ */ new Set([
 	"active",
 	"installed",
 	"fallback",
@@ -3141,7 +3153,7 @@ var Mt = /* @__PURE__ */ new Set([
 	"quiet",
 	"closed",
 	"stopped"
-]), Nt = (e) => typeof e == "string" && /^[a-z][a-z0-9_]{0,63}$/.test(e) ? e : "hot_update_failed", Pt = (e) => {
+]), Ft = (e) => typeof e == "string" && /^[a-z][a-z0-9_]{0,63}$/.test(e) ? e : "hot_update_failed", It = (e) => {
 	let t = e instanceof Error ? e.message : "";
 	return (/* @__PURE__ */ new Set([
 		"invalid_response",
@@ -3151,8 +3163,8 @@ var Mt = /* @__PURE__ */ new Set([
 		"plan_changed",
 		"hot_update_unavailable"
 	])).has(t) ? t : "hot_update_failed";
-}, Ft = (e) => !!e && typeof e == "object" && !Array.isArray(e);
-function It(e, t, r, i, a) {
+}, Lt = (e) => !!e && typeof e == "object" && !Array.isArray(e);
+function Rt(e, t, r, i, a) {
 	let o = (e, t) => C(a(), e, t), c = s(null), u = s(null), d = s(""), m = s(""), h = s("preview"), g = s(!1), _ = s(""), v = s(""), y = 0, b = !1, x = (e, t) => !b && r() && y === e && t === i();
 	function S() {
 		y++, g.value = !1, u.value = null, c.value = null, _.value = "", v.value = "", t.cancel();
@@ -3162,8 +3174,8 @@ function It(e, t, r, i, a) {
 			...n,
 			core_epoch: r
 		});
-		if (!Ft(i)) throw Error("invalid_response");
-		if (i.ok !== !0) throw Object.assign(Error(Nt(i.error?.code ?? i.reason_code)), { controllerCode: !0 });
+		if (!Lt(i)) throw Error("invalid_response");
+		if (i.ok !== !0) throw Object.assign(Error(Ft(i.error?.code ?? i.reason_code)), { controllerCode: !0 });
 		if (!Number.isSafeInteger(i.core_epoch) || i.core_epoch < 1 || r !== null && i.core_epoch !== r) throw Error("stale_generation");
 		return i;
 	}
@@ -3175,10 +3187,10 @@ function It(e, t, r, i, a) {
 		try {
 			let t = await w("bootstrap", {}, null);
 			if (!x(e, n)) return;
-			if (!Ft(t.core) || !Array.isArray(t.packages) || !Array.isArray(t.publishers) || !t.packages.every((e) => Ft(e) && typeof e.package_id == "string" && typeof e.state == "string")) throw Error("invalid_response");
+			if (!Lt(t.core) || !Array.isArray(t.packages) || !Array.isArray(t.publishers) || !t.packages.every((e) => Lt(e) && typeof e.package_id == "string" && typeof e.state == "string")) throw Error("invalid_response");
 			return c.value = t, e;
 		} catch (t) {
-			x(e, n) && (v.value = Ft(t) && t.controllerCode === !0 ? Nt(t.message) : Pt(t), _.value = "hotUpdate.failed");
+			x(e, n) && (v.value = Lt(t) && t.controllerCode === !0 ? Ft(t.message) : It(t), _.value = "hotUpdate.failed");
 		} finally {
 			x(e, n) && (g.value = !1);
 		}
@@ -3191,10 +3203,10 @@ function It(e, t, r, i, a) {
 		try {
 			let t = await w("inspect", { package_id: e }, o);
 			if (!x(n, a)) return;
-			if (t.package_id !== e || typeof t.plan_id != "string" || !/^[0-9a-f]{48}$/.test(t.plan_id) || !Number.isSafeInteger(t.grant_revision) || !Number.isSafeInteger(t.artifact_revision) || !Ft(t.permissions_delta)) throw Error("invalid_response");
+			if (t.package_id !== e || typeof t.plan_id != "string" || !/^[0-9a-f]{48}$/.test(t.plan_id) || !Number.isSafeInteger(t.grant_revision) || !Number.isSafeInteger(t.artifact_revision) || !Lt(t.permissions_delta)) throw Error("invalid_response");
 			return u.value = Object.freeze(t), n;
 		} catch (e) {
-			x(n, a) && (v.value = Ft(e) && e.controllerCode === !0 ? Nt(e.message) : Pt(e), _.value = "hotUpdate.failed", v.value === "stale_generation" && (c.value = null));
+			x(n, a) && (v.value = Lt(e) && e.controllerCode === !0 ? Ft(e.message) : It(e), _.value = "hotUpdate.failed", v.value === "stale_generation" && (c.value = null));
 		} finally {
 			x(n, a) && (g.value = !1);
 		}
@@ -3220,7 +3232,7 @@ function It(e, t, r, i, a) {
 				if (t === void 0 || !x(t, l) || c.value?.core_epoch !== d || "package_id" in n && (t = await E(n.package_id), t === void 0 || !x(t, l) || c.value?.core_epoch !== d)) return;
 				_.value = "hotUpdate.updated";
 			} catch (e) {
-				x(s, l) && (c.value = null, v.value = Ft(e) && e.controllerCode === !0 ? Nt(e.message) : Pt(e), _.value = "hotUpdate.failed");
+				x(s, l) && (c.value = null, v.value = Lt(e) && e.controllerCode === !0 ? Ft(e.message) : It(e), _.value = "hotUpdate.failed");
 			} finally {
 				x(s, l) && (g.value = !1);
 			}
@@ -3241,7 +3253,7 @@ function It(e, t, r, i, a) {
 		onClick: () => {
 			!g.value && r() && !i && t();
 		}
-	}, () => o("hotUpdate." + e)), A = (e, t) => t == null ? o("hotUpdate.unknown") : e === "ready" ? o(t === !0 ? "hotUpdate.readyYes" : "hotUpdate.readyNo") : ["state", "phase"].includes(e) && Mt.has(String(t)) ? o("hotUpdate.state." + t) : String(t), j = (e) => n("dl", { class: "hot-update-facts" }, [
+	}, () => o("hotUpdate." + e)), A = (e, t) => t == null ? o("hotUpdate.unknown") : e === "ready" ? o(t === !0 ? "hotUpdate.readyYes" : "hotUpdate.readyNo") : ["state", "phase"].includes(e) && Pt.has(String(t)) ? o("hotUpdate.state." + t) : String(t), j = (e) => n("dl", { class: "hot-update-facts" }, [
 		"installed_version",
 		"installed_digest",
 		"running_version",
@@ -3274,7 +3286,7 @@ function It(e, t, r, i, a) {
 		}
 	}) });
 	function N(e) {
-		let t = e.signature_state === "host_install", r = o(t ? "hotUpdate.packageInspection" : "hotUpdate.review"), i = e.permissions_delta, a = t && Ft(i) ? i.added : i;
+		let t = e.signature_state === "host_install", r = o(t ? "hotUpdate.packageInspection" : "hotUpdate.review"), i = e.permissions_delta, a = t && Lt(i) ? i.added : i;
 		return n("section", { "aria-label": r }, [
 			n("h3", r + " · " + e.package_id),
 			j(e),
@@ -3360,7 +3372,7 @@ function It(e, t, r, i, a) {
 }
 //#endregion
 //#region src/module-management.ts
-var Lt = /* @__PURE__ */ new Set([
+var zt = /* @__PURE__ */ new Set([
 	"active",
 	"stopped",
 	"failed",
@@ -3369,14 +3381,14 @@ var Lt = /* @__PURE__ */ new Set([
 	"starting",
 	"stopping"
 ]);
-function Rt(r, i, a, o, u, d = () => !0, f, p = () => "", m) {
+function Bt(r, i, a, o, u, d = () => !0, f, p = () => "", m) {
 	let h = s([]), g = s(null), _ = () => g.value ?? (typeof M.value.locale == "string" ? M.value.locale : "zh-CN"), v = (e, t) => C(_(), e, t), b = () => H(x.value.filter((e) => F.value === null || e.module_id === F.value).map((e) => ({
 		...h.value.find((t) => t.module_id === e.module_id),
 		module_id: e.module_id,
 		row: e
-	})), _()), x = s([]), S = s(""), w = s("neutral"), T = s(!1), E = s(!0), D = Et(a, (e, t) => {
+	})), _()), x = s([]), S = s(""), w = s("neutral"), T = s(!1), E = s(!0), D = Ot(a, (e, t) => {
 		S.value = e, w.value = t;
-	}), O = s(/* @__PURE__ */ new Set()), k = s(!0), A = f ?? St(r.ownerDocument, () => v("modules.confirm.cancel")), j = s(null), M = s({}), N = s(/* @__PURE__ */ new Map()), P = s({}), F = s(null), I = !1, L = !1, R = 0, z = "", B = 0, V = 0, ee, te = 0, ne = !0, U = !1, W = !1, G = null, ie = (e) => typeof e == "object" && !!e && !Array.isArray(e), K = (e) => !I && L && e === R, q = It(i, A, () => !I && L && k.value && F.value === null, () => R, _);
+	}), O = s(/* @__PURE__ */ new Set()), k = s(!0), A = f ?? wt(r.ownerDocument, () => v("modules.confirm.cancel")), j = s(null), M = s({}), N = s(/* @__PURE__ */ new Map()), P = s({}), F = s(null), I = !1, L = !1, R = 0, z = "", B = 0, V = 0, ee, te = 0, ne = !0, U = !1, W = !1, G = null, ie = (e) => typeof e == "object" && !!e && !Array.isArray(e), K = (e) => !I && L && e === R, q = Rt(i, A, () => !I && L && k.value && F.value === null, () => R, _);
 	function ae(e = !0) {
 		te++, ne = !0, U = !1, P.value = {}, e && W && J();
 	}
@@ -3509,7 +3521,7 @@ function Rt(r, i, a, o, u, d = () => !0, f, p = () => "", m) {
 				class: "module-management-row",
 				key: e.module_id,
 				"data-module-owner": e.module_id
-			}, [n("div", { class: "module-management-info" }, [n("div", { class: "module-management-identity" }, [F.value ? null : n("h3", N.value.get(e.module_id) || e.module_id), n("p", { class: "module-status" }, `${v(e.enabled ? "modules.enabled" : "modules.disabled")} · ${v(`modules.lifecycle.${Lt.has(e.lifecycle) ? e.lifecycle : "unknown"}`)}`)]), n("div", { class: "module-management-metadata" }, [m ? n("p", { class: "config-readiness" }, v(P.value[e.module_id] || "modules.configuration.unverified")) : null, e.reason_code ? n("p", {
+			}, [n("div", { class: "module-management-info" }, [n("div", { class: "module-management-identity" }, [F.value ? null : n("h3", N.value.get(e.module_id) || e.module_id), n("p", { class: "module-status" }, `${v(e.enabled ? "modules.enabled" : "modules.disabled")} · ${v(`modules.lifecycle.${zt.has(e.lifecycle) ? e.lifecycle : "unknown"}`)}`)]), n("div", { class: "module-management-metadata" }, [m ? n("p", { class: "config-readiness" }, v(P.value[e.module_id] || "modules.configuration.unverified")) : null, e.reason_code ? n("p", {
 				class: "module-management-warning",
 				role: "status"
 			}, e.reason_code === "health_unknown" ? v("modules.healthUnknown") : v("modules.healthCheck")) : null])]), n("div", { class: "module-management-actions" }, [m && (O.value.has(e.module_id) || m.hasSettings?.(e.module_id)) ? n(l, { onClick: () => m.onSettings(e.module_id) }, () => v("modules.openSettings")) : null, ...[
@@ -3585,16 +3597,16 @@ function Rt(r, i, a, o, u, d = () => !0, f, p = () => "", m) {
 }
 //#endregion
 //#region src/main.ts
-var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresentation"), Ht = t({ setup() {
-	let e = o(0), t = o(null), r = o(null), s = o(null), c = o(null), u = o(null), d = o(!1), f = null, p = null, _ = null, b = null, x = !1, S = null, w = document.documentElement.dataset.pageName || "00-game-link", T = () => p?.state.locale ?? "zh-CN", E = (e, t) => C(T(), e, t), D = St(document, () => E("common.cancel")), O = window.location.hash, k = "", A = 0, j = "", M = !1, N = 0, P = 0, F = !1, I, L = Be(document, zt, 8e3, {
+var { loadPage: Vt, sharedRuntimeUrl: Ht } = S, Ut = Reflect.get(S, "loadPresentation"), Wt = t({ setup() {
+	let e = o(0), t = o(null), r = o(null), s = o(null), c = o(null), u = o(null), d = o(!1), f = null, p = null, _ = null, b = null, x = !1, S = null, w = document.documentElement.dataset.pageName || "00-game-link", T = () => p?.state.locale ?? "zh-CN", E = (e, t) => C(T(), e, t), D = wt(document, () => E("common.cancel")), O = window.location.hash, k = "", A = 0, j = "", M = !1, N = 0, P = 0, F = !1, I, L = He(document, Vt, 8e3, {
 		bridge: window.AstrBotPluginView,
-		runtimeUrl: Bt
-	}, Vt), R = Ge(L, () => {
+		runtimeUrl: Ht
+	}, Ut), R = qe(L, () => {
 		e.value++;
 	}, (e) => p?.canExecuteModule(e) === !0), z = /* @__PURE__ */ new Map(), B = !1, ee = (e) => !F && M && !B && p?.canExecuteModule(e) === !0;
 	function te(e, t) {
 		let n = z.get(e.module_id);
-		if (n?.value && ee(e) && n.identity === Le(e, j)) return we(n.value, T(), t);
+		if (n?.value && ee(e) && n.identity === ze(e, j)) return we(n.value, T(), t);
 	}
 	function ne(e) {
 		let t = te(e, "catalog.summary") ?? e.display?.summary;
@@ -3605,17 +3617,17 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 		let t = p?.state, n = t?.catalog?.modules || [];
 		for (let [e, t] of z) {
 			let r = n.find((t) => t.module_id === e);
-			(!r || !ee(r) || t.identity !== Le(r, j)) && (t.cancel.abort(), z.delete(e));
+			(!r || !ee(r) || t.identity !== ze(r, j)) && (t.cancel.abort(), z.delete(e));
 		}
 		if (!(!t || t.busy || t.stale)) for (let r of n) {
-			if (!t.home && t.moduleOwner !== r.module_id || !ee(r) || z.has(r.module_id) || !Re(r)) continue;
+			if (!t.home && t.moduleOwner !== r.module_id || !ee(r) || z.has(r.module_id) || !Be(r)) continue;
 			let n = {
-				identity: Le(r, j),
+				identity: ze(r, j),
 				cancel: new AbortController(),
 				value: null
 			};
 			z.set(r.module_id, n), L.moduleCopy(r, n.cancel.signal).then((t) => {
-				t && z.get(r.module_id) === n && ee(r) && n.identity === Le(r, j) && (n.value = t, e.value++);
+				t && z.get(r.module_id) === n && ee(r) && n.identity === ze(r, j) && (n.value = t, e.value++);
 			});
 		}
 	}
@@ -3671,7 +3683,7 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 	}, J = () => {
 		(f || d.value) && (D.cancel(), f?.dispose(), f = null, d.value = !1);
 	}, Y = () => {
-		!f && u.value && M && (d.value = !0, f = jt(document, window.AstrBotPluginView, window, {
+		!f && u.value && M && (d.value = !0, f = Nt(document, window.AstrBotPluginView, window, {
 			expectedPage: w,
 			container: u.value,
 			scope: "maintenance",
@@ -3741,7 +3753,7 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 	function oe() {
 		G(), W(), D.invalidate(), e.value++;
 		let t = p?.state.settings || !1, n = !!p?.state.modules;
-		n || J(), p?.state.catalog && !b && c.value && (b = Rt(c.value, window.AstrBotPluginView, window, w, () => {
+		n || J(), p?.state.catalog && !b && c.value && (b = Bt(c.value, window.AstrBotPluginView, window, w, () => {
 			p?.refresh(), _?.resume();
 		}, (e) => {
 			let t = q(), n = ae();
@@ -3762,9 +3774,9 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 			hasSettings: (e) => !!p?.state.catalog?.modules?.find((t) => t.module_id === e)?.pages.some((e) => e.role === "config"),
 			onSettings: (e) => void X(() => p?.selectSettings(e)),
 			labels: () => V(p?.state.catalog?.modules || [], p?.state.locale || "zh-CN"),
-			catalog: at,
-			snapshot: ot
-		}), b.start()), b?.setLocale(T()), _?.setLocale(T()), f?.setLocale(T()), b?.setRenderVisible(n), b?.presentationCatalog(p?.state.catalog?.modules || []), b?.presentationLabels(V(p?.state.catalog?.modules || [], p?.state.locale || "zh-CN")), b?.setHomeVisible(!!p?.state.modules), b?.selectOwner(p?.state.moduleOwner || null), p?.state.catalog && t && !_ && s.value && c.value ? (_ = jt(document, window.AstrBotPluginView, window, {
+			catalog: st,
+			snapshot: ct
+		}), b.start()), b?.setLocale(T()), _?.setLocale(T()), f?.setLocale(T()), b?.setRenderVisible(n), b?.presentationCatalog(p?.state.catalog?.modules || []), b?.presentationLabels(V(p?.state.catalog?.modules || [], p?.state.locale || "zh-CN")), b?.setHomeVisible(!!p?.state.modules), b?.selectOwner(p?.state.moduleOwner || null), p?.state.catalog && t && !_ && s.value && c.value ? (_ = Nt(document, window.AstrBotPluginView, window, {
 			expectedPage: w,
 			container: s.value,
 			initiallySuspended: !t,
@@ -3784,12 +3796,12 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 				return;
 			}
 			n !== j && (j && (B = !0, R.revoke(), e.value++), A++, j = n, D.cancel(), b?.cancelConfirmation()), M = !0;
-		}), window.addEventListener("hashchange", Z), p = Ue({
+		}), window.addEventListener("hashchange", Z), p = Ge({
 			bridge: window.AstrBotPluginView,
 			container: t.value,
 			window,
-			loadPage: zt,
-			runtimeUrl: Bt,
+			loadPage: Vt,
+			runtimeUrl: Ht,
 			expectedPage: "00-game-link",
 			confirmClear: (e, t, n, r) => D.ask({
 				kind: "credential-clear",
@@ -3879,7 +3891,7 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 			styleMountTarget: document.head
 		}, { default: () => [n("button", {
 			class: "skip-button",
-			onClick: () => Ke(r.value)
+			onClick: () => Je(r.value)
 		}, E("shell.skipMain")), n("div", {
 			class: "game-shell",
 			"data-theme": i?.theme || "light"
@@ -4029,6 +4041,6 @@ var { loadPage: zt, sharedRuntimeUrl: Bt } = S, Vt = Reflect.get(S, "loadPresent
 			}, "✧")])])])
 		])])] });
 	};
-} }), Ut = e(Ht);
-Ut.mount("#app"), window.addEventListener("pagehide", () => Ut.unmount(), { once: !0 });
+} }), Gt = e(Wt);
+Gt.mount("#app"), window.addEventListener("pagehide", () => Gt.unmount(), { once: !0 });
 //#endregion

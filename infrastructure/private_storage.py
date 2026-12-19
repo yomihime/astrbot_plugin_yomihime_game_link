@@ -77,7 +77,7 @@ class PrivateStorageLayout:
 
     def open_guard(self, *, isolate_credentials=False):
         if os.name == "nt" and self.security_status == "private":
-            from .windows.private_storage import WindowsPrivateStorageGuard
+            from .windows.private import WindowsPrivateStorageGuard
 
             return WindowsPrivateStorageGuard(
                 self.storage_root, isolate_credentials=isolate_credentials
@@ -86,13 +86,23 @@ class PrivateStorageLayout:
         # not prevent unrelated Core/global settings from starting.
         return nullcontext(self)
 
-    def assert_credential_writable(self):
+    @property
+    def legacy_windows(self):
+        return (
+            os.name == "nt"
+            and self.security_status == "legacy_review_required"
+            and self.storage_root == self.data_root
+        )
+
+    def assert_credential_writable(self, *, for_migration=False):
         if os.name == "nt":
-            from .windows.private_storage import WindowsPrivateStorageGuard
+            from .windows.private import WindowsPrivateStorageGuard
 
             try:
                 with WindowsPrivateStorageGuard(
-                    self.storage_root, create_children=False
+                    self.storage_root,
+                    create_children=False,
+                    legacy=self.legacy_windows and not for_migration,
                 ):
                     pass
             except Exception:
@@ -212,7 +222,7 @@ def resolve_private_storage(
             data_root, data_root, None, "legacy_review_required"
         )
     from .windows.managed_key_io import _pin
-    from .windows.private_storage import (
+    from .windows.private import (
         create_private_directory,
         current_user_local_app_data,
         identity_private_base,
@@ -244,7 +254,7 @@ def resolve_private_storage(
             selector = _read_selector(instance, data_root)
             legacy = _has_legacy_inventory(data_root)
             if selector is not None:
-                from .private_storage_migration import verify_committed_storage
+                from .store_migrate import verify_committed_storage
 
                 selected, _manifest = verify_committed_storage(
                     PrivateStorageLayout(

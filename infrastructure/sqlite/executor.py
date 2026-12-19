@@ -26,7 +26,7 @@ from uuid import UUID
 
 from ...services.runtime_effect_gate import current_effect_guard
 from ..sync_diagnostics import record_cache_sqlite_read
-from . import space_reclamation
+from . import reclaim as space_reclamation
 from .database import SQLiteBusyError, SQLiteDatabase, SQLiteUnitOfWork
 
 T = TypeVar("T")

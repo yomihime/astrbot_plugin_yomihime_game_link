@@ -11,9 +11,8 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star, register
 
-from .bootstrap.loader import CoreGeneration, validate_core_release
+from .bootstrap.loader import CoreGeneration, load_installed_core
 from .extensions.hot_update_protocol import HOST_RELEASE_SCHEMA
-from .extensions.installed_release import InstalledRelease
 from .extensions.release_limits import RuntimeBundleError
 
 
@@ -165,7 +164,7 @@ def _startup_error_details(error, runtime_namespace=None):
     "astrbot_plugin_yomihime_game_link",
     "yomihime",
     "如月怜的游戏连结：聚合游戏角色、战绩与资讯。",
-    "0.2.13",
+    "0.2.16",
 )
 class YomihimeGameLink(Star):
     """Hold no canonical SDK, business objects or mutable resource imports."""
@@ -214,10 +213,7 @@ class YomihimeGameLink(Star):
         bundle = None
         try:
             self._start_stage("安装清单")
-            bundle = await asyncio.to_thread(
-                InstalledRelease, self._plugin_root, "core"
-            )
-            validate_core_release(bundle.raw, bundle.signature, bundle)
+            bundle = await asyncio.to_thread(load_installed_core, self._plugin_root)
             if bundle.release_doc["plugin_id"] != identity:
                 raise RuntimeBundleError("core_identity_mismatch")
             self._installed_version = bundle.release_doc["release"]

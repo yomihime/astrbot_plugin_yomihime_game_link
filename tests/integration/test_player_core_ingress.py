@@ -220,6 +220,11 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
             PlayerApplicationHeaders,
             PlayerDelivery,
         )
+        from ygl_test_subject.services.player_source import (
+            PlayerQueryField,
+            PlayerRoleBody,
+            PlayerRoleResource,
+        )
 
         from tests.fixtures.player_delivery import player_peer
 
@@ -269,6 +274,22 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 else None,
             ),
         )
+        if application is None:
+            from dataclasses import replace
+
+            page = PlayerQueryField("page", maximum=5)
+            policy = replace(
+                policy,
+                additional_roles=(
+                    PlayerRoleResource("/list", replace(role, fields=(page,))),
+                    PlayerRoleResource("/detail", role, PlayerRoleBody("items")),
+                    PlayerRoleResource(
+                        "/summary",
+                        role,
+                        PlayerRoleBody(get_flags=(("extended", True),)),
+                    ),
+                ),
+            )
         digest = hashlib.sha256(b"synthetic-credential-of-a").hexdigest()
 
         def program(source):
@@ -293,7 +314,7 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                 result=True
             else:
                 path = parameters.get('path','/note')
-                role = (FIRST_ROLE,'asia') if path=='/note' else (None,None)
+                role = (FIRST_ROLE,'asia') if path!='/card' else (None,None)
                 if action=='role': role=(SECOND_ROLE,'asia')
                 if action=='region': role=(FIRST_ROLE,'eur')
                 if action=='extra_role': role=(FIRST_ROLE,'asia')
@@ -301,6 +322,8 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                     SECOND_CREDENTIAL if action=='own92' else (DIGEST if action!='cookie' else '0'*64),*role)
                 req=HttpRequest(OTHER_SOURCE if action=='source' else APPROVED_SOURCE,path,query=(('uid','92'),) if action=='query' else (),
                     headers={'X-Other':'bad'} if action=='header' else None)
+                if action=='page': req=HttpRequest(APPROVED_SOURCE,path,query=(('page','2'),))
+                if action=='detail': req=HttpRequest(APPROVED_SOURCE,path,method='POST',body=b'{"items":[3,"002"]}')
                 if action=='ordinary': result=await scope.http.fetch(req)
                 elif action=='missing': result=await scope.http.fetch_player(req)
                 else: result=await scope.http.fetch_player(req,expected=expected)
@@ -496,6 +519,50 @@ class CoreIngress(unittest.IsolatedAsyncioTestCase):
                     {"id": "[redacted]", "fp": "[redacted]"},
                 )
                 peer.reply = None
+            if application is None:
+                before = len(peer.receipts)
+                for action, path in (
+                    ("page", "/note"),
+                    ("read", "/list"),
+                    ("detail", "/list"),
+                    ("read", "/detail"),
+                    ("page", "/unknown"),
+                    ("query", "/summary"),
+                    ("detail", "/summary"),
+                    ("header", "/summary"),
+                    ("role", "/summary"),
+                ):
+                    self.assertTrue(
+                        (await send("alice", action, path=path)).startswith("denied:")
+                    )
+                self.assertEqual(len(peer.receipts), before)
+                peer.role_arguments = (("page", "2"),)
+                self.assertEqual(
+                    await send("alice", "page", path="/list"),
+                    ('{"ok":true}', origin + "/list"),
+                )
+                peer.role_arguments = ()
+                peer.role_json = {"items": [3, "002"]}
+                self.assertEqual(
+                    await send("alice", "detail", path="/detail"),
+                    ('{"ok":true}', origin + "/detail"),
+                )
+                peer.role_json_method = "GET"
+                peer.role_json = {"extended": True}
+                self.assertEqual(
+                    await send("alice", "read", path="/summary"),
+                    ('{"ok":true}', origin + "/summary"),
+                )
+                self.assertEqual(len(peer.receipts), before + 6)
+                peer.mutate_material = lambda reply: reply["target"]["json"].update(
+                    extended=1
+                )
+                self.assertTrue(
+                    (await send("alice", "read", path="/summary")).startswith("denied:")
+                )
+                self.assertEqual(len(peer.receipts), before + 7)
+                peer.mutate_material = None
+                peer.role_json = None
             token_value = "synthetic_ephemeral_cookie_value"
             proof_value = "synthetic_ephemeral_proof_value"
             peer.material = lambda target: (

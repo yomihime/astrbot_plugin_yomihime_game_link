@@ -1,0 +1,6 @@
+{
+  "@css-render/plugin-bem": "css-bem.txt",
+  "@css-render/vue3-ssr": "css-ssr.txt",
+  "@juggle/resize-observer": "juggle-resize.txt",
+  "@vue/runtime-core": "vue-runtime-core.txt"
+}

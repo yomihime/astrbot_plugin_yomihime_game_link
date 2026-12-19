@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import re
 
+from ...yomihime_game_link_sdk.contexts import CommandInput as CommandInput
 from ...yomihime_game_link_sdk.contexts import (
     InvocationConversationKind as InvocationConversationKind,
 )
@@ -17,7 +18,9 @@ from ...yomihime_game_link_sdk.contexts import (
     InvocationSubscriptionScope as InvocationSubscriptionScope,
 )
 from ...yomihime_game_link_sdk.contexts import InvocationView as InvocationView
+from ...yomihime_game_link_sdk.contexts import MessageAttachment as MessageAttachment
 from ...yomihime_game_link_sdk.contexts import MessageContext as MessageContext
+from ...yomihime_game_link_sdk.contexts import MessageReference as MessageReference
 
 _IDENTIFIER = re.compile("[a-z][a-z0-9_]*(?:[.-][a-z0-9_]+)*\\Z")
 _GLOBAL_MODULE_ID = re.compile(
@@ -51,6 +54,15 @@ def _require_optional_adapter_id(value: str | None) -> None:
         _require_opaque_id(value, "adapter_id")
 
 
+def valid_bot_self_id(value: object) -> bool:
+    return (
+        type(value) is str
+        and 0 < len(value) <= 256
+        and value.isprintable()
+        and bool(value.strip())
+    )
+
+
 def _require_optional_capability_id(value: str | None) -> None:
     if value is not None and (
         type(value) is not str or not _IDENTIFIER.fullmatch(value)
@@ -80,6 +92,16 @@ def check_InvocationView(self) -> None:
     _require_optional_opaque_id(self.grant_id, "grant_id")
     _require_optional_opaque_id(self.subscription_id, "subscription_id")
     _require_optional_adapter_id(self.adapter_id)
+    if self.bot_self_id is not None and (
+        not valid_bot_self_id(self.bot_self_id)
+        or self.origin is not InvocationOrigin.COMMAND
+        or self.parent_id is not None
+        or self.adapter_id is None
+        or self.actor_id is None
+        or self.conversation_id is None
+        or self.conversation_kind is None
+    ):
+        raise ValueError("bot_self_id requires a verified root chat command")
     _require_optional_opaque_id(self.delivery_route, "delivery_route")
     if self.conversation_kind is not None and (
         not isinstance(self.conversation_kind, InvocationConversationKind)
@@ -130,3 +152,67 @@ def check_MessageContext(self) -> None:
     if type(self.event_ref) is not str:
         raise TypeError("message reference must be text")
     _require_opaque_id(self.event_ref, "event_ref")
+    if self.command_input is not None and type(self.command_input) is not CommandInput:
+        raise TypeError("invalid command input")
+
+
+def check_MessageAttachment(self) -> None:
+    from .results import ReplyPart, check_ReplyPart
+
+    if type(self.kind) is not str or self.kind not in (
+        "image",
+        "file",
+        "audio",
+        "video",
+    ):
+        raise ValueError("invalid message attachment")
+    check_ReplyPart(ReplyPart(self.kind, self.data, self.name))
+    if not self.data:
+        raise ValueError("empty message attachment")
+
+
+def _input_text(value):
+    return (
+        type(value) is str
+        and bool(value.strip())
+        and value.isprintable()
+        and len(value) <= 256
+    )
+
+
+def check_MessageReference(self):
+    if (
+        type(self.kind) is not str
+        or self.kind not in ("mention", "reply")
+        or not _input_text(self.value)
+    ):
+        raise ValueError("invalid command reference")
+
+
+def check_CommandInput(self):
+    if type(self.parts) is not tuple or len(self.parts) > 24:
+        raise ValueError("too many command segments")
+    if type(self.text_offset) is not int or not 0 <= self.text_offset <= len(
+        self.parts
+    ):
+        raise ValueError("invalid command text position")
+    for value in (self.sender_name, self.message_ref):
+        if value is not None and not _input_text(value):
+            raise ValueError("invalid sender or message reference")
+    if self.group_role is not None and (
+        type(self.group_role) is not str
+        or self.group_role not in ("owner", "admin", "member")
+    ):
+        raise ValueError("invalid group role")
+    total = files = count = 0
+    for item in self.parts:
+        if type(item) is MessageReference:
+            continue
+        if type(item) is not MessageAttachment:
+            raise TypeError("invalid message attachment")
+        count += 1
+        total += len(item.data)
+        if item.kind == "file":
+            files += len(item.data)
+    if count > 8 or total > 4 * 1024 * 1024 or files > 1024 * 1024:
+        raise ValueError("attachments exceed command budget")

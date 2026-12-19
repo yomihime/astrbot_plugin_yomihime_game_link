@@ -970,7 +970,10 @@ class MessageContextTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.subject.probe = blocked
-        result = await self.invoke()
+        # TaskScope must interpret the gateway deadline on the same clock.
+        scope = self.runtime.lifecycle.scope("sample/alpha")
+        with patch.object(scope, "_clock", self.gateway._clock):
+            result = await asyncio.wait_for(self.invoke(), timeout=2)
         self.assertIs(result.status, ygl.ResultStatus.ERROR)
         self.assertFalse(self.runtime.issuer._messages)
         with self.assertRaises(ygl.InvalidInvocation):
@@ -1099,8 +1102,10 @@ class MessageDeclarationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dataclasses.replace(dto), dto)
         self.assertNotIn("canary", repr(dto))
         self.assertEqual(
-            {f.name for f in dataclasses.fields(dto)}, {"text", "event_ref"}
+            {f.name for f in dataclasses.fields(dto)},
+            {"text", "event_ref", "command_input"},
         )
+        self.assertIsNone(dto.command_input)
 
 
 class MessageGatewayAdmissionTests(unittest.IsolatedAsyncioTestCase):

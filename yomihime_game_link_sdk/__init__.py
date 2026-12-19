@@ -1,11 +1,14 @@
 """Host-independent declarations for Game Link modules."""
 
 from . import cards as cards
+from .contexts import CommandInput as CommandInput
 from .contexts import InvocationConversationKind as InvocationConversationKind
 from .contexts import InvocationOrigin as InvocationOrigin
 from .contexts import InvocationSubscriptionScope as InvocationSubscriptionScope
 from .contexts import InvocationView as InvocationView
+from .contexts import MessageAttachment as MessageAttachment
 from .contexts import MessageContext as MessageContext
+from .contexts import MessageReference as MessageReference
 from .declarations import CapabilityDescriptor as CapabilityDescriptor
 from .declarations import CapabilityEffect as CapabilityEffect
 from .declarations import CapabilityReference as CapabilityReference
@@ -71,9 +74,11 @@ from .jobs import JobStatus as JobStatus
 from .jobs import JobView as JobView
 from .results import AnalysisRequest as AnalysisRequest
 from .results import CapabilityResult as CapabilityResult
+from .results import CommandReply as CommandReply
 from .results import ErrorCode as ErrorCode
 from .results import ErrorDetail as ErrorDetail
 from .results import FactDocument as FactDocument
+from .results import ReplyPart as ReplyPart
 from .results import ResultStatus as ResultStatus
 from .services import AccountOperations as AccountOperations
 from .services import BindingView as BindingView
@@ -100,6 +105,7 @@ from .services import ModuleHandlers as ModuleHandlers
 from .services import ModuleInstance as ModuleInstance
 from .services import ModuleRecords as ModuleRecords
 from .services import ModuleServices as ModuleServices
+from .services import PlayerDeviceResult as PlayerDeviceResult
 from .services import PlayerExchangeFieldsResult as PlayerExchangeFieldsResult
 from .services import PlayerExchangeResult as PlayerExchangeResult
 from .services import PlayerReadExpectation as PlayerReadExpectation
@@ -225,6 +231,8 @@ __all__ = [
     "SourceDeclaration",
     "ToolDescriptor",
     "CapabilityResult",
+    "CommandReply",
+    "ReplyPart",
     "ErrorCode",
     "ErrorDetail",
     "FactDocument",
@@ -284,6 +292,7 @@ __all__ = [
     "HealthStatus",
     "HttpRequest",
     "PlayerReadExpectation",
+    "PlayerDeviceResult",
     "PlayerExchangeFieldsResult",
     "PlayerExchangeResult",
     "PlayerReferenceField",
@@ -320,7 +329,15 @@ from .storage import CacheQuery as CacheQuery
 
 __all__.append("CacheQuery")
 
-__all__.extend(["MessageContext", "MessageAccess"])
+__all__.extend(
+    [
+        "MessageContext",
+        "MessageAttachment",
+        "MessageAccess",
+        "MessageReference",
+        "CommandInput",
+    ]
+)
 
 
 __all__.extend(["DiagnosticDeclaration", "DiagnosticAccess", "CacheUnavailable"])

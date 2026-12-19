@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from math import isfinite
@@ -68,6 +68,7 @@ from .identity import (
     PrincipalResolutionUnavailable,
 )
 from .owner_authority import OwnerRouteProofAuthority
+from .sub_schema import matches
 
 
 class SubscriptionOperationError(PermissionError):
@@ -103,55 +104,6 @@ class CadencePolicy(Protocol):
     def resolve(
         self, module_id: str, schedule: ScheduleDescriptor
     ) -> tuple[float, int]: ...
-
-
-def _schema_matches(
-    schema: Mapping[str, object], value: object, depth: int = 0
-) -> bool:
-    if depth > 64:
-        return False
-    kind = schema.get("type")
-    if kind == "object":
-        if not isinstance(value, Mapping) or any(type(key) is not str for key in value):
-            return False
-        properties = schema.get("properties", {})
-        required = schema.get("required", ())
-        if not isinstance(properties, Mapping) or not isinstance(required, tuple):
-            return False
-        if set(value) - set(properties) or set(required) - set(value):
-            return False
-        return all(
-            _schema_matches(properties[key], item, depth + 1)
-            for key, item in value.items()
-        )
-    if kind == "array":
-        return isinstance(value, (tuple, list)) and all(
-            _schema_matches(schema["items"], item, depth + 1) for item in value
-        )
-    valid = (
-        kind == "string"
-        and isinstance(value, str)
-        or kind == "boolean"
-        and isinstance(value, bool)
-        or kind == "integer"
-        and type(value) is int
-        or kind == "number"
-        and type(value) in (int, float)
-        and (type(value) is int or isfinite(value))
-    )
-    if not valid:
-        return False
-    if "enum" in schema and value not in schema["enum"]:
-        return False
-    for bound in ("minimum", "maximum", "minLength", "maxLength"):
-        if bound not in schema:
-            continue
-        actual = len(value) if bound.endswith("Length") else value  # type: ignore[arg-type]
-        if bound in ("minimum", "minLength") and actual < schema[bound]:  # type: ignore[operator]
-            return False
-        if bound in ("maximum", "maxLength") and actual > schema[bound]:  # type: ignore[operator]
-            return False
-    return True
 
 
 class SubscriptionOperationsService(SubscriptionOperations):
@@ -495,9 +447,9 @@ class SubscriptionOperationsService(SubscriptionOperations):
             raise SubscriptionOperationError(
                 "instant subscriptions cannot carry a digest schedule"
             )
-        if not _schema_matches(descriptor.filter_schema, request.filters):
+        if not matches(descriptor.filter_schema, request.filters):
             raise SubscriptionOperationError("subscription filters are invalid")
-        if not _schema_matches(schedule.input_schema, request.collector_parameters):
+        if not matches(schedule.input_schema, request.collector_parameters):
             raise SubscriptionOperationError("collector parameters are invalid")
         grant = await self._require_grant(
             invocation, schedule.shared_scope, owner_id=owner

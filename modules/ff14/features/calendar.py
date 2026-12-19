@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import uuid
 from datetime import UTC, datetime, time, timedelta
 from typing import Callable, Mapping
@@ -25,16 +26,17 @@ from ....yomihime_game_link_sdk.subscriptions import (
     ObservationCompleteness,
 )
 from ..config import FF14ConfigSnapshot
-from .calendar_evaluator import (
+from ..result import error_result
+from .cal_eval import (
     CalendarSourceSpec,
     build_calendar_document,
     calendar_source_spec,
     calendar_warning_messages,
     load_timezone,
 )
-from .calendar_ics import MAX_WINDOW, parse_ics
-from .calendar_models import CalendarOccurrence, CalendarParseResult, Completeness
-from .calendar_snapshots import CalendarSnapshots, CalendarSourceSnapshot
+from .cal_ics import MAX_WINDOW, parse_ics
+from .cal_models import CalendarOccurrence, CalendarParseResult, Completeness
+from .cal_snapshots import CalendarSnapshots, CalendarSourceSnapshot
 
 MODULE_ID = "ff14"
 COLLECTOR_ID = "ff14.calendar.collect"
@@ -361,6 +363,20 @@ class CalendarQuery:
 
         retrieved_at = _aware_utc(self._clock())
         if snapshot.completeness is ObservationCompleteness.FAILED:
+            if snapshot.retry_at is not None:
+                seconds = max(
+                    0, math.ceil((snapshot.retry_at - retrieved_at).total_seconds())
+                )
+                return CapabilityResult(
+                    result_id="ff14-calendar-error",
+                    status=ResultStatus.ERROR,
+                    privacy=Privacy.PUBLIC,
+                    error=ErrorDetail(
+                        ErrorCode.RATE_LIMITED,
+                        f"日历源正在冷却，请在 {seconds} 秒后重试。",
+                        retry_after_seconds=seconds if seconds <= 86400 else None,
+                    ),
+                )
             return _error(ErrorCode.UPSTREAM_ERROR, "日历源当前不可用，查询未完成。")
         document = build_calendar_document(
             snapshot.occurrences,
@@ -502,12 +518,7 @@ def _occurrence_id(source_id: str, occurrence: CalendarOccurrence) -> str:
 
 
 def _error(code: ErrorCode, message: str) -> CapabilityResult:
-    return CapabilityResult(
-        result_id="ff14-calendar-error",
-        status=ResultStatus.ERROR,
-        privacy=Privacy.PUBLIC,
-        error=ErrorDetail(code, message),
-    )
+    return error_result("ff14-calendar-error", code, message, privacy=Privacy.PUBLIC)
 
 
 def _source_error(error: SourceHttpError) -> CapabilityResult:

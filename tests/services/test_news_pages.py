@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 from ygl_test_subject.adapters.astrbot.message_port import AstrBotMessagePort
 from ygl_test_subject.core.ports import MessageStatus, MessageTarget, RenderedMessage
-from ygl_test_subject.services.delivery import DeliveryService
+from ygl_test_subject.services.digest import public_text_fallback
 
 from yomihime_game_link_sdk.display import (
     DisplayDocument,
@@ -103,7 +103,7 @@ class NewsPagesTests(unittest.IsolatedAsyncioTestCase):
             + document.ordered_blocks,
         )
         for subject in ("简述", None):
-            result = DeliveryService._public_text_fallback(
+            result = public_text_fallback(
                 replace(document, subject=subject), screenshot_available=True
             )
             self.assertIn("类别：公告\n时间：今天", result.text)

@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from ...utils.paths import utf16_units
+
 # Documented Win32 constants.
 FILE_LIST_DIRECTORY = 0x0001
 FILE_READ_DATA = 0x0001
@@ -324,7 +326,7 @@ def _parse_root(root: str | os.PathLike[str]) -> _PathSpec:
         raise WindowsScanError("root_unavailable") from None
     if (
         type(raw) is not str
-        or len(raw.encode("utf-16-le", "surrogatepass")) // 2 > MAX_WINDOWS_PATH_UNITS
+        or utf16_units(raw, errors="surrogatepass") > MAX_WINDOWS_PATH_UNITS
     ):
         raise WindowsScanError("unsupported_environment")
     match = re.fullmatch(r"([A-Za-z]):\\(.*)", raw, flags=re.DOTALL)
@@ -452,9 +454,9 @@ def _parse_directory_buffer(
             name = bytes(raw[name_start:name_end]).decode("utf-16-le", "strict")
         except UnicodeDecodeError:
             raise WindowsScanError("unsupported_environment") from None
-        # Preserve the conventional cursor entries here. The enumerator filters
-        # them after recognizing a valid (possibly all-dot) batch.
-        if not id_value:
+        # Cursor entries may lack an ID. Keep them until the enumerator
+        # recognizes the batch, then it discards them before opening children.
+        if not id_value and name not in {".", ".."}:
             raise WindowsScanError("identity_changed")
         entries.append(_DirectoryEntry(name, id_value, int(attrs)))
         if not next_offset:
@@ -495,12 +497,14 @@ def _enumerate(
         for entry in batch:
             if entry.name in {".", ".."}:
                 continue
+            # Resolving a single path component must not load or charge
+            # unrelated siblings against the extension inventory budget.
+            if target_name is not None and entry.name != target_name:
+                continue
             _validate_component(entry.name, max_component)
             entries.append(entry)
             if len(entries) > max_entries:
                 raise WindowsScanError("budget_exceeded")
-        if len(entries) > max_entries:
-            raise WindowsScanError("budget_exceeded")
     return entries
 
 
@@ -593,17 +597,13 @@ def _lookup_component(
     with _reopen_directory(
         native, volume_hint, parent_id, volume_serial
     ) as enum_parent:
-        matches = [
-            entry
-            for entry in _enumerate(
-                native,
-                enum_parent,
-                max_entries=COMPONENT_LOOKUP_LIMIT,
-                max_component=max_component,
-                target_name=component,
-            )
-            if entry.name == component
-        ]
+        matches = _enumerate(
+            native,
+            enum_parent,
+            max_entries=COMPONENT_LOOKUP_LIMIT,
+            max_component=max_component,
+            target_name=component,
+        )
     if len(matches) != 1:
         raise WindowsScanError("root_unavailable")
     entry = matches[0]
@@ -617,17 +617,13 @@ def _lookup_component(
         with _reopen_directory(
             native, volume_hint, parent_id, volume_serial
         ) as confirm_parent:
-            confirmation = [
-                item
-                for item in _enumerate(
-                    native,
-                    confirm_parent,
-                    max_entries=COMPONENT_LOOKUP_LIMIT,
-                    max_component=max_component,
-                    target_name=component,
-                )
-                if item.name == component
-            ]
+            confirmation = _enumerate(
+                native,
+                confirm_parent,
+                max_entries=COMPONENT_LOOKUP_LIMIT,
+                max_component=max_component,
+                target_name=component,
+            )
         if len(confirmation) != 1 or confirmation[0].file_id != entry.file_id:
             raise WindowsScanError("identity_changed")
     except BaseException:
@@ -653,17 +649,13 @@ def _read_manifest(
     with _reopen_directory(
         native, volume_hint, package_id, volume_serial
     ) as enum_package:
-        matches = [
-            entry
-            for entry in _enumerate(
-                native,
-                enum_package,
-                max_entries=COMPONENT_LOOKUP_LIMIT,
-                max_component=max_component,
-                target_name=manifest_name,
-            )
-            if entry.name == manifest_name
-        ]
+        matches = _enumerate(
+            native,
+            enum_package,
+            max_entries=COMPONENT_LOOKUP_LIMIT,
+            max_component=max_component,
+            target_name=manifest_name,
+        )
     if len(matches) != 1:
         raise WindowsScanError("manifest_unavailable")
     entry = matches[0]
@@ -685,17 +677,13 @@ def _read_manifest(
         with _reopen_directory(
             native, volume_hint, package_id, volume_serial
         ) as confirm_package:
-            confirmation = [
-                item
-                for item in _enumerate(
-                    native,
-                    confirm_package,
-                    max_entries=COMPONENT_LOOKUP_LIMIT,
-                    max_component=max_component,
-                    target_name=manifest_name,
-                )
-                if item.name == manifest_name
-            ]
+            confirmation = _enumerate(
+                native,
+                confirm_package,
+                max_entries=COMPONENT_LOOKUP_LIMIT,
+                max_component=max_component,
+                target_name=manifest_name,
+            )
         if len(confirmation) != 1 or confirmation[0].file_id != entry.file_id:
             raise WindowsScanError("identity_changed")
         if event_hook is not None:
@@ -1138,17 +1126,13 @@ def _confirm_child(
     max_component: int,
 ) -> None:
     with _reopen_directory(native, volume, parent_id, volume_serial) as parent:
-        matches = [
-            entry
-            for entry in _enumerate(
-                native,
-                parent,
-                max_entries=COMPONENT_LOOKUP_LIMIT,
-                max_component=max_component,
-                target_name=name,
-            )
-            if entry.name == name
-        ]
+        matches = _enumerate(
+            native,
+            parent,
+            max_entries=COMPONENT_LOOKUP_LIMIT,
+            max_component=max_component,
+            target_name=name,
+        )
     if (
         len(matches) != 1
         or matches[0].file_id != expected_id

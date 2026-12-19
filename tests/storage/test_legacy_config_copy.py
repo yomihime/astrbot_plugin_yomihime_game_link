@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 
 from ygl_test_subject.core.ports import RevisionConflict
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.configuration.legacy_copy import LegacyConfigCopyPolicy
 
 from yomihime_game_link_sdk import ConfigField, ConfigTarget

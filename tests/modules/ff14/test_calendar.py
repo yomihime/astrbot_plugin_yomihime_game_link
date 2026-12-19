@@ -8,6 +8,16 @@ from unittest import mock
 
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.modules.ff14.config import FF14ConfigSnapshot
+from ygl_test_subject.modules.ff14.features.cal_eval import (
+    DEFAULT_LOCAL_TIME,
+    DEFAULT_TIMEZONE,
+    FILTER_KIND,
+    SUMMARY_TYPE_ID,
+    calendar_source_spec,
+)
+from ygl_test_subject.modules.ff14.features.cal_subs import (
+    CalendarSubscriptionHandler,
+)
 from ygl_test_subject.modules.ff14.features.calendar import (
     COLLECTOR_ID,
     DATA_VERSION,
@@ -18,16 +28,6 @@ from ygl_test_subject.modules.ff14.features.calendar import (
     CalendarQuery,
     CalendarSourceReader,
     normalize_region,
-)
-from ygl_test_subject.modules.ff14.features.calendar_evaluator import (
-    DEFAULT_LOCAL_TIME,
-    DEFAULT_TIMEZONE,
-    FILTER_KIND,
-    SUMMARY_TYPE_ID,
-    calendar_source_spec,
-)
-from ygl_test_subject.modules.ff14.features.calendar_subscriptions import (
-    CalendarSubscriptionHandler,
 )
 from ygl_test_subject.presentation.rendering import (
     GenericDisplayRenderer,
@@ -283,7 +283,7 @@ class CalendarCollectorAndQueryTests(unittest.IsolatedAsyncioTestCase):
             "Services", (), {"config": _ConfigView(), "scopes": _Scopes(http)}
         )()
         with mock.patch(
-            "ygl_test_subject.modules.ff14.features.calendar_snapshots.calendar_source_spec",
+            "ygl_test_subject.modules.ff14.features.cal_snapshots.calendar_source_spec",
             side_effect=lambda region, source: None
             if source == SCHEDULE_SOURCE_ID
             else calendar_source_spec(region, source),

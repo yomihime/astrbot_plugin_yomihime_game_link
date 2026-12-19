@@ -109,5 +109,6 @@ class PreDispatchRejectionTests(unittest.IsolatedAsyncioTestCase):
                 runtime._make_ingress = lambda _: self.ingress()
                 runtime._is_owner_command = lambda _: False
                 runtime._command_current = lambda _: current
-                self.assertEqual(await runtime.handle_event(object()), expected)
+                event = SimpleNamespace(get_message_str=lambda: "/ygl module read")
+                self.assertEqual(await runtime.handle_event(event), expected)
                 runtime._core.invoke_command.assert_awaited_once()

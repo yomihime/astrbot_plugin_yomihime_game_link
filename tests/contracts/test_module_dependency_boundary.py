@@ -11,6 +11,8 @@ FORBIDDEN = {
     "core",
     "services",
     "infrastructure",
+    "sql",
+    "utils",
     "adapters",
     "extensions",
     "presentation",

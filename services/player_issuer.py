@@ -56,7 +56,10 @@ class PlayerTicketIssuer:
             not self.tls.check_hostname or self.tls.verify_mode != ssl.CERT_REQUIRED
         ):
             raise ValueError("issuer requires verified HTTPS")
-        if (self.delivery_endpoint is None) != (self.policy.delivery is None):
+        needs_server = self.policy.delivery is not None and not getattr(
+            self.policy.delivery, "role_exchange", None
+        )
+        if (self.delivery_endpoint is not None) != needs_server:
             raise ValueError("player delivery requires a configured resource server")
         if self.delivery_endpoint is not None:
             target = urlsplit(self.delivery_endpoint)
@@ -200,7 +203,10 @@ class BoundPlayerIssuer:
             if self.policy.delivery.session_path is not None:
                 granted_sessions(claims)
         if self.policy.role_query is not None and (
-            not self.policy.delivery or "role_id" in claims or "region" in claims
+            not self.policy.delivery
+            or self.policy.delivery.role_exchange
+            or "role_id" in claims
+            or "region" in claims
         ):
             self.policy.role_query.from_claims(claims)
         if getattr(self.policy.delivery, "issuer_references", False) is True:
@@ -208,12 +214,50 @@ class BoundPlayerIssuer:
 
             issuer_references(claims)
         if getattr(self.policy.delivery, "exchange_path", None) is not None:
-            from .player_live_exchange import permitted_inputs
+            from .player_live_exchange import (
+                permitted_inputs,
+                verified_device_profile,
+                verify_cookie_applications,
+            )
 
-            permitted_inputs(claims)
+            inputs = permitted_inputs(claims)
+            verify_cookie_applications(claims, self.policy.delivery, inputs)
+            kind = self.policy.delivery.role_exchange
+            profile = self.policy.delivery.exchange_profile
+            if kind == "device_initialize":
+                selector = claims.get("device_input_sha256")
+                if (
+                    type(selector) is not str
+                    or not re.fullmatch("[a-f0-9]{64}", selector)
+                    or any(inputs.values())
+                    or "session_sha256" in claims
+                ):
+                    raise ValueError("device initialization requires exclusive consent")
+            elif "device_input_sha256" in claims:
+                raise ValueError("unregistered device consent")
+            elif kind and profile:
+                consent = profile.consent(claims)
+                if (
+                    not consent
+                    or len(consent["inputs"]) != 1
+                    or consent["alias"] != claims["role_id"]
+                    or any(inputs.values())
+                ):
+                    raise ValueError(
+                        "role profile requires a single role-bound consent"
+                    )
+            elif kind and (
+                len(inputs[kind]) != 1 or any(v for k, v in inputs.items() if k != kind)
+            ):
+                raise ValueError("role exchange requires one approved input")
+            verified_device_profile(claims, self.policy.delivery)
             schema = self.policy.delivery.exchange_fields
             if schema is not None:
                 schema.login_alias(claims)
+            if profile is not None and not kind:
+                profile.consent(claims)
+            if profile is None and "profile_consent" in claims:
+                raise ValueError("unregistered profile policy")
         return claims
 
     def grant_claims(self, grant, token):

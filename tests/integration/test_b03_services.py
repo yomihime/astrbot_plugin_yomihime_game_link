@@ -25,14 +25,12 @@ from ygl_test_subject.core.ports import CollectionRunRequest, SecretOwner
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.http import SourceHttpError
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     SQLiteAdminCredentialRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteSchedulerRepository,
-)
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+from ygl_test_subject.infrastructure.sqlite.repositories import SQLiteRepositories
+from ygl_test_subject.infrastructure.sqlite.schedule import SQLiteSchedulerRepository
 from ygl_test_subject.services.admin_authorization import (
     AdminAuthorizationService,
     _digest,

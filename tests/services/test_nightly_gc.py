@@ -5,10 +5,10 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from ygl_test_subject.infrastructure.sqlite import space_reclamation
+from ygl_test_subject.infrastructure.sqlite import reclaim as space_reclamation
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.services.core_runtime import CoreRuntime
 from ygl_test_subject.services.nightly_gc import NightlyGC, _start_minute
+from ygl_test_subject.services.pump import BackgroundPump
 
 
 class NightlyGCTests(unittest.IsolatedAsyncioTestCase):
@@ -86,10 +86,8 @@ class NightlyGCTests(unittest.IsolatedAsyncioTestCase):
             if budget.await_count == 3:
                 self.core._accepting = False
 
-        with patch(
-            "ygl_test_subject.services.core_runtime.asyncio.sleep", side_effect=advance
-        ):
-            await CoreRuntime._maintain_caches(self.core)
+        with patch("ygl_test_subject.services.pump.asyncio.sleep", side_effect=advance):
+            await BackgroundPump(self.core).maintain_caches()
 
         self.assertEqual(
             self.messages(),

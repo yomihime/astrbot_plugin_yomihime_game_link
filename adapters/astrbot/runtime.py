@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
+import re
 import sys
 import weakref
 from collections.abc import Mapping
@@ -22,6 +22,7 @@ from ...core.contracts.administration import (
     AdminOperation,
     ManagementRecoveryProjection,
 )
+from ...core.contracts.contexts import valid_bot_self_id
 from ...core.contracts.validation_boundary import validate_contract
 from ...core.help_catalog import HelpCatalog
 from ...core.ports import MessageTarget, RenderedMessage
@@ -82,6 +83,7 @@ from ...yomihime_game_link_sdk.services import (
     HealthStatus,
 )
 from ...yomihime_game_link_sdk.subscriptions import ConversationKind, ConversationRef
+from . import grants, page_ops
 from .analysis import AstrBotCommandAnalysis
 from .bundled import (
     DEFAULT_BUNDLE_SELECTION,
@@ -91,6 +93,9 @@ from .bundled import (
     open_installed_builtin,
 )
 from .command_bridge import AstrBotCommandBridge, CommandHelp, CommandInvocation
+from .command_input import SealedInput, capture_inputs
+from .command_reply import event_message_id, platform_name
+from .commentary import AstrBotSubscriptionCommentary
 from .diagnostics import (
     forward_diagnostic,
     forward_sync_failure,
@@ -105,7 +110,6 @@ from .message_port import (
     PlainFactory,
 )
 from .page_sessions import HostModulePageSessions
-from .subscription_commentary import AstrBotSubscriptionCommentary
 from .web_public import (
     HostPublicWebValidator,
     WebPublicRejected,
@@ -115,15 +119,6 @@ from .web_public import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_yomihime_game_link"
-
-
-def _merge_resources(*policies):
-    """Union only trusted server-selected resource maps."""
-    merged = {}
-    for policy in policies:
-        for target, names in policy.items():
-            merged[target] = frozenset(merged.get(target, ())) | frozenset(names)
-    return merged
 
 
 _INITIALIZING = "服务正在初始化，请稍后重试。"
@@ -360,6 +355,10 @@ class _IngressEvidence:
     receipt: _MessageReceipt | None = field(default=None, repr=False)
     tool_handle: object | None = field(default=None, repr=False)
     command_text: str | None = field(default=None, repr=False)
+    bot_self_id: str | None = field(default=None, repr=False)
+    message_id: str | None = field(default=None, repr=False)
+    command_input: SealedInput | None = field(default=None, repr=False)
+    platform: str | None = field(default=None, repr=False)
 
 
 class _AstrBotMessageIngress:
@@ -396,6 +395,9 @@ class _AstrBotMessageIngress:
         else:
             facts = self._read_event_facts(event)
         adapter, sender, conversation, kind = facts
+        bot_self_id = (
+            self._receiver(event) if origin is InvocationOrigin.COMMAND else None
+        )
         evidence = _IngressEvidence(
             self._evidence_seal,
             receipt.event if receipt else event,
@@ -409,6 +411,12 @@ class _AstrBotMessageIngress:
             self._message_receipts._text(event)
             if origin is InvocationOrigin.COMMAND
             else None,
+            bot_self_id,
+            event_message_id(event) if origin is InvocationOrigin.COMMAND else None,
+            capture_inputs(event, facts)
+            if origin is InvocationOrigin.COMMAND
+            else None,
+            platform_name(event) if origin is InvocationOrigin.COMMAND else None,
         )
         return HostIngress(
             adapter_id=adapter,
@@ -419,6 +427,7 @@ class _AstrBotMessageIngress:
             evidence=evidence,
             message_text=receipt.text if receipt else None,
             message_correlation=receipt.correlation if receipt else None,
+            bot_self_id=bot_self_id,
         )
 
     def validate(self, origin: InvocationOrigin, ingress: HostIngress) -> bool:
@@ -441,6 +450,14 @@ class _AstrBotMessageIngress:
             facts = self._read_event_facts(evidence.event)
             if self._message_receipts._text(evidence.event) != evidence.command_text:
                 return False
+            if self._receiver(evidence.event) != evidence.bot_self_id:
+                return False
+            if event_message_id(evidence.event) != evidence.message_id:
+                return False
+            if platform_name(evidence.event) != evidence.platform:
+                return False
+            if capture_inputs(evidence.event, facts) != evidence.command_input:
+                return False
         except Exception:
             return False
         return self._identity_current(ingress, evidence, facts)
@@ -461,7 +478,19 @@ class _AstrBotMessageIngress:
             and ingress.conversation_id == conversation
             and ingress.delivery_route == adapter
             and ingress.conversation_kind is kind
+            and ingress.bot_self_id == evidence.bot_self_id
         )
+
+    @staticmethod
+    def _receiver(event):
+        # Only an adapter accessor on the very same event may supply this
+        # optional fact. Old adapters and unavailable identities remain usable.
+        try:
+            getter = getattr(event, "get_self_id", None)
+            value = getter() if callable(getter) else None
+        except Exception:
+            return None
+        return value if valid_bot_self_id(value) else None
 
     def _owned(self, receipt, handle):
         failed = False
@@ -679,42 +708,14 @@ class AstrBotRuntime:
         ):
             if source is not None:
                 core.admin_authorization.unregister_source(source)
-        self._admin_source = core.admin_authorization.register_source(
-            "astrbot-dashboard",
-            resources=_merge_resources(
-                core.admin_operations.ordinary_resources(),
-                core.admin_operations.legacy_config_resources(),
-            ),
-            operations={
-                AdminOperation.READ_CONFIG,
-                AdminOperation.UPDATE_CONFIG,
-                AdminOperation.RECOVER_CONFIG,
-            },
-        )
+        self._admin_source = grants.register_ordinary(core)
         try:
             resources = core.admin_operations.module_resources()
         except AdminAuthorizationDenied:
             self._module_admin_source = None
         else:
-            self._module_admin_source = core.admin_authorization.register_source(
-                "astrbot-dashboard-modules",
-                resources=resources,
-                operations={
-                    AdminOperation.LIST_MODULES,
-                    AdminOperation.SET_ENABLED,
-                    AdminOperation.UNLOAD_MODULE,
-                },
-            )
-        credential_resources = core.admin_operations.credential_resources()
-        self._credential_admin_source = (
-            core.admin_authorization.register_source(
-                "astrbot-dashboard-source-credentials",
-                resources=credential_resources,
-                operations={AdminOperation.READ_CONFIG, AdminOperation.UPDATE_CONFIG},
-            )
-            if credential_resources
-            else None
-        )
+            self._module_admin_source = grants.register_modules(core, resources)
+        self._credential_admin_source = grants.register_credentials(core)
         if self._tool_publisher is not None:
             self._tool_publisher.publish()
 
@@ -955,212 +956,6 @@ class AstrBotRuntime:
         guard()
         return result
 
-    async def _module_job_operation(
-        self, action, data, *, core, binding, subject, current, check
-    ):
-        import base64
-
-        from ...services.extension_permissions import plain
-        from ...yomihime_game_link_sdk.jobs import JobRequest
-
-        identity = {"owner", "page", "runtime_id", "module_epoch", "page_session"}
-
-        def guard():
-            if (
-                not current()
-                or core is not self._core
-                or not core.registry.is_active(
-                    core.registry.snapshot().module(binding.owner)
-                )
-            ):
-                return False
-            identity_now = core.lifecycle.current_identity(binding.owner)
-            return (
-                identity_now is not None
-                and identity_now.runtime_id == binding.runtime_id
-                and identity_now.module_epoch == binding.module_epoch
-                and self._external_page_permitted(
-                    binding.owner,
-                    core.registry.snapshot().module(binding.owner).manifest,
-                )
-            )
-
-        bound = await core.jobs.for_dashboard(
-            subject=subject, module_id=binding.owner, current=guard
-        )
-        if action == "module-job-submit":
-            if (
-                set(data) - identity - {"request"}
-                or type(data.get("request")) is not dict
-                or set(data["request"])
-                - {"handler_id", "parameters", "idempotency_key"}
-            ):
-                raise ValueError("invalid job request")
-            result = await bound.submit(JobRequest(**data["request"]))
-        elif action in {"module-job-status", "module-job-resource"}:
-            required = (
-                {"job_id", "asset_id"} if action.endswith("resource") else {"job_id"}
-            )
-            if set(data) != identity | required:
-                raise ValueError("invalid job selector")
-            if action.endswith("resource"):
-                mime, content = await bound.read_result_asset(
-                    data["job_id"], data["asset_id"]
-                )
-                result = {
-                    "media_type": mime,
-                    "base64": base64.b64encode(content).decode("ascii"),
-                }
-            else:
-                result = await bound.status(data["job_id"])
-        elif action == "module-job-result":
-            if (
-                set(data) - identity - {"job_id", "cursor", "page_size"}
-                or "job_id" not in data
-            ):
-                raise ValueError("invalid job result selector")
-            result = await bound.result(
-                data["job_id"],
-                cursor=data.get("cursor"),
-                page_size=data.get("page_size", 20),
-            )
-        elif action in {"module-job-cancel", "module-job-retry"}:
-            if set(data) != identity | {"job_id", "expected_revision"}:
-                raise ValueError("invalid job mutation")
-            method = bound.cancel if action.endswith("cancel") else bound.retry
-            result = await method(
-                data["job_id"], expected_revision=data["expected_revision"]
-            )
-        else:
-            raise ValueError("unknown job operation")
-        await check(binding.owner, binding.page, binding.module_epoch, action)
-        return plain(result)
-
-    async def _module_invoke_operation(
-        self, action, data, *, core, binding, raw, expiry, bearer, current, check
-    ):
-        """A Dashboard page grant, never the optional external-origin ingress."""
-        from .web_public import invocation_envelope
-
-        identity = {"owner", "page", "runtime_id", "module_epoch", "page_session"}
-        if set(data) != identity | {"capability_id", "parameters"}:
-            raise ValueError("invalid module query")
-        try:
-            owner, page, capability, parameters = invocation_envelope(
-                json.dumps(
-                    {
-                        key: data[key]
-                        for key in ("owner", "page", "capability_id", "parameters")
-                    }
-                ).encode("utf-8")
-            )
-        except WebPublicRejected:
-            raise ValueError("invalid module query") from None
-        declared = next(
-            item
-            for item in core.registry.snapshot().module(binding.owner).manifest.pages
-            if item.route_id == binding.page
-        )
-        if capability != declared.capability_id or not current():
-            raise AdminAuthorizationDenied
-        validator = self._web_validator
-        if validator is None:
-            raise AdminAuthorizationDenied
-        connected = True
-
-        def live():
-            return connected and current()
-
-        endpoint = (owner, page, capability)
-        try:
-            ticket = validator.begin(endpoint, bearer, expiry, current=live)
-        except WebPublicRejected:
-            if not live():
-                raise AdminAuthorizationDenied from None
-            raise RuntimeError("module query unavailable") from None
-        try:
-            facts = validator.deadline_facts(ticket)
-            route = validator.route_for(ticket, endpoint)
-            state = (validator, ticket, core, self._generation, facts)
-            task = asyncio.current_task()
-            watcher_stop = False
-
-            async def disconnect():
-                nonlocal connected
-                while not watcher_stop:
-                    disconnected = await raw.is_disconnected()
-                    if watcher_stop:
-                        return
-                    if disconnected:
-                        connected = False
-                        task.cancel()
-                        return
-                    await asyncio.sleep(0.02)
-
-            def fence():
-                if (
-                    not live()
-                    or validator is not self._web_validator
-                    or facts[0] <= monotonic()
-                    or facts[1] <= time()
-                ):
-                    raise AdminAuthorizationDenied
-                try:
-                    validator.require_route_current(endpoint, route)
-                except WebPublicRejected:
-                    raise AdminAuthorizationDenied from None
-
-            watcher = asyncio.create_task(
-                disconnect(), name="ygl:module-invoke-disconnect"
-            )
-            try:
-                result = await asyncio.wait_for(
-                    self.invoke_public_web(
-                        state, endpoint, parameters, images=action == "module-preview"
-                    ),
-                    timeout=max(0, validator.remaining(ticket)),
-                )
-                await check(binding.owner, binding.page, binding.module_epoch, action)
-                fence()
-                return result
-            except WebPublicRejected as error:
-                fence()
-                if error.args == ("request_rejected",):
-                    raise ValueError("invalid module query") from None
-                raise RuntimeError("module query unavailable") from None
-            finally:
-                primary_error = sys.exception()
-                watcher_stop = True
-                cancellation_pending = False
-                watcher_error = None
-                try:
-                    watcher.cancel()
-                    try:
-                        await watcher
-                    except asyncio.CancelledError:
-                        cancellation_pending = task.cancelling() > 0
-                    except Exception as error:
-                        watcher_error = error
-                    cancellation_pending = cancellation_pending or task.cancelling() > 0
-                    if not cancellation_pending and not isinstance(
-                        primary_error, asyncio.CancelledError
-                    ):
-                        fence()
-                        if primary_error is None and watcher_error is not None:
-                            raise watcher_error
-                finally:
-                    validator.revoke(ticket)
-                if cancellation_pending and not isinstance(
-                    primary_error, asyncio.CancelledError
-                ):
-                    raise asyncio.CancelledError
-        except WebPublicRejected:
-            if not live():
-                raise AdminAuthorizationDenied from None
-            raise RuntimeError("module query unavailable") from None
-        finally:
-            validator.revoke(ticket)
-
     @_owned_core_invocation
     async def module_page_operation(self, action, data, *, request):
         """Bind a real Dashboard session to a current, selected module page.
@@ -1352,9 +1147,12 @@ class AstrBotRuntime:
                 except Exception:
                     return False
 
-            return await self._module_invoke_operation(
+            return await page_ops.invoke(
                 action,
                 data,
+                validator_for=lambda: self._web_validator,
+                generation=lambda: self._generation,
+                invoke_public_web=self.invoke_public_web,
                 core=core,
                 binding=binding,
                 raw=raw,
@@ -1364,9 +1162,11 @@ class AstrBotRuntime:
                 check=check_page_binding,
             )
         if action.startswith("module-job-"):
-            return await self._module_job_operation(
+            return await page_ops.job(
                 action,
                 data,
+                current_core=lambda: self._core,
+                permitted=self._external_page_permitted,
                 core=core,
                 binding=binding,
                 subject=subject,
@@ -2269,18 +2069,7 @@ class AstrBotRuntime:
                 getattr(core, "admin_authorization", None),
                 AdminAuthorizationService,
             ):
-                self._admin_source = core.admin_authorization.register_source(
-                    "astrbot-dashboard",
-                    resources=_merge_resources(
-                        core.admin_operations.ordinary_resources(),
-                        core.admin_operations.legacy_config_resources(),
-                    ),
-                    operations={
-                        AdminOperation.READ_CONFIG,
-                        AdminOperation.UPDATE_CONFIG,
-                        AdminOperation.RECOVER_CONFIG,
-                    },
-                )
+                self._admin_source = grants.register_ordinary(core)
                 self._key_admin_source = core.admin_authorization.register_source(
                     "astrbot-dashboard-master-key",
                     resources=core.admin_operations.master_key_resources(),
@@ -2296,30 +2085,12 @@ class AstrBotRuntime:
                 )
                 and self._assembly
             ):
-                self._module_admin_source = core.admin_authorization.register_source(
-                    "astrbot-dashboard-modules",
-                    resources=core.admin_operations.module_resources(),
-                    operations={
-                        AdminOperation.LIST_MODULES,
-                        AdminOperation.SET_ENABLED,
-                        AdminOperation.UNLOAD_MODULE,
-                    },
+                self._module_admin_source = grants.register_modules(
+                    core, core.admin_operations.module_resources()
                 )
             validator.attach(core)
-            if (
-                self._admin_source is not None
-                and core.admin_operations.credential_resources()
-            ):
-                self._credential_admin_source = (
-                    core.admin_authorization.register_source(
-                        "astrbot-dashboard-source-credentials",
-                        resources=core.admin_operations.credential_resources(),
-                        operations={
-                            AdminOperation.READ_CONFIG,
-                            AdminOperation.UPDATE_CONFIG,
-                        },
-                    )
-                )
+            if self._admin_source is not None:
+                self._credential_admin_source = grants.register_credentials(core)
             self._web_validator = validator
             self._managed_font.start()
             try:
@@ -2336,7 +2107,7 @@ class AstrBotRuntime:
                 hot = getattr(self, "_hot_generation", None)
                 if hot is not None:
                     self.sync_fence()
-                    from ...infrastructure.sqlite.runtime_ownership import (
+                    from ...infrastructure.sqlite.ownership import (
                         RuntimeOwnership,
                     )
 
@@ -2566,7 +2337,7 @@ class AstrBotRuntime:
             return
         from uuid import uuid4
 
-        from ...infrastructure.sqlite.runtime_ownership import RuntimeOwnership
+        from ...infrastructure.sqlite.ownership import RuntimeOwnership
         from ...services.runtime_effect_gate import EffectRejected, RuntimeEffectGate
 
         executor = core.database.executor
@@ -2938,6 +2709,21 @@ class AstrBotRuntime:
         if not self._ready or self._core is None or self._bridge is None:
             return _INITIALIZING
         try:
+            raw = event.get_message_str()
+            if isinstance(raw, str) and re.match(
+                r"\s*/?ygl\s+![0-9a-f]{16}(?:\s|$)", raw
+            ):
+                # AstrBot's process stage checks "not event.call_llm" for
+                # provider fallback. Keep the command handler's suppression
+                # even when the answer produces no reply on its own event.
+                event.should_call_llm(True)
+                ingress = self._make_ingress(event)
+                if (
+                    ingress.evidence.command_text == raw
+                    and await self._core.command_dialogues.submit(ingress)
+                ):
+                    return None
+                return "此回复已失效。"
             action = self._bridge.parse(event)
         except Exception:
             return "命令暂时不可用。"

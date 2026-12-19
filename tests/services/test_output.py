@@ -34,16 +34,14 @@ from ygl_test_subject.core.ports import (
 )
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_identity import (
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.identity import (
     SQLiteIdentityRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_output import (
+from ygl_test_subject.infrastructure.sqlite.output import (
     SQLiteRootOutputRepository,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteSubscriptionStore,
-)
+from ygl_test_subject.infrastructure.sqlite.subscriptions import SQLiteSubscriptionStore
 from ygl_test_subject.services.identity import InvocationPrincipalResolver
 from ygl_test_subject.services.output import (
     LifecycleApprovedSendScheduler,
@@ -898,6 +896,66 @@ class OutputServiceTests(unittest.IsolatedAsyncioTestCase):
         await self._disable()
         rejected = await self.output.route(stale, CommandOutput(self._result()))
         self.assertEqual(rejected.error_code, "invocation_unavailable")
+        self.assertEqual(self.message_port.calls, [])
+
+    async def test_handled_without_output_replays_and_conflicts_with_visible_output(
+        self,
+    ):
+        silent = CommandOutput(
+            CapabilityResult("result", ResultStatus.HANDLED_NO_OUTPUT)
+        )
+        visible = CommandOutput(self._result())
+        view = self._view()
+        first, replay = await asyncio.gather(
+            self.output.route(view, silent), self.output.route(view, silent)
+        )
+        self.assertEqual((first.status, replay.status), (OutputStatus.NO_OUTPUT,) * 2)
+        self.assertIsNone(first.receipt)
+        self.assertIsNone(replay.receipt)
+        reopened = SQLiteDatabase(self.db_path)
+        reopened.initialize()
+        self.addAsyncCleanup(reopened.executor.close)
+        other = self._service(root_outputs=SQLiteRootOutputRepository(reopened))
+        self.assertEqual(
+            (await other.route(view, silent)).status, OutputStatus.NO_OUTPUT
+        )
+        opposite = await other.route(view, visible)
+        self.assertEqual(opposite.error_code, "root_output_conflict")
+        self.assertEqual(self.message_port.calls, [])
+
+        second = self._view()
+        self.assertEqual(
+            (await self.output.route(second, visible)).status, OutputStatus.SENT
+        )
+        refused = await other.route(second, silent)
+        self.assertEqual(refused.error_code, "root_output_conflict")
+        self.assertEqual(len(self.message_port.calls), 1)
+
+    async def test_no_output_requires_root_command_and_current_owner(self):
+        silent = CapabilityResult("result", ResultStatus.HANDLED_NO_OUTPUT)
+        child = self.issuer.derive(
+            self._view(),
+            module_id="sample/demo",
+            module_epoch=self.module.epoch,
+            capability_id="lookup",
+        )
+        for view in (child, self._view(InvocationOrigin.LLM_TOOL)):
+            denied = await self.output.route(view, silent)
+            self.assertEqual(denied.error_code, "origin_mismatch")
+
+        gate = _GatedCompleteRootOutputs(self.root_outputs)
+        service, view, principals, _, _ = await self._owner_output(root_outputs=gate)
+        task = asyncio.create_task(
+            service.route(view, replace(silent, privacy=Privacy.PRIVATE))
+        )
+        try:
+            await asyncio.wait_for(gate.completing.wait(), timeout=2)
+            principals.value = "different-owner"
+        finally:
+            gate.release_complete.set()
+        denied = await task
+        self.assertEqual(denied.error_code, "owner_proof_unavailable")
+        self.assertIsNone(denied.receipt)
         self.assertEqual(self.message_port.calls, [])
 
     async def test_o08_same_invocation_different_output_is_conflict(self):

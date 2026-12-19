@@ -16,19 +16,19 @@ from ...core.ports import ModuleRegistrationLookup
 from ...yomihime_game_link_sdk.services import ConfigTarget
 from ..files import SafeFileStore
 from ..secret_store import SQLiteSecretStore
-from .database import SQLiteDatabase
-from .repositories_auth import SQLiteAuthRepository
-from .repositories_cache_resources import (
+from .assets import (
     SQLiteCacheRepository,
     SQLiteResourceRepository,
 )
-from .repositories_config import SQLiteConfigRepository, SQLiteRecordRepository
-from .repositories_grant_revocation import SQLiteGrantRevocationRepository
-from .repositories_identity import (
+from .auth import SQLiteAuthRepository
+from .config import SQLiteConfigRepository, SQLiteRecordRepository
+from .database import SQLiteDatabase
+from .identity import (
     SQLiteBindingRepository,
     SQLiteConversationRepository,
     SQLiteIdentityRepository,
 )
+from .revoke import SQLiteGrantRevocationRepository
 
 
 class SQLiteRepositories:

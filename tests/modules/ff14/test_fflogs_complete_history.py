@@ -22,9 +22,7 @@ from ygl_test_subject.modules.ff14.features.fflogs import (
     _character_result,
     _target_key,
 )
-from ygl_test_subject.modules.ff14.features.fflogs_catalog import select_character_zones
-from ygl_test_subject.modules.ff14.features.fflogs_evidence import project
-from ygl_test_subject.modules.ff14.features.fflogs_history_cache import (
+from ygl_test_subject.modules.ff14.features.fflogs_cache import (
     HISTORY_CACHE_TTL,
     _plain,
     complete_pack_key,
@@ -32,6 +30,8 @@ from ygl_test_subject.modules.ff14.features.fflogs_history_cache import (
     history_identity,
     restore_complete_pack,
 )
+from ygl_test_subject.modules.ff14.features.fflogs_catalog import select_character_zones
+from ygl_test_subject.modules.ff14.features.fflogs_evidence import project
 from ygl_test_subject.modules.ff14.features.fflogs_models import (
     EncounterRecord,
     FFLogsPayloadError,
@@ -365,7 +365,7 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.scope.cache.put = observe_write
         with patch(
-            "ygl_test_subject.modules.ff14.features.fflogs_history_cache.complete_packs",
+            "ygl_test_subject.modules.ff14.features.fflogs_cache.complete_packs",
             return_value=(),
         ):
             original = await self.collect()
@@ -613,7 +613,7 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_public_kill_detail_batch_reuses_same_owner_warm_without_http(self):
-        from ygl_test_subject.modules.ff14.features.fflogs_kill_counts import KillCount
+        from ygl_test_subject.modules.ff14.features.fflogs_kills import KillCount
 
         self.shared_history()
         detail_calls = []
@@ -628,7 +628,7 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
             return {duty: KillCount(13, False)}
 
         with patch(
-            "ygl_test_subject.modules.ff14.features.fflogs_kill_counts.fetch_kill_counts",
+            "ygl_test_subject.modules.ff14.features.fflogs_kills.fetch_kill_counts",
             new=fetch_detail,
         ):
             cold = await self.collect(public_kill_details=True)
@@ -651,12 +651,12 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row.total_kills, row.public_kills_lower_bound), (9, 13))
 
     async def test_supplemental_visibility_change_discards_all_previous_rankings(self):
-        from ygl_test_subject.modules.ff14.features.fflogs_kill_counts import (
+        from ygl_test_subject.modules.ff14.features.fflogs_kills import (
             KillCountCharacterHidden,
         )
 
         with patch(
-            "ygl_test_subject.modules.ff14.features.fflogs_kill_counts.fetch_kill_counts",
+            "ygl_test_subject.modules.ff14.features.fflogs_kills.fetch_kill_counts",
             side_effect=KillCountCharacterHidden,
         ):
             result = await self.collect(public_kill_details=True)
@@ -664,7 +664,7 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.groups, result.rankings), ((), ()))
 
     async def test_confirmed_zero_and_unknown_counts_render_differently(self):
-        from ygl_test_subject.modules.ff14.features.fflogs_kill_counts import KillCount
+        from ygl_test_subject.modules.ff14.features.fflogs_kills import KillCount
 
         self.raw_by_zone[75] = "50.0001"
 
@@ -676,7 +676,7 @@ class CompleteHistoryTests(unittest.IsolatedAsyncioTestCase):
             }
 
         with patch(
-            "ygl_test_subject.modules.ff14.features.fflogs_kill_counts.fetch_kill_counts",
+            "ygl_test_subject.modules.ff14.features.fflogs_kills.fetch_kill_counts",
             new=fetch_detail,
         ):
             result = await self.collect(public_kill_details=True)

@@ -201,7 +201,7 @@ class CredentialLease:
     generation: int
     secret_token: str = field(repr=False)
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
-    body_fields: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    body_fields: tuple[tuple[str, str | bool], ...] = field(default=(), repr=False)
     kind: str = "resource"
     redactions: tuple[str, ...] = field(default=(), repr=False)
     exact_body: bool = False
@@ -210,6 +210,7 @@ class CredentialLease:
     )
 
     completed: Callable[[HttpResponse], None] | None = field(default=None, repr=False)
+    private_query: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def __repr__(self) -> str:
         return f"CredentialLease(generation={self.generation})"
@@ -672,11 +673,18 @@ class SourceHttpService(SourceHttp):
                 lease, still_granted, player_query = await self._wait_for_deadline(
                     _player(player_policy, checked), deadline
                 )
-                if player_query:
+                # The module's bounded logical arguments were already verified.
+                # A private lease supplies the whole wire query at send time.
+                # Explicitly clear the logical query even when the projection
+                # contains no public fields.
+                if player_query or lease.private_query:
                     if checked.method == "POST":
                         checked = self._validate_request(
                             replace(
-                                checked, body=urlencode(player_query).encode("ascii")
+                                checked,
+                                body=player_query
+                                if type(player_query) is bytes
+                                else urlencode(player_query).encode("ascii"),
                             )
                         )
                     else:
@@ -971,6 +979,7 @@ class SourceHttpService(SourceHttp):
         check_current_effect()
         headers = dict(checked.headers)
         body = checked.body
+        query = checked.query
         remaining = deadline - asyncio.get_running_loop().time()
         self._ensure_remaining(deadline)
         proof = None
@@ -980,6 +989,21 @@ class SourceHttpService(SourceHttp):
                 raise SourceHttpError("credentials_unavailable") from None
             if lease.kind == "static":
                 headers.update(lease.headers)
+                if lease.private_query:
+                    if (
+                        query
+                        or checked.method != "GET"
+                        or body is not None
+                        or lease.body_fields
+                        or declaration.max_redirects
+                        or len(lease.private_query) > self._max_query_items
+                        or any(
+                            max(len(k), len(v)) > self._max_query_value_length
+                            for k, v in lease.private_query
+                        )
+                    ):
+                        raise SourceHttpError("request_rejected")
+                    query = lease.private_query
                 if lease.body_fields:
                     try:
                         payload = json.loads(body or b"{}")
@@ -1005,7 +1029,7 @@ class SourceHttpService(SourceHttp):
                 host=declaration.host,
                 path=checked.path,
                 method=checked.method,
-                query=checked.query,
+                query=query,
                 body=body,
                 headers=headers,
                 authorization=lease.authorization,
@@ -1019,7 +1043,7 @@ class SourceHttpService(SourceHttp):
             f"https://{declaration.host}{checked.path}",
             checked.path,
             checked.method,
-            checked.query,
+            query,
             body,
             headers,
             declaration.credential_ref if lease is not None else None,

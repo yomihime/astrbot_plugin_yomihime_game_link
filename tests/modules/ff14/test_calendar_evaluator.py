@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
-from ygl_test_subject.modules.ff14.features.calendar_evaluator import (
+from ygl_test_subject.modules.ff14.features.cal_eval import (
     CalendarDailySummaryEvaluator,
     build_calendar_document,
     filter_occurrences,

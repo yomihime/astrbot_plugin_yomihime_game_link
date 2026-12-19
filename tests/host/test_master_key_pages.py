@@ -13,6 +13,7 @@ from ygl_test_subject.core.contracts.administration import (
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.ports import SecretOwner
 
+from tests.fixtures.runtime_cleanup import terminate_and_drain
 from tests.host import test_admin_pages as fixture
 from yomihime_game_link_sdk.services import ConfigTarget
 
@@ -173,7 +174,7 @@ class MasterKeyPagesTests(unittest.IsolatedAsyncioTestCase):
 
         await module_read(self.runtime.core_runtime)
         self.pages.close()
-        await self.runtime.terminate()
+        await terminate_and_drain(self.runtime)
         self.transport = fixture._IdleTransport()
         self.runtime = fixture.AstrBotRuntime(
             self.context,

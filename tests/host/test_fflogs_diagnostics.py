@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from ygl_test_subject.adapters.astrbot.diagnostics import forward_diagnostic
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
-from ygl_test_subject.modules.ff14.features.diagnostic_declarations import (
+from ygl_test_subject.modules.ff14.features.diag_schema import (
     COUNTS,
     DECLARATIONS,
 )

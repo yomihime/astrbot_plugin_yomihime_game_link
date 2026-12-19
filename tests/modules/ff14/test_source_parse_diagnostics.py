@@ -15,7 +15,7 @@ from ygl_test_subject.modules.ff14.features.item_sources import (
 )
 from ygl_test_subject.modules.ff14.features.market import MarketClient
 from ygl_test_subject.modules.ff14.features.market_sources import MarketSession
-from ygl_test_subject.modules.ff14.features.source_diagnostics import (
+from ygl_test_subject.modules.ff14.features.source_diag import (
     DECLARATION,
     EVENT,
     report_parse_failure,

@@ -3,7 +3,6 @@
 import ast
 import hashlib
 import os
-import re
 import tempfile
 import tomllib
 import unittest
@@ -12,9 +11,9 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 CLIS = ("scripts/configure_source_credentials.py", "scripts/admin_credentials.py")
-REVIEWED_RELEASE = "0.1.0a25.dev55"
+REVIEWED_RELEASE = "0.1.0a25.dev61"
 REVIEWED_WHEEL_SHA256 = (
-    "cda3ea947ffc36c17aa137f1ad65b4039a8d48c0d996d5358c00c43ffb68a999"
+    "5f8d64c648b6e2fe3247f13960f4de8ea985423d5fa557324e989fb6a864483e"
 )
 
 
@@ -64,13 +63,6 @@ def _consumer_pins(overrides=None):
     if not member_versions or not metadata_versions:
         raise AssertionError("Dashboard member or metadata release guard is missing")
     pins["scripts/build_dashboard_zip.py"] = member_versions | metadata_versions
-    workflow = source(".github/workflows/build.yml")
-    pins[".github/workflows/build.yml"] = set(
-        re.findall(
-            r"YGL_TEST_SDK_WHEEL:.*?/yomihime_game_link_sdk-([^/\s]+)-py3-none-any\.whl",
-            workflow,
-        )
-    )
     return pins
 
 
@@ -147,7 +139,7 @@ class SDKReleasePinTests(unittest.TestCase):
                 else build_sdk_wheel(Path(temporary) / "build", ROOT)
             )
             self.assertEqual(
-                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev55-py3-none-any.whl"
+                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev61-py3-none-any.whl"
             )
             self.assertEqual(
                 hashlib.sha256(wheel.read_bytes()).hexdigest(), REVIEWED_WHEEL_SHA256

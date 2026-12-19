@@ -916,7 +916,14 @@ class Gateway:
         try:
             diagnostic("validate")
             privacy = Privacy.PRIVATE if private else Privacy.PUBLIC
-            return finish(self._valid_result(result, expected_privacy=privacy))
+            return finish(
+                self._valid_result(
+                    result,
+                    expected_privacy=privacy,
+                    root_command=trusted.origin is InvocationOrigin.COMMAND
+                    and trusted.parent_id is None,
+                )
+            )
         except Exception:
             diagnostic("core_failure", code="validation_error")
             return finish(denied(ErrorCode.UNKNOWN), "error")
@@ -982,7 +989,9 @@ class Gateway:
         return checked
 
     @staticmethod
-    def _valid_result(result: object, *, expected_privacy: Privacy) -> CapabilityResult:
+    def _valid_result(
+        result: object, *, expected_privacy: Privacy, root_command: bool = False
+    ) -> CapabilityResult:
         """Rebuild and re-run result invariants at the handler boundary."""
 
         validate_contract(expected_privacy)
@@ -991,6 +1000,10 @@ class Gateway:
             raise TypeError("expected capability result")
         if not isinstance(result.status, ResultStatus):
             raise TypeError("malformed result status")
+        if result.status is ResultStatus.HANDLED_NO_OUTPUT and not root_command:
+            raise ValueError("handled_no_output requires a root command")
+        if result.command_reply is not None and not root_command:
+            raise ValueError("command replies require a root command")
         if not isinstance(result.privacy, Privacy):
             raise TypeError("malformed result privacy")
         if result.privacy is not expected_privacy:
@@ -1019,12 +1032,35 @@ class Gateway:
                 error=Gateway._rebuild_error(result.error),
                 schema_version=result.schema_version,
                 analysis_request=Gateway._rebuild_analysis(result.analysis_request),
+                command_reply=Gateway._rebuild_command_reply(result.command_reply),
             )
         )
         document = checked_result.document
         if document is not None and document.privacy is not expected_privacy:
             raise ValueError("document privacy exceeds its declaration")
         return checked_result
+
+    @staticmethod
+    def _rebuild_command_reply(reply):
+        from ..yomihime_game_link_sdk.results import CommandReply, ReplyPart
+
+        if reply is None:
+            return None
+        if type(reply) is not CommandReply:
+            raise TypeError("command reply must be the canonical SDK type")
+        validate_contract(reply)
+
+        def snapshot(part):
+            data = part.data
+            if part.kind == "forward":
+                data = tuple(ReplyPart(child.kind, child.data) for child in data)
+            return ReplyPart(part.kind, data, part.name)
+
+        return validate_contract(
+            CommandReply(
+                tuple(tuple(snapshot(part) for part in frame) for frame in reply.frames)
+            )
+        )
 
     @staticmethod
     def _rebuild_analysis(request):

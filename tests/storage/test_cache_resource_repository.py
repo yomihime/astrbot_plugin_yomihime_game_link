@@ -12,16 +12,18 @@ from ygl_test_subject.core.contracts.services import CacheAccessRequest
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
 from ygl_test_subject.core.ports import AuthorizationWindowExpired, RevisionConflict
 from ygl_test_subject.infrastructure.files import LocalSafeFileStore
-from ygl_test_subject.infrastructure.sqlite import repositories_cache_resources
+from ygl_test_subject.infrastructure.sqlite import (
+    assets as repositories_cache_resources,
+)
+from ygl_test_subject.infrastructure.sqlite.assets import (
+    SQLiteCacheRepository,
+    SQLiteResourceRepository,
+    _scope_from_row,
+)
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.infrastructure.sqlite.migrations import (
     MigrationRunner,
     discover_migrations,
-)
-from ygl_test_subject.infrastructure.sqlite.repositories_cache_resources import (
-    SQLiteCacheRepository,
-    SQLiteResourceRepository,
-    _scope_from_row,
 )
 
 from yomihime_game_link_sdk.errors import CacheUnavailable

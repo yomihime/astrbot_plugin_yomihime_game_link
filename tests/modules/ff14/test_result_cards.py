@@ -9,10 +9,10 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
-from ygl_test_subject.modules.ff14.features.calendar_evaluator import (
+from ygl_test_subject.modules.ff14.features.cal_eval import (
     build_calendar_document,
 )
-from ygl_test_subject.modules.ff14.features.calendar_models import CalendarOccurrence
+from ygl_test_subject.modules.ff14.features.cal_models import CalendarOccurrence
 from ygl_test_subject.modules.ff14.features.item_cards import build_item_card
 from ygl_test_subject.modules.ff14.features.item_sources import (
     ItemPayloadError,

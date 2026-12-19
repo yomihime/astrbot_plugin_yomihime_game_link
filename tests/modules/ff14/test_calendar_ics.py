@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from ygl_test_subject.modules.ff14.features import calendar_ics
-from ygl_test_subject.modules.ff14.features.calendar_ics import parse_ics
-from ygl_test_subject.modules.ff14.features.calendar_models import Completeness
+from ygl_test_subject.modules.ff14.features import cal_ics as calendar_ics
+from ygl_test_subject.modules.ff14.features.cal_ics import parse_ics
+from ygl_test_subject.modules.ff14.features.cal_models import Completeness
 
 
 def _calendar(*events: str) -> bytes:
@@ -47,6 +47,40 @@ def _parse(
 
 
 class CalendarIcsTests(unittest.TestCase):
+    def test_single_scan_preserves_repeated_dates_and_nested_alarm(self):
+        from icalendar import Event
+
+        raw = _calendar(
+            _event(
+                "repeat",
+                "DTSTART:20260929T010000Z",
+                "DTEND:20260929T020000Z",
+                "RDATE:20260930T010000Z,20261001T010000Z",
+                "RDATE:20261002T010000Z",
+                "EXDATE:20260930T010000Z",
+                "EXDATE:20261001T010000Z",
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                "TRIGGER:-PT5M",
+                "DESCRIPTION:Reminder",
+                "END:VALARM",
+            )
+        )
+        original = Event.property_items
+        with patch.object(
+            Event, "property_items", autospec=True, side_effect=original
+        ) as scan:
+            result = _parse(raw)
+        self.assertEqual(scan.call_count, 1)
+        self.assertEqual(result.completeness, Completeness.COMPLETE)
+        self.assertEqual(len(result.occurrences), 2)
+
+    def test_duplicate_singleton_remains_invalid(self):
+        raw = _calendar(
+            _event("duplicate", "DTSTART:20260929T010000Z", "SEQUENCE:1", "SEQUENCE:2")
+        )
+        self.assertEqual(_parse(raw).warnings[0].code, "INVALID_EVENT")
+
     def test_floating_policy_is_opt_in_and_applies_to_all_temporal_properties(
         self,
     ) -> None:

@@ -42,12 +42,14 @@ class Registry(CoreRegistry):
 class _FakeEvent:
     def __init__(self, message: object) -> None:
         self.message = message
+        self.read_count = 0
         # These user-controlled or host-specific fields must never become a
         # Core identity, authorization grant, or command parameter source.
         self.sender_id = "forged-admin"
         self.role = "admin"
 
     def get_message_str(self) -> object:
+        self.read_count += 1
         return self.message
 
 
@@ -246,7 +248,9 @@ class AstrBotCommandBridgeTests(unittest.TestCase):
         package, handlers = build_package()
         self.registry.register_package(package, {"demo": handlers})
 
-        action = self.bridge.parse(_FakeEvent("/ygl demo 查询 alpha"))
+        event = _FakeEvent("/ygl demo 查询 alpha")
+        action = self.bridge.parse(event)
+        self.assertEqual(event.read_count, 1)
         self.assertIsInstance(action, CommandInvocation)
         self.assertEqual(action.module_id, "sample/demo")
         self.assertEqual(action.operation_path, "查询")

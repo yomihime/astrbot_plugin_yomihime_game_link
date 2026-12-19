@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from ygl_test_subject.infrastructure import private_storage as storage
-from ygl_test_subject.infrastructure.private_storage_migration import (
+from ygl_test_subject.infrastructure.store_migrate import (
     execute_storage_migration,
 )
 from ygl_test_subject.infrastructure.windows import fs, maintenance

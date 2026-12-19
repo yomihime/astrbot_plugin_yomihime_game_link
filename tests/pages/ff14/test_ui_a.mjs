@@ -14,11 +14,11 @@ window.Element.prototype.scrollTo=function(){};window.matchMedia=()=>({matches:f
 const {runtime,mount}=await (async()=>{
  const out=await mkdtemp(resolve(tmpdir(),'ygl-formal-vue-tests-'));
  try{
-  await mkdir(resolve(out,'module-assets/ff14/ff14/pages/dist'),{recursive:true});
+  await mkdir(resolve(out,'a/ff14'),{recursive:true});
   await copyFile(resolve(repositoryRoot,'pages/00-game-link/runtime.js'),resolve(out,'runtime.js'));
-  await copyFile(resolve(repositoryRoot,'modules/ff14/pages/dist/entry.js'),resolve(out,'module-assets/ff14/ff14/pages/dist/entry.js'));
+  await copyFile(resolve(repositoryRoot,'modules/ff14/pages/dist/entry.js'),resolve(out,'a/ff14/entry.js'));
   const runtime=await import(pathToFileURL(resolve(out,'runtime.js')));
-  const {mount}=await import(pathToFileURL(resolve(out,'module-assets/ff14/ff14/pages/dist/entry.js')));
+  const {mount}=await import(pathToFileURL(resolve(out,'a/ff14/entry.js')));
   return {runtime,mount};
  }finally{await rm(out,{recursive:true,force:true});}
 })();

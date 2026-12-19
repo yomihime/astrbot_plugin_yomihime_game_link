@@ -112,7 +112,7 @@ class RuntimeEffectGate:
             self._preparing = False
             self._open = True
 
-    def check(self):
+    def _check_policy(self):
         if self._preparing and not self._revoked:
             self.prepare_violation = True
             raise EffectRejected("prepare_side_effect_forbidden")
@@ -121,6 +121,9 @@ class RuntimeEffectGate:
             result = self.authority_check()
             if result is False or hasattr(result, "__await__"):
                 raise EffectRejected("grant_revoked")
+
+    def check(self):
+        self._check_policy()
         with self.kernel.lock:
             self._check_locked()
 
@@ -145,14 +148,33 @@ class RuntimeEffectGate:
             self._check_locked()
             yield
 
-    def capture(self):
-        self.check()
-        with self.kernel.lock:
-            self._check_locked()
-            ticket = self.kernel.queue_ticket(self.scope, self.identity.core_token)
-            if ticket is None:
+    def _advance_ticket_locked(self, ticket=None):
+        advance = getattr(self.kernel, "advance_effect_ticket", None)
+        if advance is not None:
+            self._check_installation()
+            if not self._open:
                 raise EffectRejected()
-            return EffectOperation(self, ticket)
+            result = advance(
+                self.scope, self.identity.core_token, self.identity.core_epoch, ticket
+            )
+        else:
+            # An already-running Host can retain the earlier coordinator.
+            self._check_locked()
+            if ticket is None:
+                result = self.kernel.queue_ticket(self.scope, self.identity.core_token)
+            else:
+                started = self.kernel.mark_executing(
+                    self.scope, self.identity.core_token, ticket
+                )
+                result = ticket if started else None
+        if result is None:
+            raise EffectRejected()
+        return result
+
+    def capture(self):
+        self._check_policy()
+        with self.kernel.lock:
+            return EffectOperation(self, self._advance_ticket_locked())
 
 
 class EffectOperation:
@@ -162,17 +184,15 @@ class EffectOperation:
         self.finished = False
 
     def mark_executing(self):
-        self.gate.check()
+        self.gate._check_policy()
         with self.gate.kernel.lock:
-            self.gate._check_locked()
-            if self.finished or not self.gate.kernel.mark_executing(
-                self.gate.scope, self.gate.identity.core_token, self.ticket
-            ):
+            if self.finished:
                 raise EffectRejected()
+            self.gate._advance_ticket_locked(self.ticket)
             self.executing = True
 
     def check_sql(self, unit):
-        from ..infrastructure.sqlite.runtime_ownership import assert_owner
+        from ..infrastructure.sqlite.ownership import assert_owner
 
         if not self.executing or self.finished:
             raise EffectRejected()

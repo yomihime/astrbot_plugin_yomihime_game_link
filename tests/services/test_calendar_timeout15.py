@@ -17,7 +17,7 @@ from ygl_test_subject.infrastructure.http import SourceHttpService
 from ygl_test_subject.infrastructure.http_transport import AioHttpTransport
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteUnitOfWork
 from ygl_test_subject.infrastructure.sync_diagnostics import SyncDiagnostics
-from ygl_test_subject.modules.ff14.features.calendar_snapshots import (
+from ygl_test_subject.modules.ff14.features.cal_snapshots import (
     SOURCE_TIMEOUT_SECONDS,
 )
 
@@ -832,7 +832,7 @@ class CalendarRealCoreTimeout15Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(snapshot["source_id"], expected_source)
                 self.assertEqual(
                     snapshot["complete"]["version"],
-                    hashlib.sha256(fixture.transport.calendar_ics).hexdigest(),
+                    hashlib.sha256(fixture.transport.cal_ics).hexdigest(),
                 )
                 self.assertEqual(payload["region"], "cn")
                 self.assertEqual(
@@ -844,7 +844,7 @@ class CalendarRealCoreTimeout15Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(result.observation.source_observed_at)
                 self.assertNotIn("snapshot_refresh_failed", payload["warnings"])
                 self.assertEqual(
-                    snapshot["complete"]["raw"].encode(), fixture.transport.calendar_ics
+                    snapshot["complete"]["raw"].encode(), fixture.transport.cal_ics
                 )
                 count = len(calls)
                 outcome = await fixture._command("alice", "calendar", {"region": "cn"})

@@ -28,7 +28,7 @@ from ..yomihime_game_link_sdk.subscriptions import (
     ConversationKind,
     ConversationRef,
 )
-from .subscriptions import _schema_matches
+from .sub_schema import matches
 
 _COMPONENT = re.compile(r"[^\s:/\\\x00-\x1f\x7f]{1,128}\Z")
 
@@ -89,9 +89,9 @@ class ConfiguredPublicSubscriptions:
             or request.subscription_id is not None
         ):
             raise ValueError("configured_subscription_must_be_public")
-        if not _schema_matches(
+        if not matches(
             schedule.input_schema, request.collector_parameters
-        ) or not _schema_matches(descriptor.filter_schema, request.filters):
+        ) or not matches(descriptor.filter_schema, request.filters):
             raise ValueError("configured_subscription_parameters_invalid")
         config_target = validate_contract(ConfigTarget(self.principal, module_id))
         async with core.lifecycle.admission.mutation("configured-public-subscriptions"):

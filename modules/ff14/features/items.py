@@ -18,12 +18,12 @@ from ....yomihime_game_link_sdk.errors import (
 from ....yomihime_game_link_sdk.results import (
     CapabilityResult,
     ErrorCode,
-    ErrorDetail,
     ResultStatus,
 )
 from ....yomihime_game_link_sdk.services import ModuleServices
 from ....yomihime_game_link_sdk.storage import JsonObject
 from ..models import ItemCandidate, ItemRecord
+from ..result import error_result
 from .item_cards import build_item_card
 from .item_resolution import (
     item_id_from_query,
@@ -202,12 +202,7 @@ def _source_error(error: SourceHttpError, *, operation: str) -> CapabilityResult
 
 
 def _error(code: ErrorCode, message: str) -> CapabilityResult:
-    return CapabilityResult(
-        result_id="ff14-item-error",
-        status=ResultStatus.ERROR,
-        privacy=Privacy.PUBLIC,
-        error=ErrorDetail(code, message),
-    )
+    return error_result("ff14-item-error", code, message, privacy=Privacy.PUBLIC)
 
 
 __all__ = ["ItemLookup"]

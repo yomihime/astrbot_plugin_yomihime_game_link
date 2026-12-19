@@ -13,10 +13,10 @@ from ygl_test_subject.infrastructure.resource_layout import (
     checked_relative,
     relative_name,
 )
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_cache_resources import (
+from ygl_test_subject.infrastructure.sqlite.assets import (
     SQLiteResourceRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 
 from yomihime_game_link_sdk.storage import GrantReference, OwnerScope, ResourceMetadata
 

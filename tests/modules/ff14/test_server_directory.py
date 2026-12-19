@@ -16,7 +16,7 @@ from ygl_test_subject.modules.ff14.features.market_sources import (
     MarketPayloadError,
     MarketSourceClient,
 )
-from ygl_test_subject.modules.ff14.features.server_directory import (
+from ygl_test_subject.modules.ff14.features.worlds import (
     COLLECTION,
     KEY,
     UNKNOWN_COOLDOWN,

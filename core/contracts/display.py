@@ -132,8 +132,12 @@ def check_TimeValue(self) -> None:
 
 
 def check_TextBlock(self) -> None:
-    _text(self.text)
     _block_options(self.required, self.fallback_text)
+    # An explicit spacer still consumes one block and one rendered line.
+    if not self.required and self.fallback_text is None and type(self.text) is str:
+        if not self.text.strip(" "):
+            return
+    _text(self.text)
 
 
 def check_FieldsBlock(self) -> None:

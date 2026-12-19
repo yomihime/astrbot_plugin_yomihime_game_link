@@ -39,7 +39,7 @@ from ygl_test_subject.infrastructure.private_storage import (
     PrivateStorageLayout,
     resolve_private_storage,
 )
-from ygl_test_subject.infrastructure.sqlite.repositories_admin_credentials import (
+from ygl_test_subject.infrastructure.sqlite.admin_creds import (
     AdminCredentialStatus,
 )
 from ygl_test_subject.scripts import admin_credentials
@@ -66,7 +66,7 @@ class SourceCredentialCliTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(fixture_parent.is_dir())
         if os.name == "nt":
-            from ygl_test_subject.infrastructure.windows.private_storage import (
+            from ygl_test_subject.infrastructure.windows.private import (
                 create_private_directory,
                 identity_private_base,
             )
@@ -421,11 +421,11 @@ class SourceCredentialCliTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(os.name == "nt", "native Windows committed selector")
     async def test_selector_cold_load_updates_target_and_preserves_fenced_source(self):
-        from ygl_test_subject.infrastructure.private_storage_migration import (
+        from ygl_test_subject.infrastructure.store_migrate import (
             execute_storage_migration,
             plan_storage_migration,
         )
-        from ygl_test_subject.infrastructure.windows.private_storage import (
+        from ygl_test_subject.infrastructure.windows.private import (
             WindowsPrivateStorageGuard,
         )
         from ygl_test_subject.services.storage_migration_supervisor import (
@@ -534,7 +534,7 @@ class SourceCredentialCliTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(os.name == "nt", "native Windows layout conflict")
     async def test_legacy_private_conflict_and_invalid_selector_never_fall_back(self):
-        from ygl_test_subject.infrastructure.windows.private_storage import (
+        from ygl_test_subject.infrastructure.windows.private import (
             create_private_directory,
         )
 

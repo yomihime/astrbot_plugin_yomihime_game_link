@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,6 +53,7 @@ from ygl_test_subject.services.extension_runtime import ExtensionCleanupPending
 from ygl_test_subject.services.source_credentials import SourceCredentialPolicy
 
 from tests.contracts.test_context_issuer import _PublicWebProofs
+from yomihime_game_link_sdk.contexts import InvocationOrigin
 from yomihime_game_link_sdk.declarations import (
     CapabilityDescriptor,
     CapabilityEffect,
@@ -408,6 +411,8 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.temp.name)
 
     async def asyncTearDown(self) -> None:
+        if hasattr(self, "_dialogue_core"):
+            self.assertTrue(await self._dialogue_core.close(timeout=2))
         self.temp.cleanup()
 
     def _runtime(
@@ -461,7 +466,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_periodic_gc_compacts_preexisting_free_pages(self):
-        from ygl_test_subject.infrastructure.sqlite import space_reclamation
+        from ygl_test_subject.infrastructure.sqlite import reclaim as space_reclamation
 
         runtime = self._runtime(
             utc_clock=lambda: datetime(2030, 1, 2, 5, 59).astimezone(UTC)
@@ -495,6 +500,61 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await runtime.close()
 
+    async def test_delivery_waits_for_the_first_collection_reconciliation(self):
+        runtime = self._runtime(pump_interval=0.01)
+        entered = asyncio.Event()
+
+        async def wait_for_collection(ready):
+            entered.set()
+            await ready.wait()
+
+        with patch.object(
+            runtime, "_pump_collections", side_effect=wait_for_collection
+        ):
+            try:
+                await runtime.start()
+                await asyncio.wait_for(entered.wait(), timeout=3)
+                await asyncio.sleep(0)
+                report = await runtime.scheduler_diagnostics("ff14/ff14")
+                for task in ("events", "digests"):
+                    status = report["workers"]["tasks"][task]
+                    self.assertEqual(status["state"], "waiting")
+                    self.assertEqual(status["successful_scans"], 0)
+            finally:
+                await runtime.close()
+
+    async def test_diagnostics_expose_stopped_delivery_while_sibling_scans(self):
+        runtime = self._runtime(pump_interval=0.01)
+        digest_scanned = asyncio.Event()
+
+        async def dispatch(**kwargs):
+            digest_scanned.set()
+
+        with (
+            patch.object(
+                runtime.delivery, "dispatch_due_events", side_effect=PermissionError
+            ),
+            patch.object(
+                runtime.delivery, "dispatch_due_digests", side_effect=dispatch
+            ),
+        ):
+            try:
+                await runtime.start()
+                await asyncio.wait_for(digest_scanned.wait(), timeout=3)
+                report = await runtime.scheduler_diagnostics("ff14/ff14")
+                statuses = report["workers"]["tasks"]
+                self.assertEqual(report["pump"]["state"], "running")
+                self.assertEqual(
+                    statuses["events"]["exit_reason"], "authority_rejected"
+                )
+                self.assertEqual(statuses["events"]["state"], "stopped")
+                self.assertIsNone(statuses["events"]["last_success_at"])
+                self.assertGreaterEqual(statuses["digests"]["successful_scans"], 1)
+                self.assertIsNotNone(statuses["digests"]["last_success_at"])
+                runtime.delivery.dispatch_due_events.assert_awaited_once()
+            finally:
+                await runtime.close()
+
     async def test_maintenance_retries_while_delivery_is_busy(self):
         runtime = self._runtime()
         completed = asyncio.Event()
@@ -515,7 +575,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "ygl_test_subject.services.core_runtime._CACHE_MAINTENANCE_INTERVAL",
+                "ygl_test_subject.services.pump._CACHE_MAINTENANCE_INTERVAL",
                 0.01,
             ),
             patch.object(runtime.delivery, "dispatch_due_digests", side_effect=stuck),
@@ -1951,6 +2011,149 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.assertTrue(await runtime.close(timeout=0.5))
 
+    async def test_handled_no_output_public_command_persists_without_chat(self):
+        app_db = self.root / "silent-fixture.sqlite"
+        calls = []
+        renders = []
+
+        class CountingRenderer(_Renderer):
+            async def render(self, document, *, limits, audience):
+                renders.append(document.title)
+                return await super().render(document, limits=limits, audience=audience)
+
+        class Handler(_Handler):
+            mode = "silent"
+
+            async def invoke(self, context, parameters):
+                calls.append(self.mode)
+                if self.mode == "silent":
+                    with closing(sqlite3.connect(app_db)) as db, db:
+                        db.execute("CREATE TABLE actions (label TEXT)")
+                        db.execute("INSERT INTO actions VALUES ('acknowledged')")
+                    return CapabilityResult("fixture", ResultStatus.HANDLED_NO_OUTPUT)
+                if self.mode == "malformed":
+                    return CapabilityResult("fixture", ResultStatus.SUCCESS)
+                if self.mode == "throws":
+                    raise ValueError("synthetic handler failure")
+                return CapabilityResult(
+                    "fixture",
+                    ResultStatus.SUCCESS,
+                    document=DisplayDocument("Fixture", "Fixture", (TextBlock("ok"),)),
+                )
+
+        handler = Handler()
+        runtime = self._runtime(
+            source=_FactorySource(_Factory(handler)), renderer=CountingRenderer()
+        )
+        manifest = _private_manifest()
+        manifest["modules"][0]["capabilities"][0]["privacy_floor"] = "public"
+        manifest["modules"][0]["capabilities"][0]["effect"] = "write"
+        admin = await self._activate_private(runtime, manifest=manifest)
+        try:
+
+            async def invoke():
+                return await runtime.invoke_command(
+                    "private/mod", "read", {}, ingress=_ingress()
+                )
+
+            outcome = await invoke()
+            self.assertIs(outcome.result.status, ResultStatus.HANDLED_NO_OUTPUT)
+            self.assertEqual(outcome.output.status.value, "no_output")
+            self.assertIsNone(outcome.output.receipt)
+            self.assertIsNone(outcome.output.error_code)
+            self.assertIsNone(outcome.output.result)
+            self.assertEqual(renders, [])
+            self.assertEqual(runtime.output._message_port.calls, [])
+            with closing(sqlite3.connect(app_db)) as db:
+                self.assertEqual(
+                    db.execute("SELECT label FROM actions").fetchall(),
+                    [("acknowledged",)],
+                )
+            with closing(sqlite3.connect(self.root / "core.sqlite3")) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT state, output_outcome, receipt_status, platform_message_id, error_code "
+                        "FROM b04_root_outputs"
+                    ).fetchall(),
+                    [("completed", "no_output", None, None, None)],
+                )
+
+            for mode in ("visible", "malformed", "throws"):
+                handler.mode = mode
+                outcome = await invoke()
+                if mode == "visible":
+                    self.assertIs(outcome.result.status, ResultStatus.SUCCESS)
+                else:
+                    self.assertIs(outcome.result.status, ResultStatus.ERROR)
+                self.assertEqual(outcome.output.status.value, "sent")
+            self.assertEqual(len(runtime.output._message_port.calls), 3)
+            await runtime.admin_operations.set_enabled(
+                None,
+                "private/mod",
+                False,
+                expected_registry_revision=runtime.registry.snapshot().revision,
+                authorization=admin,
+            )
+            from ygl_test_subject.services.core_runtime import HostIngressUnavailable
+
+            with self.assertRaises((HostIngressUnavailable, PermissionError)):
+                await invoke()
+            self.assertEqual(calls, ["silent", "visible", "malformed", "throws"])
+        finally:
+            self.assertTrue(await runtime.close(timeout=0.5))
+
+    async def test_handled_no_output_private_proof_hides_result(self):
+        class Silent(_Handler):
+            async def invoke(self, context, parameters):
+                return CapabilityResult(
+                    "fixture-private",
+                    ResultStatus.HANDLED_NO_OUTPUT,
+                    privacy=Privacy.PRIVATE,
+                )
+
+        runtime = self._runtime(source=_FactorySource(_Factory(Silent())))
+        await self._activate_private(runtime)
+        await self._install_private_grant(runtime)
+        try:
+            result = await runtime.invoke_command(
+                "private/mod",
+                "read",
+                {},
+                ingress=_ingress(
+                    grant_reference=validate_contract(GrantReference("grant-one", 1))
+                ),
+            )
+            self.assertEqual(result.output.status.value, "no_output")
+            self.assertIsNone(result.result)
+            self.assertIsNone(result.output.result)
+            self.assertIsNone(result.output.receipt)
+            self.assertEqual(runtime.output._message_port.calls, [])
+            denied = await runtime.invoke_command(
+                "private/mod", "read", {}, ingress=_ingress()
+            )
+            self.assertNotEqual(denied.output.status.value, "no_output")
+        finally:
+            self.assertTrue(await runtime.close(timeout=0.5))
+
+    def test_handled_no_output_requires_clean_root_contract(self):
+        from ygl_test_subject.core.invocation import Gateway
+
+        from yomihime_game_link_sdk.results import ErrorCode, ErrorDetail, FactDocument
+
+        result = CapabilityResult("fixture", ResultStatus.HANDLED_NO_OUTPUT)
+        self.assertEqual(validate_contract(result), result)
+        with self.assertRaises(ValueError):
+            Gateway._valid_public_result(result)
+        for extra in (
+            {"document": DisplayDocument("Title", "Subject", (TextBlock("body"),))},
+            {"warnings": ("warning",)},
+            {"provenance": ("source",)},
+            {"model_facts": FactDocument({"item": 1})},
+            {"error": ErrorDetail(ErrorCode.UNKNOWN, "test")},
+        ):
+            with self.subTest(extra=tuple(extra)), self.assertRaises(ValueError):
+                validate_contract(replace(result, **extra))
+
     async def test_private_command_uses_real_grant_reference_and_authorization(self):
         handler = _Handler()
         source = _FactorySource(_Factory(handler))
@@ -1979,6 +2182,220 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 "private/mod", "private_tool", {}, ingress=ingress
             )
         self.assertTrue(await runtime.close(timeout=0.5))
+
+    async def _dialogue_runtime(self, handler):
+        from ygl_test_subject.adapters.astrbot.message_port import AstrBotMessagePort
+        from ygl_test_subject.adapters.astrbot.runtime import (
+            _AstrBotMessageIngress,
+            _MessageReceipts,
+        )
+
+        class Renderer(_Renderer):
+            async def render(self, document, *, limits, audience):
+                return DisplayOutput(
+                    "\n".join(block.text for block in document.ordered_blocks)
+                )
+
+        receiver = _AstrBotMessageIngress(object(), _MessageReceipts(), lambda _: False)
+        runtime = self._runtime(
+            source=_FactorySource(_OwnerFactory(handler)),
+            ingress_validator=receiver.validate,
+            renderer=Renderer(),
+        )
+        runtime._command_message_port.read_input = AstrBotMessagePort(
+            object(),
+            command_current=lambda item: receiver.validate(
+                InvocationOrigin.COMMAND, item
+            ),
+        ).read_input
+        manifest = _private_manifest()
+        manifest["modules"][0]["capabilities"][0]["privacy_floor"] = "owner"
+        package = self.root / "extensions" / "private"
+        package.mkdir(parents=True)
+        (package / "yomihime.manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        await runtime.start()
+        self._dialogue_core = runtime
+        await runtime.admin_credential_repository.bootstrap(_digest(token_urlsafe(32)))
+        await runtime.admin_operations.set_enabled(
+            None,
+            "private/mod",
+            True,
+            expected_registry_revision=runtime.registry.snapshot().revision,
+            authorization=_AdminContext(),
+        )
+
+        def inbound(
+            text,
+            *,
+            actor="alice",
+            receiver_id="bot",
+            chat="one",
+            adapter="adapter",
+            kind="FriendMessage",
+        ):
+            return receiver.make(
+                SimpleNamespace(
+                    get_platform_id=lambda: adapter,
+                    get_sender_id=lambda: actor,
+                    get_session_id=lambda: chat,
+                    get_message_type=lambda: kind,
+                    get_self_id=lambda: receiver_id,
+                    get_message_str=lambda: text,
+                )
+            )
+
+        return runtime, inbound
+
+    async def test_owner_prompts_bind_each_answer_and_preserve_final_delivery(self):
+        import re
+
+        from yomihime_game_link_sdk import AccessDenied
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                inner.bound = await inner.services.scopes.bind(view)
+                inner.answers = []
+                for prompt in ("first", "second"):
+                    inner.answers.append(
+                        await inner.bound.message.ask(prompt, timeout=4)
+                    )
+                return await super().invoke(view, parameters)
+
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler)
+        calls = core.output._message_port.calls
+        work = asyncio.create_task(
+            core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+        )
+        for index, answer in enumerate(("one", "two")):
+            async with asyncio.timeout(3):
+                while len(calls) <= index and not work.done():
+                    await asyncio.sleep(0.01)
+            if work.done():
+                self.fail(f"handler ended before answer: {(await work).output.status}")
+            prompt = calls[index][1].text
+            code = re.search(r"/ygl ![a-f0-9]{16}", prompt)[0]
+            text = f"{code} {answer}"
+            for mismatch in (
+                {"actor": "other"},
+                {"chat": "other"},
+                {"receiver_id": "other"},
+                {"adapter": "other"},
+                {"kind": "GroupMessage"},
+            ):
+                self.assertFalse(
+                    await core.command_dialogues.submit(inbound(text, **mismatch))
+                )
+            self.assertTrue(await core.command_dialogues.submit(inbound(text)))
+            self.assertFalse(await core.command_dialogues.submit(inbound(text)))
+        self.assertEqual((await work).output.status.value, "sent")
+        self.assertEqual([a.text for a in handler.answers], ["one", "two"])
+        self.assertNotEqual(handler.answers[0].event_ref, handler.answers[1].event_ref)
+        self.assertEqual([c[0].recipient_id for c in calls], ["adapter:alice"] * 3)
+        self.assertEqual(calls[-1][1].text, "authorized")
+        self.assertFalse(core.command_dialogues.pending)
+        self.assertFalse(core.command_dialogues.turns)
+        self.assertFalse(core.issuer._command_prompts)
+        self.assertFalse(core.issuer._command_inputs)
+        with self.assertRaises(AccessDenied):
+            await handler.bound.message.command_input()
+        with self.assertRaises(AccessDenied):
+            await handler.bound.message.ask("expired")
+
+    async def test_cancelled_owner_command_discards_the_waiter(self):
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                await bound.message.ask("question")
+                raise AssertionError("cancelled question returned a result")
+
+        core, inbound = await self._dialogue_runtime(Handler())
+        work = asyncio.create_task(
+            core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+        )
+        async with asyncio.timeout(3):
+            while not core.output._message_port.calls:
+                await asyncio.sleep(0.01)
+        (code,) = core.command_dialogues.pending
+        work.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await work
+        self.assertFalse(
+            await core.command_dialogues.submit(inbound(f"/ygl !{code} late"))
+        )
+        self.assertFalse(core.command_dialogues.pending)
+        self.assertFalse(core.command_dialogues.turns)
+        self.assertFalse(core.issuer._command_prompts)
+        self.assertEqual(len(core.output._message_port.calls), 1)
+
+    async def test_owner_prompt_timeout_and_missing_receiver(self):
+        from yomihime_game_link_sdk import AccessDenied
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                if view.bot_self_id:
+                    inner.answer = await bound.message.ask("question", timeout=0.01)
+                else:
+                    with self.assertRaises(AccessDenied):
+                        await bound.message.ask("denied", timeout=0)
+                return await super().invoke(view, parameters)
+
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler)
+        for receiver in ("bot", None):
+            outcome = await core.invoke_command(
+                "private/mod",
+                "read",
+                {},
+                ingress=inbound("/ygl private read", receiver_id=receiver),
+            )
+            self.assertEqual(outcome.output.status.value, "sent")
+            self.assertFalse(core.command_dialogues.pending)
+        self.assertIsNone(handler.answer)
+        self.assertEqual(len(core.output._message_port.calls), 3)
+
+    async def test_prompt_void_dispatch_and_incomplete_send_are_distinct(self):
+        from yomihime_game_link_sdk import ServiceUnavailable
+
+        observed = []
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                try:
+                    observed.append(await bound.message.ask("prompt", timeout=0.01))
+                except ServiceUnavailable:
+                    observed.append("unavailable")
+                return await super().invoke(view, parameters)
+
+        core, inbound = await self._dialogue_runtime(Handler())
+        port = core.output._message_port
+        send = port.send
+        prompts = []
+
+        async def issue(target, payload):
+            if "prompt" in payload.text:
+                prompts.append(payload)
+                return MessageReceipt(
+                    MessageStatus.UNKNOWN, dispatched_without_ack=len(prompts) == 1
+                )
+            return await send(target, payload)
+
+        port.send = issue
+        for _ in range(2):
+            await core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+            self.assertFalse(core.command_dialogues.pending)
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(observed, [None, "unavailable"])
 
     async def test_owner_command_uses_shared_proof_and_releases_it_after_output(self):
         handler = _OwnerHandler()
@@ -2359,11 +2776,19 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         runtime = self._runtime(ingress_validator=validator)
         await runtime.start()
-        ingress = _ingress()
-        request = asyncio.create_task(
-            runtime.invoke_command("missing/module", "read", {}, ingress=ingress)
-        )
+        request = None
         try:
+            # Exercise the ingress deadline, not cancellation of the initial
+            # database scan. The pump is drained before the validator on close.
+            async with asyncio.timeout(5):
+                while not all(
+                    status.successful_scans
+                    for status in runtime._background.workers.values()
+                ):
+                    await asyncio.sleep(0.005)
+            request = asyncio.create_task(
+                runtime.invoke_command("missing/module", "read", {}, ingress=_ingress())
+            )
             await asyncio.wait_for(entered.wait(), timeout=1)
             with self.assertRaises(CoreRuntimeCleanupPending) as caught:
                 await runtime.close(timeout=0.02)
@@ -2375,7 +2800,8 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await request
         finally:
             release.set()
-            await asyncio.gather(request, return_exceptions=True)
+            if request is not None:
+                await asyncio.gather(request, return_exceptions=True)
             self.assertTrue(await runtime.close(timeout=0.5))
 
     async def test_close_quiesces_modules_before_pending_pump_drain(self) -> None:
@@ -2558,17 +2984,21 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         locker, observations = None, []
         try:
             await until(
-                lambda: "sleep" in awaiting(runtime._pump_task)
-                and "wait" in awaiting(runtime.jobs._driver)
-                and runtime.database.executor._outstanding == 0
+                lambda: (
+                    "sleep" in awaiting(runtime._pump_task)
+                    and "wait" in awaiting(runtime.jobs._driver)
+                    and runtime.database.executor._outstanding == 0
+                )
             )
             locker = runtime.database.connect()
             # Waking an idle Jobs driver reads the queue. Block that real read.
             locker.execute("BEGIN EXCLUSIVE")
             runtime.jobs.notify_changed()
             await until(
-                lambda: "queued" in awaiting(runtime.jobs._driver)
-                and runtime.database.executor._outstanding > 0
+                lambda: (
+                    "queued" in awaiting(runtime.jobs._driver)
+                    and runtime.database.executor._outstanding > 0
+                )
             )
             cleanup = None
             for _attempt in range(2):
@@ -2593,8 +3023,10 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             observer = asyncio.create_task(runtime.close(timeout=1))
             observations.append(observer)
             await until(
-                lambda: "_close_with_lock" in awaiting(observer)
-                and "wait" in awaiting(observer)
+                lambda: (
+                    "_close_with_lock" in awaiting(observer)
+                    and "wait" in awaiting(observer)
+                )
             )
             observer.cancel()
             done, _pending = await asyncio.wait({observer}, timeout=0.15)

@@ -1545,7 +1545,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failing_runtime.message_port.calls, [])
         self.assertEqual(len(self.runtime.message_port.calls), 1)
         reopened = type(self.runtime.database)(self.root / "runtime.sqlite3")
-        self.assertEqual(reopened.schema_version(), 330)
+        self.assertEqual(reopened.schema_version(), 340)
         recovered = build_runtime(self.root, clock=self.clock)
         self.assertTrue(
             await recovered.resource_visibility.contains_non_public_resource_reference(
@@ -1965,7 +1965,7 @@ class B04RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         persisted = await self.runtime.repositories.windows.create(folded)
         reopened = type(self.runtime.database)(self.root / "runtime.sqlite3")
-        from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
+        from ygl_test_subject.infrastructure.sqlite.digest import (
             SQLiteDigestWindowRepository,
         )
 

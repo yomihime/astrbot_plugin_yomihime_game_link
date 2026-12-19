@@ -16,7 +16,7 @@ from ygl_test_subject.infrastructure.private_storage import (
     PrivateStorageError,
     resolve_private_storage,
 )
-from ygl_test_subject.infrastructure.windows.private_storage import (
+from ygl_test_subject.infrastructure.windows.private import (
     create_private_directory,
     identity_private_base,
 )
@@ -132,6 +132,48 @@ class WindowsPrivateStorageTests(unittest.TestCase):
                 layout.storage_root.rename(layout.storage_root.with_name("replaced"))
         self.assertEqual(self.layout().database_path, layout.database_path)
 
+    def test_file_manager_metadata_does_not_rotate_a_managed_key(self):
+        from ygl_test_subject.infrastructure.managed_key_manager import (
+            ManagedKeyManager,
+        )
+        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+
+        layout = self.layout()
+
+        async def reopen():
+            with layout.open_guard(isolate_credentials=True) as guard:
+                database = SQLiteDatabase(layout.database_path)
+                manager = ManagedKeyManager(
+                    database,
+                    layout.key_data_root,
+                    layout.secret_root,
+                    storage_read_guard=guard.assert_credentials_readable,
+                    storage_write_guard=layout.assert_credential_writable,
+                )
+                try:
+                    status = await manager.startup()
+                    self.assertTrue(status["ready"])
+                    self.assertEqual(status["source"], "managed")
+                    return status["revision"], manager.get_key()
+                finally:
+                    await database.executor.close()
+
+        with patch.dict(os.environ, {}, clear=True):
+            before = asyncio.run(reopen())
+            metadata = [
+                layout.key_data_root / "keys" / "desktop.ini",
+                layout.secret_root / "Thumbs.db",
+                layout.secret_root / ".DS_Store",
+            ]
+            for item in metadata:
+                item.write_bytes(b"synthetic metadata")
+            os.environ["YGL_SECRET_KEY"] = ""
+            after = asyncio.run(reopen())
+            self.assertEqual(before[0], after[0])
+            self.assertTrue(before[1] == after[1])
+            for item in metadata:
+                self.assertEqual(item.read_bytes(), b"synthetic metadata")
+
     def test_legacy_database_is_retained_and_ambiguous_inventory_is_rejected(self):
         legacy = self.original / "runtime.sqlite3"
         legacy.write_bytes(b"SYNTHETIC LEGACY BYTES")
@@ -170,12 +212,12 @@ class WindowsPrivateStorageTests(unittest.TestCase):
         from ygl_test_subject.infrastructure.managed_key_manager import (
             ManagedKeyManager,
         )
-        from ygl_test_subject.infrastructure.private_storage_migration import (
+        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
+        from ygl_test_subject.infrastructure.store_migrate import (
             execute_storage_migration,
             plan_storage_migration,
         )
-        from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-        from ygl_test_subject.infrastructure.windows.private_storage import (
+        from ygl_test_subject.infrastructure.windows.private import (
             WindowsPrivateStorageGuard,
         )
 

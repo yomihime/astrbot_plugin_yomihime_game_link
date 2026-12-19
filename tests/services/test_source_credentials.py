@@ -21,10 +21,10 @@ from ygl_test_subject.infrastructure.http import SourceHttpService
 from ygl_test_subject.infrastructure.key_provider import SecretKeyUnavailable
 from ygl_test_subject.infrastructure.secret_codec import AESGCMSecretCodec
 from ygl_test_subject.infrastructure.secret_store import SQLiteSecretStore
-from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_config import (
+from ygl_test_subject.infrastructure.sqlite.config import (
     SQLiteConfigRepository,
 )
+from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
 from ygl_test_subject.services.source_credentials import (
     SourceCredentialPolicy,
     SourceCredentialService,

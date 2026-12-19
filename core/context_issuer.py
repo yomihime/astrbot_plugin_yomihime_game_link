@@ -87,6 +87,8 @@ class ContextIssuer:
         self._web_proofs: dict[str, tuple[object, PublicWebBinding]] = {}
         self._issued: dict[str, InvocationView] = {}
         self._messages: dict[str, _OwnedMessage] = {}
+        self._command_prompts = {}
+        self._command_inputs = {}
         self._message_scope_key = token_bytes(32)
         self._children: dict[str, set[str]] = {}
         self._leases: dict[str, object] = {}
@@ -170,6 +172,7 @@ class ContextIssuer:
         delivery_route: str | None = None,
         conversation_kind: InvocationConversationKind | None = None,
         subscription_scope: InvocationSubscriptionScope | None = None,
+        bot_self_id: str | None = None,
         deadline: float | None = None,
         grant_id: str | None = None,
         grant_revision: int | None = None,
@@ -263,6 +266,7 @@ class ContextIssuer:
                 delivery_route=delivery_route,
                 conversation_kind=conversation_kind,
                 subscription_scope=subscription_scope,
+                bot_self_id=bot_self_id,
             )
         )
         self._check_deadline(view)
@@ -533,6 +537,7 @@ class ContextIssuer:
             capability_id=capability_id,
             grant_id=grant_id,
             grant_revision=grant_revision,
+            bot_self_id=None,
         )
         self._check_deadline(view)
         self._issued[view.invocation_id] = view
@@ -689,6 +694,8 @@ class ContextIssuer:
             released = self._issued.pop(key, None)
             self._leases.pop(key, None)
             self._messages.pop(key, None)
+            self._command_prompts.pop(key, None)
+            self._command_inputs.pop(key, None)
             self._job_proofs.pop(key, None)
             proof = self._web_proofs.pop(key, None)
             if proof is not None and self._web_validator is not None:

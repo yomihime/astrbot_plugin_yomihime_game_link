@@ -30,11 +30,9 @@ from ygl_test_subject.core.lifecycle import LifecycleController
 from ygl_test_subject.core.ports import MessageReceipt, MessageStatus
 from ygl_test_subject.core.registry import Registry
 from ygl_test_subject.infrastructure.sqlite.database import SQLiteDatabase
-from ygl_test_subject.infrastructure.sqlite.repositories_subscriptions import (
-    SQLiteDeliveryRepository,
-    SQLiteDigestWindowRepository,
-    SQLiteSubscriptionStore,
-)
+from ygl_test_subject.infrastructure.sqlite.delivery import SQLiteDeliveryRepository
+from ygl_test_subject.infrastructure.sqlite.digest import SQLiteDigestWindowRepository
+from ygl_test_subject.infrastructure.sqlite.subscriptions import SQLiteSubscriptionStore
 from ygl_test_subject.services.delivery import DeliveryService
 from ygl_test_subject.services.output import LifecycleApprovedSendScheduler
 
