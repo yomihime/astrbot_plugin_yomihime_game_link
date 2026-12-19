@@ -14,6 +14,8 @@ from ...core.ports import (
 )
 from ...infrastructure.sync_diagnostics import measure_stage
 from ...yomihime_game_link_sdk.subscriptions import ConversationKind, ConversationRef
+from .command_input import read_input
+from .command_reply import prepare_reply
 
 ImageFactory = Callable[[bytes], object]
 
@@ -33,12 +35,24 @@ class AstrBotMessagePort:
         plain_factory: PlainFactory | None = None,
         chain_factory: MessageChainFactory | None = None,
         image_factory: ImageFactory | None = None,
+        file_factory: Callable[[str, str], object] | None = None,
+        audio_factory: Callable[[str], object] | None = None,
+        video_factory: Callable[[str], object] | None = None,
+        forward_factory: Callable[[str, tuple], object] | None = None,
+        mention_factory: Callable[[str], object] | None = None,
+        quote_factory: Callable[[str], object] | None = None,
         command_current: Callable[[object], bool] | None = None,
     ):
         self._context = context
         self._plain_factory = plain_factory or self._astrbot_plain
         self._chain_factory = chain_factory or self._astrbot_message_chain
         self._image_factory = image_factory or self._astrbot_image
+        self._file_factory = file_factory or self._astrbot_file
+        self._audio_factory = audio_factory or self._astrbot_audio
+        self._video_factory = video_factory or self._astrbot_video
+        self._forward_factory = forward_factory or self._astrbot_forward
+        self._mention_factory = mention_factory or self._astrbot_mention
+        self._quote_factory = quote_factory or self._astrbot_quote
         self._command_current = command_current
         self._command_send_marker = object()
 
@@ -302,6 +316,54 @@ class AstrBotMessagePort:
 
         current()
         return _PreparedHostCommand(event, chain, send, current)
+
+    async def read_input(self, ingress):
+        return await read_input(ingress, self._command_current)
+
+    async def prepare_reply(self, ingress, target, reply, *, prompt_index=None):
+        return await prepare_reply(
+            self, ingress, target, reply, prompt_index=prompt_index
+        )
+
+    @staticmethod
+    def _astrbot_file(name, path):
+        from astrbot.api.message_components import File
+
+        return File(name=name, file=path)
+
+    @staticmethod
+    def _astrbot_audio(encoded):
+        from astrbot.api.message_components import Record
+
+        return Record.fromBase64(encoded)
+
+    @staticmethod
+    def _astrbot_video(encoded):
+        from astrbot.api.message_components import Video
+
+        return Video.fromBase64(encoded)
+
+    @staticmethod
+    def _astrbot_forward(receiver, entries):
+        from astrbot.api.message_components import Node, Nodes
+
+        return Nodes(
+            nodes=[
+                Node(content=[item], uin=receiver, name=receiver) for item in entries
+            ]
+        )
+
+    @staticmethod
+    def _astrbot_mention(sender):
+        from astrbot.api.message_components import At
+
+        return At(qq=sender)
+
+    @staticmethod
+    def _astrbot_quote(message_id):
+        from astrbot.api.message_components import Reply
+
+        return Reply(id=message_id)
 
     @staticmethod
     def _astrbot_image(content: bytes) -> object:

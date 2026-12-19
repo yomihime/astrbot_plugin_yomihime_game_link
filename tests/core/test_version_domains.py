@@ -820,7 +820,7 @@ class VersionDomainTests(unittest.IsolatedAsyncioTestCase):
                 for path in paths
             ]
         }
-        self.assertEqual(ygl.__version__, "0.1.0a25.dev60")
+        self.assertEqual(ygl.__version__, "0.1.0a25.dev61")
         probe = r"""import hashlib, json, pathlib, sys, unittest
 selected = pathlib.Path(sys.argv[1]).resolve()
 repo = pathlib.Path(sys.argv[2]).resolve()
@@ -866,7 +866,7 @@ sys.exit(not r.wasSuccessful())
         reports = []
         with tempfile.TemporaryDirectory(prefix="source-release-") as workspace:
             for profile, release in (
-                ("current", "0.1.0a25.dev60"),
+                ("current", "0.1.0a25.dev61"),
                 ("counterfactual", "0.1.0a22"),
             ):
                 with self.subTest(profile=profile):
@@ -881,12 +881,12 @@ sys.exit(not r.wasSuccessful())
                         destination = selected / entry["path"]
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(original, destination)
-                        if release != "0.1.0a25.dev60" and entry["path"] in (
+                        if release != "0.1.0a25.dev61" and entry["path"] in (
                             "pyproject.toml",
                             "yomihime_game_link_sdk/version.py",
                         ):
                             altered = payload.replace(
-                                b"0.1.0a25.dev60", release.encode()
+                                b"0.1.0a25.dev61", release.encode()
                             )
                             self.assertNotEqual(altered, payload)
                             destination.write_bytes(altered)

@@ -17,7 +17,7 @@ from ygl_test_subject.extensions.disk_manifest import parse_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_WHEEL_SHA256 = (
-    "e6a8f1ffa5cd483ac4374cacbd6ba9946f50932c9046617749c5c20a86f342ef"
+    "5f8d64c648b6e2fe3247f13960f4de8ea985423d5fa557324e989fb6a864483e"
 )
 EXPECTED_RESOURCES = {
     f"yomihime_game_link_sdk/_examples/{example}/{filename}"
@@ -47,7 +47,7 @@ before={t.ident for t in threading.enumerate()}
 import yomihime_game_link_sdk as sdk
 phase[0]=False
 assert Path(sdk.__file__).resolve()==site_root/"yomihime_game_link_sdk/__init__.py"
-assert sdk.__version__=="0.1.0a25.dev60" and sdk.MODULE_ABI_VERSION=="2.0"
+assert sdk.__version__=="0.1.0a25.dev61" and sdk.MODULE_ABI_VERSION=="2.0"
 class ConfigDouble:
     async def current(self):
         return sdk.ConfigSnapshot(1, {"region": "cn"})
@@ -134,7 +134,7 @@ class InstalledArtifactTests(unittest.TestCase):
             wheel_digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
             self.assertEqual(wheel_digest, EXPECTED_WHEEL_SHA256)
             self.assertEqual(
-                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev60-py3-none-any.whl"
+                wheel.name, "yomihime_game_link_sdk-0.1.0a25.dev61-py3-none-any.whl"
             )
             with zipfile.ZipFile(wheel) as archive:
                 entries = set(archive.namelist())

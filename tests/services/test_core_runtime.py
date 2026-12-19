@@ -53,6 +53,7 @@ from ygl_test_subject.services.extension_runtime import ExtensionCleanupPending
 from ygl_test_subject.services.source_credentials import SourceCredentialPolicy
 
 from tests.contracts.test_context_issuer import _PublicWebProofs
+from yomihime_game_link_sdk.contexts import InvocationOrigin
 from yomihime_game_link_sdk.declarations import (
     CapabilityDescriptor,
     CapabilityEffect,
@@ -2183,6 +2184,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await runtime.close(timeout=0.5))
 
     async def _dialogue_runtime(self, handler):
+        from ygl_test_subject.adapters.astrbot.message_port import AstrBotMessagePort
         from ygl_test_subject.adapters.astrbot.runtime import (
             _AstrBotMessageIngress,
             _MessageReceipts,
@@ -2200,6 +2202,12 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ingress_validator=receiver.validate,
             renderer=Renderer(),
         )
+        runtime._command_message_port.read_input = AstrBotMessagePort(
+            object(),
+            command_current=lambda item: receiver.validate(
+                InvocationOrigin.COMMAND, item
+            ),
+        ).read_input
         manifest = _private_manifest()
         manifest["modules"][0]["capabilities"][0]["privacy_floor"] = "owner"
         package = self.root / "extensions" / "private"
@@ -2292,6 +2300,9 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(core.command_dialogues.pending)
         self.assertFalse(core.command_dialogues.turns)
         self.assertFalse(core.issuer._command_prompts)
+        self.assertFalse(core.issuer._command_inputs)
+        with self.assertRaises(AccessDenied):
+            await handler.bound.message.command_input()
         with self.assertRaises(AccessDenied):
             await handler.bound.message.ask("expired")
 

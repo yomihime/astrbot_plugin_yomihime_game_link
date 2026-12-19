@@ -59,8 +59,40 @@ class InvocationView:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageAttachment:
+    """Host-snapshotted image, audio, video or named file. Never a URL or local path."""
+
+    kind: str
+    data: bytes = field(repr=False)
+    name: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReference:
+    """A mention or quote on the incoming message, never a delivery grant."""
+
+    kind: str
+    value: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandInput:
+    """Adapter facts from a live command. Roles describe this group only."""
+
+    parts: tuple[MessageAttachment | MessageReference, ...] = field(
+        default=(), repr=False
+    )
+    message_ref: str | None = field(default=None, repr=False)
+    sender_name: str | None = field(default=None, repr=False)
+    group_role: str | None = None
+    # Position of the command's first text component among non-text parts.
+    text_offset: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class MessageContext:
     """Necessary message data from a bound read; never an authority proof."""
 
     text: str = field(repr=False)
     event_ref: str = field(repr=False)
+    command_input: CommandInput | None = field(default=None, repr=False)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
@@ -67,6 +67,28 @@ class AnalysisRequest:
     max_output_chars: int = 8000
 
 
+@dataclass(frozen=True, slots=True)
+class ReplyPart:
+    """One ordered command segment. No paths, URLs, recipient or message IDs.
+
+    Use text with a string, image, audio or video with encoded bytes, file
+    with bytes and a display name, or forward with a tuple of text and image
+    parts attributed to the receiving bot. Core resolves mention_sender and
+    quote_command from the original host event. Both take no payload.
+    """
+
+    kind: str
+    data: str | bytes | tuple[ReplyPart, ...] | None = field(default=None, repr=False)
+    name: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandReply:
+    """One exact-event reply, with plugin send boundaries in their original order."""
+
+    frames: tuple[tuple[ReplyPart, ...], ...] = field(repr=False)
+
+
 @dataclass(frozen=True)
 class CapabilityResult:
     result_id: str
@@ -80,6 +102,7 @@ class CapabilityResult:
     error: ErrorDetail | None = None
     schema_version: str = "1.8.0"
     analysis_request: AnalysisRequest | None = None
+    command_reply: CommandReply | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.provenance is not None:

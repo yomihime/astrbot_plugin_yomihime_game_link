@@ -603,6 +603,11 @@ class CoreRuntime:
                 if callable(getattr(message_port, "prepare_command", None))
                 else None
             ),
+            reply_preparer=(
+                self._prepare_reply
+                if callable(getattr(message_port, "prepare_reply", None))
+                else None
+            ),
             collage_scope_binder=bind_scopes,
             limits=display_limits,
             conversations=self._conversation_resolver,
@@ -1894,25 +1899,30 @@ class CoreRuntime:
                     if len(self._command_ingresses) >= 128:
                         raise PermissionError("command ingress capacity exceeded")
                     self._command_ingresses[view.invocation_id] = (view, ingress)
-                    if (
-                        view.conversation_kind is InvocationConversationKind.DIRECT
-                        and view.bot_self_id
-                        and view.grant_id is None
-                        and any(
-                            item.capability_id == capability_id
-                            and item.privacy_floor is PrivacyFloor.OWNER
-                            for item in module.manifest.capabilities
+                    if view.grant_id is None and any(
+                        item.capability_id == capability_id
+                        and (
+                            item.privacy_floor is PrivacyFloor.PUBLIC
+                            or item.privacy_floor is PrivacyFloor.OWNER
+                            and view.conversation_kind
+                            is InvocationConversationKind.DIRECT
                         )
+                        for item in module.manifest.capabilities
                     ):
-                        self.issuer._command_prompts[view.invocation_id] = (
-                            self.command_dialogues.ask
+                        self.issuer._command_inputs[view.invocation_id] = (
+                            self.command_dialogues.command_input
                         )
+                        if view.bot_self_id:
+                            self.issuer._command_prompts[view.invocation_id] = (
+                                self.command_dialogues.ask
+                            )
                     try:
                         result = await self.gateway.invoke_command(
                             view, target, parameters
                         )
                     finally:
                         self.issuer._command_prompts.pop(view.invocation_id, None)
+                        self.issuer._command_inputs.pop(view.invocation_id, None)
                         self.command_dialogues.close(view)
                 else:
                     result = await self.gateway.invoke_tool(
@@ -1991,6 +2001,54 @@ class CoreRuntime:
         return await self._command_message_port.send_command(
             owned[1], target, payload, image_current=image_current
         )
+
+    async def _prepare_reply(self, invocation, result, target, *, prompt_index):
+        """Use only this invocation's accepted event, including for private files."""
+        from .prepared_command import PreparedCommand
+
+        owned = self._command_ingresses.get(invocation.invocation_id)
+        if (
+            owned is None
+            or owned[0] is not invocation
+            or invocation.grant_id is not None
+        ):
+            raise PermissionError("command ingress is unavailable")
+        ingress = owned[1]
+
+        def require_active():
+            if self._command_ingresses.get(invocation.invocation_id) is not owned:
+                raise PermissionError("command ingress changed")
+            self._require_accepting_ingress()
+            self.issuer.require(invocation)
+            self.lifecycle.admission.check(self.output._root_lease(invocation))
+
+        require_active()
+        await self._host_ingress(InvocationOrigin.COMMAND, ingress)
+        require_active()
+        host = await self._command_message_port.prepare_reply(
+            ingress, target, result.command_reply, prompt_index=prompt_index
+        )
+
+        def current():
+            require_active()
+            host.check_current()
+
+        async def dispatch():
+            # A prior frame can yield for arbitrarily long. Recheck lifecycle
+            # ownership before the adapter can start each subsequent send.
+            return await host.dispatch(require_active=require_active)
+
+        try:
+            current()
+            await self._host_ingress(InvocationOrigin.COMMAND, ingress)
+            await self.output._validate_command_current(invocation, result, target)
+            current()
+            return PreparedCommand(
+                invocation, result, target, current, dispatch, host.close
+            )
+        except BaseException:
+            host.close()
+            raise
 
     async def _prepare_command_image(
         self, invocation, result, target, payload, *, image_current

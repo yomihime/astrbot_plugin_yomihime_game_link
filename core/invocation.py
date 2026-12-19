@@ -1002,6 +1002,8 @@ class Gateway:
             raise TypeError("malformed result status")
         if result.status is ResultStatus.HANDLED_NO_OUTPUT and not root_command:
             raise ValueError("handled_no_output requires a root command")
+        if result.command_reply is not None and not root_command:
+            raise ValueError("command replies require a root command")
         if not isinstance(result.privacy, Privacy):
             raise TypeError("malformed result privacy")
         if result.privacy is not expected_privacy:
@@ -1030,12 +1032,35 @@ class Gateway:
                 error=Gateway._rebuild_error(result.error),
                 schema_version=result.schema_version,
                 analysis_request=Gateway._rebuild_analysis(result.analysis_request),
+                command_reply=Gateway._rebuild_command_reply(result.command_reply),
             )
         )
         document = checked_result.document
         if document is not None and document.privacy is not expected_privacy:
             raise ValueError("document privacy exceeds its declaration")
         return checked_result
+
+    @staticmethod
+    def _rebuild_command_reply(reply):
+        from ..yomihime_game_link_sdk.results import CommandReply, ReplyPart
+
+        if reply is None:
+            return None
+        if type(reply) is not CommandReply:
+            raise TypeError("command reply must be the canonical SDK type")
+        validate_contract(reply)
+
+        def snapshot(part):
+            data = part.data
+            if part.kind == "forward":
+                data = tuple(ReplyPart(child.kind, child.data) for child in data)
+            return ReplyPart(part.kind, data, part.name)
+
+        return validate_contract(
+            CommandReply(
+                tuple(tuple(snapshot(part) for part in frame) for frame in reply.frames)
+            )
+        )
 
     @staticmethod
     def _rebuild_analysis(request):

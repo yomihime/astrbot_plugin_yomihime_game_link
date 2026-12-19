@@ -1,4 +1,4 @@
-"""Owner command prompts and single-use, host-validated replies."""
+"""Command prompts and single-use, host-validated replies."""
 
 from __future__ import annotations
 
@@ -12,19 +12,23 @@ from ..core.contracts.validation_boundary import validate_contract
 from ..yomihime_game_link_sdk import (
     AccessDenied,
     CapabilityResult,
+    CommandInput,
+    CommandReply,
     DisplayDocument,
     InvocationConversationKind,
     InvocationOrigin,
     MessageContext,
     ParameterError,
     Privacy,
+    PrivacyFloor,
+    ReplyPart,
     ResultStatus,
     ServiceUnavailable,
     TextBlock,
 )
 from .output import OutputStatus
 
-_REPLY = re.compile(r"\s*/?ygl\s+!([a-f0-9]{16})\s+(.+)", re.DOTALL)
+_REPLY = re.compile(r"\s*/?ygl\s+!([a-f0-9]{16})(?:\s+(.+))?", re.DOTALL)
 
 
 @dataclass(slots=True, repr=False)
@@ -35,7 +39,7 @@ class _Turn:
 
 
 class CommandDialogues:
-    """Each prompt belongs to a live direct root, never to a caller-selected target."""
+    """Each prompt belongs to an exact command, scoped by actor, receiver and chat."""
 
     def __init__(self, runtime):
         self.runtime = runtime
@@ -56,14 +60,14 @@ class CommandDialogues:
         core._require_accepting_ingress()
         owned = core._command_ingresses.get(view.invocation_id)
         if (
-            view.invocation_id not in core.issuer._command_prompts
+            view.invocation_id not in core.issuer._command_inputs
             or not owned
             or owned[0] is not view
             or view.origin is not InvocationOrigin.COMMAND
             or view.parent_id is not None
             or view.grant_id is not None
-            or view.conversation_kind is not InvocationConversationKind.DIRECT
-            or not view.bot_self_id
+            or view.conversation_kind
+            not in (InvocationConversationKind.DIRECT, InvocationConversationKind.GROUP)
             or not view.actor_id
         ):
             raise AccessDenied()
@@ -71,20 +75,114 @@ class CommandDialogues:
         core.lifecycle.admission.check(core.issuer.lease_for(view))
         return owned[1]
 
+    async def _authorize(self, view, ingress):
+        core = self.runtime
+        capability = core.output._require_current_module(view)
+        if capability is None:
+            raise AccessDenied()
+        if capability.privacy_floor is PrivacyFloor.OWNER:
+            if view.conversation_kind is not InvocationConversationKind.DIRECT:
+                raise AccessDenied()
+            await core.owner_authority.require_current(view)
+            privacy = Privacy.PRIVATE
+        elif capability.privacy_floor is PrivacyFloor.PUBLIC:
+            privacy = Privacy.PUBLIC
+        else:
+            raise AccessDenied()
+        await core._host_ingress(InvocationOrigin.COMMAND, ingress)
+        if self._check(view) is not ingress:
+            raise AccessDenied()
+        return privacy
+
+    async def _read_input(self, view, ingress):
+        reader = getattr(self.runtime._command_message_port, "read_input", None)
+        if not callable(reader):
+            raise ServiceUnavailable()
+        await self.runtime._host_ingress(InvocationOrigin.COMMAND, ingress)
+        self._check(view)
+        data = validate_contract(await reader(ingress))
+        if type(data) is not CommandInput:
+            raise ServiceUnavailable()
+        if (
+            data.group_role is not None
+            and view.conversation_kind is not InvocationConversationKind.GROUP
+        ):
+            raise AccessDenied()
+        await self.runtime._host_ingress(InvocationOrigin.COMMAND, ingress)
+        self._check(view)
+        return data
+
+    async def command_input(self, view):
+        ingress = self._check(view)
+        await self._authorize(view, ingress)
+        items = await self._read_input(view, ingress)
+        await self._authorize(view, ingress)
+        return items
+
+    @staticmethod
+    def _prompt(view, prompt, code, privacy):
+        instruction = f"请在当前私聊发送 /ygl !{code} 你的回答"
+        if view.conversation_kind is InvocationConversationKind.GROUP:
+            instruction = f"请在当前群聊发送 /ygl !{code} 你的回答"
+        if (
+            type(prompt) is CommandReply
+            or privacy is Privacy.PUBLIC
+            or not prompt.strip()
+        ):
+            frames = (
+                prompt.frames
+                if type(prompt) is CommandReply
+                else (((ReplyPart("text", prompt),),) if prompt.strip() else ())
+            )
+            return validate_contract(
+                CapabilityResult(
+                    "command-prompt",
+                    ResultStatus.SUCCESS,
+                    privacy=privacy,
+                    command_reply=CommandReply(
+                        (*frames, (ReplyPart("text", instruction),))
+                    ),
+                )
+            )
+        document = DisplayDocument(
+            "等待回复",
+            view.module_id,
+            (
+                *(TextBlock(line) for line in prompt.splitlines() if line.strip()),
+                TextBlock(instruction),
+            ),
+            privacy=privacy,
+        )
+        return validate_contract(
+            CapabilityResult(
+                "command-prompt", ResultStatus.SUCCESS, document, privacy=privacy
+            )
+        )
+
     async def ask(self, view, prompt, timeout):
         ingress = self._check(view)
         if (
+            not view.bot_self_id
+            or view.invocation_id not in self.runtime.issuer._command_prompts
+        ):
+            raise AccessDenied()
+        if type(prompt) is CommandReply:
+            from ..core.invocation import Gateway
+
+            prompt = Gateway._rebuild_command_reply(validate_contract(prompt))
+        elif (
             type(prompt) is not str
             or len(prompt) > 2048
             or len(prompt.splitlines()) > 32
-            or type(timeout) not in (int, float)
+        ):
+            raise ParameterError("invalid prompt")
+        if (
+            type(timeout) not in (int, float)
             or not 0 <= timeout <= 300
             or not math.isfinite(timeout)
         ):
             raise ParameterError("invalid prompt")
-        await self.runtime.owner_authority.require_current(view)
-        await self.runtime._host_ingress(InvocationOrigin.COMMAND, ingress)
-        self._check(view)
+        privacy = await self._authorize(view, ingress)
         index, active = self.turns.get(view.invocation_id, (0, None))
         if active is not None or index >= 8:
             raise AccessDenied()
@@ -97,39 +195,29 @@ class CommandDialogues:
         self.turns[view.invocation_id] = (index + 1, code)
         self.pending[code] = pending
         try:
-            document = DisplayDocument(
-                "等待回复",
-                view.module_id,
-                (
-                    *(TextBlock(line) for line in prompt.splitlines() if line.strip()),
-                    TextBlock(f"请在当前私聊发送 /ygl !{code} 你的回答"),
-                ),
-                privacy=Privacy.PRIVATE,
-            )
-            result = validate_contract(
-                CapabilityResult(
-                    "command-prompt",
-                    ResultStatus.SUCCESS,
-                    document,
-                    privacy=Privacy.PRIVATE,
-                )
-            )
+            result = self._prompt(view, prompt, code, privacy)
             outcome = await self.runtime.output.send_prompt(view, result, index + 1)
-            if outcome.status is not OutputStatus.SENT:
+            # Some adapters return None even after queueing an exact-event chain.
+            # Never resend. Only a matching user reply can confirm that turn.
+            uncertain = (
+                outcome.status is OutputStatus.UNKNOWN and outcome.receipt is not None
+            )
+            if outcome.status is not OutputStatus.SENT and not uncertain:
                 raise ServiceUnavailable()
             self._check(view)
             try:
                 reply, text = await asyncio.wait_for(pending.future, timeout)
             except TimeoutError:
-                await self.runtime.owner_authority.require_current(view)
-                await self.runtime._host_ingress(InvocationOrigin.COMMAND, ingress)
-                self._check(view)
+                await self._authorize(view, ingress)
+                if uncertain:
+                    raise ServiceUnavailable() from None
                 return None
-            await self.runtime.owner_authority.require_current(view)
-            await self.runtime._host_ingress(InvocationOrigin.COMMAND, ingress)
+            await self._authorize(view, ingress)
             await self.runtime._host_ingress(InvocationOrigin.COMMAND, reply)
             self._check(view)
-            return validate_contract(MessageContext(text, secrets.token_hex(16)))
+            items = await self._read_input(view, reply)
+            await self._authorize(view, ingress)
+            return validate_contract(MessageContext(text, secrets.token_hex(16), items))
         finally:
             self.pending.pop(code, None)
             pending.future.cancel()
@@ -142,7 +230,12 @@ class CommandDialogues:
         if type(command) is not str or len(command) > 16384:
             return False
         match = _REPLY.fullmatch(command)
-        if not match or not match[2].strip():
+        if not match:
+            return False
+        answer = match[2] or ""
+        if not answer.strip() and not getattr(
+            getattr(ingress.evidence, "command_input", None), "has_media", False
+        ):
             return False
         pending = self.pending.get(match[1])
         if pending is None or pending.future.done():
@@ -172,5 +265,5 @@ class CommandDialogues:
             return False
         if pending.future.done() or self.pending.get(match[1]) is not pending:
             return False
-        pending.future.set_result((ingress, match[2]))
+        pending.future.set_result((ingress, answer))
         return True

@@ -29,7 +29,7 @@ def _asset_path(key: str) -> str:
 
 ARCHIVE = ROOT / "dist" / "astrbot_plugin_yomihime_game_link-local.zip"
 EXPECTED_WHEEL_SHA256 = (
-    "e6a8f1ffa5cd483ac4374cacbd6ba9946f50932c9046617749c5c20a86f342ef"
+    "5f8d64c648b6e2fe3247f13960f4de8ea985423d5fa557324e989fb6a864483e"
 )
 EXPECTED_WHEEL_ENTRIES = {
     "yomihime_game_link_sdk/jobs.py",
@@ -45,17 +45,17 @@ EXPECTED_WHEEL_ENTRIES = {
     "yomihime_game_link_sdk/version.py",
     "yomihime_game_link_sdk/results.py",
     "yomihime_game_link_sdk/_examples/empty_module/README.md",
-    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/licenses/SDK-LICENSE",
-    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/METADATA",
+    "yomihime_game_link_sdk-0.1.0a25.dev61.dist-info/licenses/SDK-LICENSE",
+    "yomihime_game_link_sdk-0.1.0a25.dev61.dist-info/METADATA",
     "yomihime_game_link_sdk/_examples/empty_module/module.py",
     "yomihime_game_link_sdk/storage.py",
-    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/top_level.txt",
+    "yomihime_game_link_sdk-0.1.0a25.dev61.dist-info/top_level.txt",
     "yomihime_game_link_sdk/subscriptions.py",
     "yomihime_game_link_sdk/contexts.py",
-    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/WHEEL",
+    "yomihime_game_link_sdk-0.1.0a25.dev61.dist-info/WHEEL",
     "yomihime_game_link_sdk/py.typed",
     "yomihime_game_link_sdk/__init__.py",
-    "yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/RECORD",
+    "yomihime_game_link_sdk-0.1.0a25.dev61.dist-info/RECORD",
     "yomihime_game_link_sdk/_examples/empty_module/manifest.json",
 }
 PACKAGE_ENTRY_NAMES = {
@@ -483,12 +483,12 @@ def validate_wheel(path: Path) -> dict[str, bytes]:
                 "SDK wheel entry manifest differs from the reviewed artifact"
             )
         metadata_lines = set(
-            wheel.read("yomihime_game_link_sdk-0.1.0a25.dev60.dist-info/METADATA")
+            wheel.read("yomihime_game_link_sdk-0.1.0a25.dev61.dist-info/METADATA")
             .decode("utf-8")
             .splitlines()
         )
         if (
-            not {"Name: yomihime-game-link-sdk", "Version: 0.1.0a25.dev60"}
+            not {"Name: yomihime-game-link-sdk", "Version: 0.1.0a25.dev61"}
             <= metadata_lines
         ):
             raise ValueError("SDK wheel distribution metadata is unsupported")

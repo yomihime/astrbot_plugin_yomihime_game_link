@@ -71,6 +71,16 @@
       "size": 20484
     },
     {
+      "path": "adapters/astrbot/command_input.py",
+      "sha256": "e5e33f3f95dcb374a3474083b8489bbb89a6dfba2f46e6f3512a35e73499549a",
+      "size": 7797
+    },
+    {
+      "path": "adapters/astrbot/command_reply.py",
+      "sha256": "e79745e42c73009e8f267e11f39cbc75de6e7c9064ea655777b85c376b37e1e4",
+      "size": 9447
+    },
+    {
       "path": "adapters/astrbot/commentary.py",
       "sha256": "4078715abae1ecaa213c1172a7e6fa9cef22ba850fecfad7d34f1c77254d565c",
       "size": 1483
@@ -92,8 +102,8 @@
     },
     {
       "path": "adapters/astrbot/message_port.py",
-      "sha256": "a530ac5f6f00d5fbbb0fb935b0854b2817ad92f8f9608272c930717fd30362a8",
-      "size": 15309
+      "sha256": "b38fc1a0bdd349ea5926559155f9849dd98e35f08c212e06dd30dd4c04c0b159",
+      "size": 17511
     },
     {
       "path": "adapters/astrbot/page_ops.py",
@@ -112,8 +122,8 @@
     },
     {
       "path": "adapters/astrbot/runtime.py",
-      "sha256": "acf06224afb34a4560bf21b05c5c3195bc40390277117c17907d4d79dbd9f751",
-      "size": 124024
+      "sha256": "bc5692c2bd22f8c8bc3d857332aace90d10c428634a5dd7a452db7ca142bb29f",
+      "size": 125160
     },
     {
       "path": "adapters/astrbot/tool_publisher.py",
@@ -177,8 +187,8 @@
     },
     {
       "path": "core/context_issuer.py",
-      "sha256": "3f8a44f7e16dadc19ddd1b362fd59afdeca578e31208016f2323364fec19d929",
-      "size": 29727
+      "sha256": "26bd18e2ed4595a7b71a3c5e0cf0d04caa7c1985762865d6fe2e98dabbcf9653",
+      "size": 29809
     },
     {
       "path": "core/contracts/__init__.py",
@@ -197,8 +207,8 @@
     },
     {
       "path": "core/contracts/contexts.py",
-      "sha256": "00e9c181bc2bb3f9f46aa7d23905075ded0017e3cee33318066d3c6f0cf4e26b",
-      "size": 6357
+      "sha256": "8b895cb3bbc9d83ee7f1a7a68efc6d8d6949d4e1139813bbb8b329dae8af556a",
+      "size": 8790
     },
     {
       "path": "core/contracts/diagnostics.py",
@@ -222,8 +232,8 @@
     },
     {
       "path": "core/contracts/results.py",
-      "sha256": "02ff23319a4476224cad08adf7eb8b869f3a9c60bd16009d640bc5a00d909821",
-      "size": 7668
+      "sha256": "ef7d5db9b4a527881b2c6042df212cd5119a754e34fcf5e628f4294ea474e96f",
+      "size": 12248
     },
     {
       "path": "core/contracts/schema.py",
@@ -277,8 +287,8 @@
     },
     {
       "path": "core/invocation.py",
-      "sha256": "71559acd2527e984f015f73d49858e6e837e9eb89b77a149e5961017cb33fb19",
-      "size": 52571
+      "sha256": "a82488b69be9d1b99af35021bc17db57ea7a005caf27c10b6f4a6d2801a170ee",
+      "size": 53541
     },
     {
       "path": "core/invocation_budget.py",
@@ -1332,8 +1342,8 @@
     },
     {
       "path": "services/command_dialogues.py",
-      "sha256": "912ce4d99b84f901d21d332990d274e5e0e0b6badbfbe79fff96a9a6623c74c7",
-      "size": 6394
+      "sha256": "b79690fcc0c8323b2fa98320ec17f58ca86dbb755e942808fe8b356430bdfd69",
+      "size": 9860
     },
     {
       "path": "services/configuration/__init__.py",
@@ -1367,8 +1377,8 @@
     },
     {
       "path": "services/core_runtime.py",
-      "sha256": "84f190b90c619c2bafa59807b3e1baa3b607f60227d36efa88d12cb89e5b9dfb",
-      "size": 105330
+      "sha256": "71426a764a426a99d0481c6328ebbe58e92c592a79638119cceea521df0bdf8a",
+      "size": 107740
     },
     {
       "path": "services/delivery.py",
@@ -1482,8 +1492,8 @@
     },
     {
       "path": "services/module_services.py",
-      "sha256": "373bc994e537a01607fa8454e8588f4d38d7f00284bd8954e1799f8be70c3af8",
-      "size": 99094
+      "sha256": "8be9eaabf5a0be47ab4c796a75af31c13bf9c690cd7b9a6871d9b9b321a45861",
+      "size": 99682
     },
     {
       "path": "services/module_storage.py",
@@ -1497,8 +1507,8 @@
     },
     {
       "path": "services/output.py",
-      "sha256": "9931a31defe1db807bcfe649554ed1507516532d770d67acef324d12bdf4f5e5",
-      "size": 96996
+      "sha256": "a1f9835d34def46bb8854236bb5ff01f2078ff9ccb2eca0d94e47205970fbc95",
+      "size": 99415
     },
     {
       "path": "services/owner_authority.py",
@@ -1557,8 +1567,8 @@
     },
     {
       "path": "services/prepared_command.py",
-      "sha256": "77729dfe63c91747d6d5d0c50101ff98f8e91462165f15c30fe1547e6eef7fd6",
-      "size": 1177
+      "sha256": "558e9138edee6d41c035310294b5d74babbb8741fd1629b13ed906900654a928",
+      "size": 1223
     },
     {
       "path": "services/publisher_trust.py",
@@ -1822,8 +1832,8 @@
     },
     {
       "path": "yomihime_game_link_sdk/__init__.py",
-      "sha256": "fb6c3f632f9c4235b9e06504fabbaa45dfbae2bb3d336883ee586052070730ea",
-      "size": 13323
+      "sha256": "77063bc9086411cb3381d66f4d8f88188814bd717d9a3ace8b8a29eb68928aa7",
+      "size": 13750
     },
     {
       "path": "yomihime_game_link_sdk/cards.py",
@@ -1832,8 +1842,8 @@
     },
     {
       "path": "yomihime_game_link_sdk/contexts.py",
-      "sha256": "81bae7fa2d02b5fa4503531cf539256ae8ab5292e0c728b1bb962141ef1b0188",
-      "size": 1961
+      "sha256": "befbde60cb0bcfce6f263435a50d6e047d4b5b47d72204cd044a7a65685397ff",
+      "size": 3014
     },
     {
       "path": "yomihime_game_link_sdk/declarations.py",
@@ -1867,13 +1877,13 @@
     },
     {
       "path": "yomihime_game_link_sdk/results.py",
-      "sha256": "fb998db10f6785607f68c749bd0a20bb8a4d24a67bfc6361f5e90c790d97b4ec",
-      "size": 2703
+      "sha256": "c80a859f0d8e8b4294273c9a11b532b8256fddc057c6e87a38c2d891166665d4",
+      "size": 3614
     },
     {
       "path": "yomihime_game_link_sdk/services.py",
-      "sha256": "01e334b6b15e234fbdde715e9687004f459d92f5697be3807a8b2c4ea820e8de",
-      "size": 17864
+      "sha256": "309c896970a09e8a2177e5473a91ce7b829f6ae5a8189a3ae01f1466727afa83",
+      "size": 18327
     },
     {
       "path": "yomihime_game_link_sdk/storage.py",
@@ -1887,12 +1897,12 @@
     },
     {
       "path": "yomihime_game_link_sdk/version.py",
-      "sha256": "1bbb5b0b15b7a898b008d8289457d65d2cc4d1ea8c2dfcb5175f2def0060d017",
+      "sha256": "ab45a4b89cee7dc78d6c526167b2f2a543037ce8f46ddfb78ef2ae82fa086428",
       "size": 58
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "4383aa7a050acc1b5c222fd2d62b249031c46fbba0081a1c7ab28278149bed4f",
+  "payload_digest": "a4801048df14d28e479192895ac8f5d1ccb679785747e984a881fbeb883222d3",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

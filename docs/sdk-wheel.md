@@ -472,12 +472,31 @@ canonical private profile_json alongside its issuer reference. A profile
 requires a separate signed input and content approval. It cannot be requested
 by the legacy scalar or unqualified fields operation. Never log profile data.
 
-## Private command questions
+## Chat command input and replies
 
-Call `await scope.message.ask(prompt, timeout=60)` from a direct owner command.
-The host delivers text to the same sender and returns a MessageContext for one
-matching reply. An empty prompt sends only the reply instructions. A reply timeout
-returns None. The original command deadline and cancellation still apply. The
-host checks the conversation, receiver, actor and current owner permission.
-A command allows eight sequential questions, each up to 2048 characters and
-32 lines. Tools, nested commands and background tasks cannot use this service.
+A root command can call `await scope.message.command_input()` to read the
+sender's display name, group role, message reference and non-text parts.
+`text_offset` locates the first text segment relative to those parts. A
+mention or quote carries only a reference. A group role describes the
+current platform group and confers no Core administrative privileges.
+
+Return a successful `CapabilityResult` with `command_reply=CommandReply(frames)`
+to send ordered frames to the command event. Each frame is a tuple of
+`ReplyPart` values. Supply text as a string, a static PNG or JPEG, audio or
+a named file as bytes. Use `mention_sender` or `quote_command` with no payload
+to refer to the original sender or command in a group. The adapter resolves
+those references. Use either a document or a command reply. Replies allow
+32 parts, 16,384 text characters and 4 MiB of binary data, including up to
+1 MiB in files. Input allows eight media items within the same byte limits.
+
+Call `await scope.message.ask(prompt, timeout=60)` to wait for the same
+sender, receiving bot and conversation. A string prompt allows 2,048
+characters and 32 lines. A structured prompt reserves one more frame for
+the single-use response code. The answer carries its own `command_input`.
+At most eight sequential questions share the original deadline. A confirmed
+prompt returns `None` on timeout. Delivery uncertainty raises
+`ServiceUnavailable` if no answer confirms the prompt.
+
+These APIs require an authorized public command or a direct owner command.
+Tools, nested calls, delegated grants and background tasks cannot use them.
+A partial or unconfirmed delivery is never retried automatically.

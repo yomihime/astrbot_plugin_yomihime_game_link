@@ -38,6 +38,7 @@ from ..infrastructure.http import SourceHttpError, SourceHttpService
 from ..infrastructure.sqlite.repositories import SQLiteRepositories
 from ..infrastructure.sync_diagnostics import measure_stage, record_cache_batch_results
 from ..yomihime_game_link_sdk.contexts import (
+    CommandInput,
     InvocationOrigin,
     InvocationView,
     MessageContext,
@@ -55,6 +56,7 @@ from ..yomihime_game_link_sdk.errors import (
 )
 from ..yomihime_game_link_sdk.results import (
     CapabilityResult,
+    CommandReply,
     ErrorCode,
     ErrorDetail,
     ResultStatus,
@@ -1576,7 +1578,24 @@ class _BoundMessage:
         return result
 
     @public_boundary("proof")
-    async def ask(self, prompt: str, *, timeout: float = 60) -> MessageContext | None:
+    async def command_input(self) -> CommandInput:
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = self.__issuer._command_inputs.get(key)
+        if callback is None:
+            raise AccessDenied()
+        result = await callback(self.__view)
+        await self.__check()
+        self.__check_sync()
+        if self.__issuer._command_inputs.get(key) is not callback:
+            raise AccessDenied()
+        return result
+
+    @public_boundary("proof")
+    async def ask(
+        self, prompt: str | CommandReply, *, timeout: float = 60
+    ) -> MessageContext | None:
         self.__check_sync()
         await self.__check()
         key = self.__view.invocation_id

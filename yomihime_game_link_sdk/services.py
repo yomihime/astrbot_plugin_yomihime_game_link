@@ -7,10 +7,10 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
-from .contexts import InvocationView, MessageContext
+from .contexts import CommandInput, InvocationView, MessageContext
 from .declarations import CapabilityReference
 from .jobs import JobHandler, JobOperations
-from .results import CapabilityResult
+from .results import CapabilityResult, CommandReply
 from .storage import (
     CacheEntry,
     CacheLookup,
@@ -427,12 +427,23 @@ class MessageAccess(Protocol):
 
     async def read(self) -> MessageContext: ...
 
-    async def ask(self, prompt: str, *, timeout: float = 60) -> MessageContext | None:
-        """Ask this direct owner command's sender, returning None on reply timeout.
+    async def command_input(self) -> CommandInput:
+        """Read the command's sender facts and non-text segments in input order.
 
-        Each command supports up to eight sequential text prompts. The host binds
-        each reply to this command, bot and conversation. No target can be selected.
-        The command's own deadline still applies.
+        Only available inside a live, verified public or direct owner command.
+        Quoted bodies, local paths and arbitrary group membership are excluded.
+        A reply to ask() carries its own input in the returned context.
+        """
+        ...
+
+    async def ask(
+        self, prompt: str | CommandReply, *, timeout: float = 60
+    ) -> MessageContext | None:
+        """Ask the current command sender, returning None on reply timeout.
+
+        Public commands can prompt in the current conversation. Owner commands
+        require a private chat. Each of at most eight turns stays bound to the
+        same sender, bot and conversation within the command's deadline.
         """
         ...
 

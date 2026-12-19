@@ -93,6 +93,8 @@ from .bundled import (
     open_installed_builtin,
 )
 from .command_bridge import AstrBotCommandBridge, CommandHelp, CommandInvocation
+from .command_input import SealedInput, capture_inputs
+from .command_reply import event_message_id, platform_name
 from .commentary import AstrBotSubscriptionCommentary
 from .diagnostics import (
     forward_diagnostic,
@@ -354,6 +356,9 @@ class _IngressEvidence:
     tool_handle: object | None = field(default=None, repr=False)
     command_text: str | None = field(default=None, repr=False)
     bot_self_id: str | None = field(default=None, repr=False)
+    message_id: str | None = field(default=None, repr=False)
+    command_input: SealedInput | None = field(default=None, repr=False)
+    platform: str | None = field(default=None, repr=False)
 
 
 class _AstrBotMessageIngress:
@@ -407,6 +412,11 @@ class _AstrBotMessageIngress:
             if origin is InvocationOrigin.COMMAND
             else None,
             bot_self_id,
+            event_message_id(event) if origin is InvocationOrigin.COMMAND else None,
+            capture_inputs(event, facts)
+            if origin is InvocationOrigin.COMMAND
+            else None,
+            platform_name(event) if origin is InvocationOrigin.COMMAND else None,
         )
         return HostIngress(
             adapter_id=adapter,
@@ -441,6 +451,12 @@ class _AstrBotMessageIngress:
             if self._message_receipts._text(evidence.event) != evidence.command_text:
                 return False
             if self._receiver(evidence.event) != evidence.bot_self_id:
+                return False
+            if event_message_id(evidence.event) != evidence.message_id:
+                return False
+            if platform_name(evidence.event) != evidence.platform:
+                return False
+            if capture_inputs(evidence.event, facts) != evidence.command_input:
                 return False
         except Exception:
             return False
@@ -2697,7 +2713,10 @@ class AstrBotRuntime:
             if isinstance(raw, str) and re.match(
                 r"\s*/?ygl\s+![0-9a-f]{16}(?:\s|$)", raw
             ):
-                event.should_call_llm(False)
+                # AstrBot's process stage checks "not event.call_llm" for
+                # provider fallback. Keep the command handler's suppression
+                # even when the answer produces no reply on its own event.
+                event.should_call_llm(True)
                 ingress = self._make_ingress(event)
                 if (
                     ingress.evidence.command_text == raw
