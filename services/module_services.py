@@ -71,6 +71,7 @@ from ..yomihime_game_link_sdk.services import (
     HttpResponse,
     InvocationServices,
     ModuleServices,
+    NotificationStatus,
     PlayerReadExpectation,
     ResolvedIdentity,
     ResourceCacheClass,
@@ -1612,22 +1613,29 @@ class _BoundMessage:
                 channel.close()
             raise
 
+    async def __turn(self, callbacks, *args):
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = callbacks.get(key)
+        if callback is None:
+            raise AccessDenied()
+        result = await callback(self.__view, *args)
+        await self.__check()
+        self.__check_sync()
+        if callbacks.get(key) is not callback:
+            raise AccessDenied()
+        return result
+
+    @public_boundary("proof")
+    async def send_reply(self, reply: CommandReply) -> NotificationStatus:
+        return await self.__turn(self.__issuer._command_replies, reply)
+
     @public_boundary("proof")
     async def ask(
         self, prompt: str | CommandReply, *, timeout: float = 60
     ) -> MessageContext | None:
-        self.__check_sync()
-        await self.__check()
-        key = self.__view.invocation_id
-        callback = self.__issuer._command_prompts.get(key)
-        if callback is None:
-            raise AccessDenied()
-        result = await callback(self.__view, prompt, timeout)
-        await self.__check()
-        self.__check_sync()
-        if self.__issuer._command_prompts.get(key) is not callback:
-            raise AccessDenied()
-        return result
+        return await self.__turn(self.__issuer._command_prompts, prompt, timeout)
 
 
 @dataclass(frozen=True, slots=True)

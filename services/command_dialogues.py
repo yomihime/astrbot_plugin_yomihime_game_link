@@ -18,6 +18,7 @@ from ..yomihime_game_link_sdk import (
     InvocationConversationKind,
     InvocationOrigin,
     MessageContext,
+    NotificationStatus,
     ParameterError,
     Privacy,
     PrivacyFloor,
@@ -159,6 +160,47 @@ class CommandDialogues:
             )
         )
 
+    def _next_turn(self, view):
+        index, active = self.turns.get(view.invocation_id, (0, None))
+        if active is not None or index >= 8:
+            raise AccessDenied()
+        return index + 1
+
+    async def send_reply(self, view, reply):
+        """Use the command output gate, with no prompt or follow-up capability."""
+        from ..core.invocation import Gateway
+
+        ingress = self._check(view)
+        key = view.invocation_id
+        if not view.bot_self_id or key not in self.runtime.issuer._command_replies:
+            raise AccessDenied()
+        if type(reply) is not CommandReply:
+            raise ParameterError("invalid command reply")
+        reply = Gateway._rebuild_command_reply(validate_contract(reply))
+        privacy = await self._authorize(view, ingress)
+        result = validate_contract(
+            CapabilityResult(
+                "command-reply",
+                ResultStatus.SUCCESS,
+                privacy=privacy,
+                command_reply=reply,
+            )
+        )
+        index = self._next_turn(view)
+        # An empty marker reserves the turn without allocating a reply code.
+        self.turns[key] = (index, "")
+        try:
+            outcome = await self.runtime.output.send_prompt(view, result, index)
+            self._check(view)
+            if outcome.status is OutputStatus.SENT:
+                return NotificationStatus.ACCEPTED
+            if outcome.status is OutputStatus.FAILED and outcome.receipt is None:
+                return NotificationStatus.REJECTED
+            return NotificationStatus.UNKNOWN
+        finally:
+            if key in self.turns:
+                self.turns[key] = (index, None)
+
     async def ask(self, view, prompt, timeout):
         ingress = self._check(view)
         if (
@@ -183,20 +225,18 @@ class CommandDialogues:
         ):
             raise ParameterError("invalid prompt")
         privacy = await self._authorize(view, ingress)
-        index, active = self.turns.get(view.invocation_id, (0, None))
-        if active is not None or index >= 8:
-            raise AccessDenied()
+        index = self._next_turn(view)
         code = secrets.token_hex(8)
         if code in self.pending or self.runtime.notifications.reserved(code):
             raise ServiceUnavailable()
         pending = _Turn(
             view, asyncio.get_running_loop().create_future(), asyncio.current_task()
         )
-        self.turns[view.invocation_id] = (index + 1, code)
+        self.turns[view.invocation_id] = (index, code)
         self.pending[code] = pending
         try:
             result = self._prompt(view, prompt, code, privacy)
-            outcome = await self.runtime.output.send_prompt(view, result, index + 1)
+            outcome = await self.runtime.output.send_prompt(view, result, index)
             # Some adapters return None even after queueing an exact-event chain.
             # Never resend. Only a matching user reply can confirm that turn.
             unconfirmed = (
@@ -228,7 +268,7 @@ class CommandDialogues:
             self.pending.pop(code, None)
             pending.future.cancel()
             if view.invocation_id in self.turns:
-                self.turns[view.invocation_id] = (index + 1, None)
+                self.turns[view.invocation_id] = (index, None)
 
     async def submit(self, ingress):
         """Called only by the host adapter with the text from its sealed event."""

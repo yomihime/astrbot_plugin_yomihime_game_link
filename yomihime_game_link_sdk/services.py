@@ -472,6 +472,14 @@ class MessageAccess(Protocol):
         """
         ...
 
+    async def send_reply(self, reply: CommandReply) -> NotificationStatus:
+        """Send an intermediate reply to this command's own conversation.
+
+        Shares the eight intermediate turns with ask(). No recipient can be
+        supplied. Stop on an unknown outcome without replaying the message.
+        """
+        ...
+
     async def ask(
         self, prompt: str | CommandReply, *, timeout: float = 60
     ) -> MessageContext | None:

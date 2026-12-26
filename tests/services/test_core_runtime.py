@@ -2183,7 +2183,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue(await runtime.close(timeout=0.5))
 
-    async def _dialogue_runtime(self, handler, *, proactive=None):
+    async def _dialogue_runtime(self, handler, *, proactive=None, intermediate=None):
         from ygl_test_subject.adapters.astrbot.message_port import AstrBotMessagePort
         from ygl_test_subject.adapters.astrbot.runtime import (
             _AstrBotMessageIngress,
@@ -2212,6 +2212,9 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         runtime._command_message_port.read_input = message_port.read_input
+        if intermediate is not None:
+            runtime._command_message_port.prepare_reply = message_port.prepare_reply
+            runtime.output._reply_preparer = runtime._prepare_reply
         manifest = _private_manifest()
         if proactive is not None:
             runtime._command_message_port.notification_route = (
@@ -2253,6 +2256,8 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     get_self_id=lambda: receiver_id,
                     get_message_str=lambda: text,
                     get_platform_name=lambda: "fixture",
+                    chain_result=tuple,
+                    send=intermediate,
                 )
             )
 
@@ -2512,6 +2517,83 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await handler.bound.message.command_input()
         with self.assertRaises(AccessDenied):
             await handler.bound.message.ask("expired")
+
+    async def test_intermediate_replies_share_command_authority_and_turn_budget(self):
+        from yomihime_game_link_sdk import (
+            AccessDenied,
+            CommandReply,
+            NotificationStatus,
+            ReplyPart,
+        )
+
+        def frame(text):
+            return CommandReply(((ReplyPart("text", text),),))
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                inner.message = bound.message
+                if view.bot_self_id:
+                    for n in range(8):
+                        status = await inner.message.send_reply(frame(str(n)))
+                        self.assertIs(status, NotificationStatus.ACCEPTED)
+                    with self.assertRaises(AccessDenied):
+                        await inner.message.ask("exhausted", timeout=0)
+                with self.assertRaises(AccessDenied):
+                    await inner.message.send_reply(frame("blocked"))
+                return await super().invoke(view, parameters)
+
+        received = []
+
+        async def deliver(parts):
+            received.append(parts)
+            return True
+
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler, intermediate=deliver)
+        for receiver in ("bot", None):
+            outcome = await core.invoke_command(
+                "private/mod",
+                "read",
+                {},
+                ingress=inbound("/ygl private read", receiver_id=receiver),
+            )
+            self.assertEqual(outcome.output.status.value, "sent")
+            with self.assertRaises(AccessDenied):
+                await handler.message.send_reply(frame("stale"))
+        calls = core.output._message_port.calls
+        self.assertEqual(received, [(str(i),) for i in range(8)])
+        self.assertEqual([item[1].text for item in calls], ["authorized"] * 2)
+        self.assertFalse(core.issuer._command_replies)
+        self.assertFalse(core.command_dialogues.turns)
+        self.assertFalse(core.command_dialogues.pending)
+
+    async def test_intermediate_partial_reply_is_unknown_and_never_replayed(self):
+        from yomihime_game_link_sdk import CommandReply, NotificationStatus, ReplyPart
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                bound = await inner.services.scopes.bind(view)
+                reply = CommandReply(
+                    ((ReplyPart("text", "a"),), (ReplyPart("text", "b"),))
+                )
+                inner.status = await bound.message.send_reply(reply)
+                return await super().invoke(view, parameters)
+
+        received = []
+
+        async def deliver(parts):
+            received.append(parts)
+            return len(received) == 1
+
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler, intermediate=deliver)
+        await core.invoke_command(
+            "private/mod", "read", {}, ingress=inbound("/ygl private read")
+        )
+        self.assertIs(handler.status, NotificationStatus.UNKNOWN)
+        self.assertEqual(received, [("a",), ("b",)])
+        self.assertFalse(core.command_dialogues.turns)
 
     async def test_cancelled_owner_command_discards_the_waiter(self):
         class Handler(_OwnerHandler):

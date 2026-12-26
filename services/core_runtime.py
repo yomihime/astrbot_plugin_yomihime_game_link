@@ -1918,6 +1918,9 @@ class CoreRuntime:
                             self.issuer._command_prompts[view.invocation_id] = (
                                 self.command_dialogues.ask
                             )
+                            self.issuer._command_replies[view.invocation_id] = (
+                                self.command_dialogues.send_reply
+                            )
                             self.issuer._notification_requests[view.invocation_id] = (
                                 self.notifications.request
                             )
@@ -1927,6 +1930,7 @@ class CoreRuntime:
                         )
                     finally:
                         self.issuer._command_prompts.pop(view.invocation_id, None)
+                        self.issuer._command_replies.pop(view.invocation_id, None)
                         self.issuer._notification_requests.pop(view.invocation_id, None)
                         self.issuer._command_inputs.pop(view.invocation_id, None)
                         self.command_dialogues.close(view)
