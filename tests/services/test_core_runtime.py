@@ -2183,7 +2183,7 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue(await runtime.close(timeout=0.5))
 
-    async def _dialogue_runtime(self, handler):
+    async def _dialogue_runtime(self, handler, *, proactive=None):
         from ygl_test_subject.adapters.astrbot.message_port import AstrBotMessagePort
         from ygl_test_subject.adapters.astrbot.runtime import (
             _AstrBotMessageIngress,
@@ -2202,13 +2202,22 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ingress_validator=receiver.validate,
             renderer=Renderer(),
         )
-        runtime._command_message_port.read_input = AstrBotMessagePort(
-            object(),
+        message_port = AstrBotMessagePort(
+            proactive or object(),
+            plain_factory=lambda value: value,
+            chain_factory=tuple,
+            image_factory=lambda value: value,
             command_current=lambda item: receiver.validate(
                 InvocationOrigin.COMMAND, item
             ),
-        ).read_input
+        )
+        runtime._command_message_port.read_input = message_port.read_input
         manifest = _private_manifest()
+        if proactive is not None:
+            runtime._command_message_port.notification_route = (
+                message_port.notification_route
+            )
+            manifest["modules"][0]["capabilities"][0]["effect"] = "write"
         manifest["modules"][0]["capabilities"][0]["privacy_floor"] = "owner"
         package = self.root / "extensions" / "private"
         package.mkdir(parents=True)
@@ -2243,10 +2252,208 @@ class CoreRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     get_message_type=lambda: kind,
                     get_self_id=lambda: receiver_id,
                     get_message_str=lambda: text,
+                    get_platform_name=lambda: "fixture",
                 )
             )
 
         return runtime, inbound
+
+    async def _notification_runtime(self, *, answer="允许", send=None):
+        from unittest.mock import AsyncMock
+
+        class Handler(_OwnerHandler):
+            async def invoke(inner, view, parameters):
+                inner.bound = await inner.services.scopes.bind(view)
+                inner.channel = await inner.bound.message.request_notifications()
+                return await super().invoke(view, parameters)
+
+        platform = SimpleNamespace(
+            self_id="bot",
+            meta=lambda: SimpleNamespace(
+                id="adapter", name="fixture", support_proactive_message=True
+            ),
+        )
+        context = SimpleNamespace(
+            get_platform_inst=lambda key: platform if key == "adapter" else None,
+            send_message=send or AsyncMock(return_value=True),
+        )
+        handler = Handler()
+        core, inbound = await self._dialogue_runtime(handler, proactive=context)
+        work = asyncio.create_task(
+            core.invoke_command(
+                "private/mod", "read", {}, ingress=inbound("/ygl private read")
+            )
+        )
+        async with asyncio.timeout(5):
+            while not core.output._message_port.calls and not work.done():
+                await asyncio.sleep(0.01)
+        self.assertFalse(work.done(), "command ended before consent")
+        (code,) = core.command_dialogues.pending
+        self.assertFalse(
+            await core.command_dialogues.submit(
+                inbound(f"/ygl !{code} 允许", actor="other")
+            )
+        )
+        self.assertTrue(
+            await core.command_dialogues.submit(inbound(f"/ygl !{code} {answer}"))
+        )
+        self.assertEqual((await work).output.status.value, "sent")
+        self.assertFalse(core.issuer._notification_requests)
+        return core, inbound, handler, context
+
+    async def test_notification_consent_limits_delivery_to_the_confirmed_receiver(self):
+        from yomihime_game_link_sdk import (
+            AccessDenied,
+            CommandReply,
+            NotificationStatus,
+            ReplyPart,
+        )
+
+        core, inbound, handler, context = await self._notification_runtime()
+        with self.assertRaises(AccessDenied):
+            await handler.bound.message.request_notifications()
+        channel = handler.channel
+        self.assertTrue(channel.active)
+        reply = CommandReply(((ReplyPart("text", "one"),), (ReplyPart("text", "two"),)))
+        self.assertIs(await channel.send(reply), NotificationStatus.ACCEPTED)
+        self.assertEqual(
+            [item.args for item in context.send_message.await_args_list],
+            [
+                ("adapter:FriendMessage:one", ("one",)),
+                ("adapter:FriendMessage:one", ("two",)),
+            ],
+        )
+        (code,) = core.notifications._grants
+        text = f"/ygl !{code} 取消"
+        for mismatch in (
+            dict(actor="other"),
+            dict(chat="other"),
+            dict(receiver_id="other"),
+        ):
+            self.assertFalse(
+                await core.command_dialogues.submit(inbound(text, **mismatch))
+            )
+        self.assertTrue(await core.command_dialogues.submit(inbound(text)))
+        self.assertFalse(channel.active)
+        with self.assertRaises(AccessDenied):
+            await channel.send(reply)
+        self.assertEqual(context.send_message.await_count, 2)
+
+    async def test_notification_refusal_does_not_leak_a_grant(self):
+        core, _, handler, context = await self._notification_runtime(answer="拒绝")
+        self.assertIsNone(handler.channel)
+        self.assertFalse(core.notifications._grants)
+        context.send_message.assert_not_called()
+
+    async def test_notification_cannot_borrow_write_authority_or_expired_consent(self):
+        from ygl_test_subject.core.admission import InvalidAdmissionLease
+
+        from yomihime_game_link_sdk import (
+            AccessDenied,
+            CommandReply,
+            ParameterError,
+            ReplyPart,
+        )
+
+        core, _, handler, context = await self._notification_runtime()
+        (grant,) = core.notifications._grants.values()
+        gate = core.lifecycle.admission
+        with self.assertRaises(InvalidAdmissionLease), gate.commit_guard(grant.lease):
+            self.fail("notification admission must be send-only")
+        for parts in (
+            (ReplyPart("mention_sender"), ReplyPart("text", "hello")),
+            (ReplyPart("quote_command"), ReplyPart("text", "hello")),
+            (ReplyPart("text", "ygls1_"), ReplyPart("text", "a" * 64)),
+            (ReplyPart("file", b"content", "../outside"),),
+        ):
+            with self.assertRaises(ParameterError):
+                await handler.channel.send(CommandReply((parts,)))
+        grant.expires = core._monotonic_clock()
+        with self.assertRaises(AccessDenied):
+            await handler.channel.send(CommandReply(((ReplyPart("text", "late"),),)))
+        self.assertTrue(grant.timer.cancelled())
+        self.assertFalse(core.notifications._grants)
+        context.send_message.assert_not_called()
+
+    async def test_notification_released_on_stop_even_without_module_cleanup(self):
+        core, _, handler, _ = await self._notification_runtime()
+        (grant,) = core.notifications._grants.values()
+        await core.admin_operations.set_enabled(
+            None,
+            "private/mod",
+            False,
+            expected_registry_revision=core.registry.snapshot().revision,
+            authorization=_AdminContext(),
+        )
+        self.assertFalse(core.notifications._grants)
+        self.assertTrue(grant.timer.cancelled())
+        self.assertFalse(handler.channel.active)
+        self.assertNotIn(grant.lease.lease_id, core.lifecycle.admission._leases)
+
+    async def test_notification_queue_preserves_order_and_cancellation(self):
+        from yomihime_game_link_sdk import CommandReply, NotificationStatus, ReplyPart
+
+        pending = asyncio.Event()
+        release = asyncio.Event()
+        events = []
+
+        async def send(session, chain):
+            events.append(chain)
+            if len(events) == 1:
+                pending.set()
+                await release.wait()
+            return True
+
+        _, _, handler, _ = await self._notification_runtime(send=send)
+
+        def submit(text):
+            reply = CommandReply(((ReplyPart("text", text),),))
+            return asyncio.create_task(handler.channel.send(reply))
+
+        first = submit("first")
+        await asyncio.wait_for(pending.wait(), 5)
+        second = submit("removed")
+        last = submit("last")
+        await asyncio.sleep(0)
+        second.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await second
+        release.set()
+        self.assertEqual(
+            await asyncio.gather(first, last), [NotificationStatus.ACCEPTED] * 2
+        )
+        self.assertEqual(events, [("first",), ("last",)])
+
+    async def test_notification_uncertain_and_partial_sends_never_replay(self):
+        from yomihime_game_link_sdk import CommandReply, NotificationStatus, ReplyPart
+
+        _, _, handler, context = await self._notification_runtime()
+        context.send_message.side_effect = [True, False, None, OSError(), False]
+        message = CommandReply(
+            ((ReplyPart("text", "one"),), (ReplyPart("text", "two"),))
+        )
+        for expected in ("unknown", "unknown", "unknown", "rejected"):
+            self.assertIs(
+                await handler.channel.send(message), NotificationStatus(expected)
+            )
+        self.assertEqual(context.send_message.await_count, 5)
+        context.get_platform_inst("adapter").self_id = "changed"
+        self.assertFalse(handler.channel.active)
+
+    async def test_notification_revocation_while_dispatching_stops_later_frames(self):
+        from yomihime_game_link_sdk import CommandReply, NotificationStatus, ReplyPart
+
+        events = []
+
+        async def send(session, chain):
+            events.append(chain)
+            handler.channel.close()
+            return True
+
+        _, _, handler, _ = await self._notification_runtime(send=send)
+        reply = CommandReply(((ReplyPart("text", "one"),), (ReplyPart("text", "two"),)))
+        self.assertIs(await handler.channel.send(reply), NotificationStatus.UNKNOWN)
+        self.assertEqual(events, [("one",)])
 
     async def test_owner_prompts_bind_each_answer_and_preserve_final_delivery(self):
         import re

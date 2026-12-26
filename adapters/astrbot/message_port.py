@@ -320,6 +320,43 @@ class AstrBotMessagePort:
     async def read_input(self, ingress):
         return await read_input(ingress, self._command_current)
 
+    def notification_route(self, ingress):
+        """Resolve an exact proactive adapter at consent time, dropping the event."""
+        from ...yomihime_game_link_sdk import ServiceUnavailable
+        from .notification_route import NotificationRoute
+
+        if (
+            self._command_current is None
+            or self._command_current(ingress) is not True
+            or ingress.adapter_id != ingress.delivery_route
+            or not _valid_session_component(ingress.delivery_route, platform=True)
+            or not _valid_session_component(ingress.conversation_id)
+            or not ingress.bot_self_id
+            or not callable(getattr(self._context, "send_message", None))
+        ):
+            raise ServiceUnavailable()
+        instance, platform = self._platform(
+            getattr(self._context, "get_platform_inst", None), ingress.adapter_id
+        )
+        if (
+            instance is None
+            or platform in _OFFICIAL_QQ_ADAPTERS
+            or platform != ingress.evidence.platform
+        ):
+            raise ServiceUnavailable()
+        route = NotificationRoute(
+            self,
+            instance,
+            platform,
+            ingress.adapter_id,
+            ingress.bot_self_id,
+            ingress.conversation_id,
+            ingress.conversation_kind,
+        )
+        if not route.current():
+            raise ServiceUnavailable()
+        return route
+
     async def prepare_reply(self, ingress, target, reply, *, prompt_index=None):
         return await prepare_reply(
             self, ingress, target, reply, prompt_index=prompt_index

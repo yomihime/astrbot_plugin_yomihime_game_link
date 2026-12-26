@@ -88,6 +88,7 @@ class ContextIssuer:
         self._issued: dict[str, InvocationView] = {}
         self._messages: dict[str, _OwnedMessage] = {}
         self._command_prompts = {}
+        self._notification_requests = {}
         self._command_inputs = {}
         self._message_scope_key = token_bytes(32)
         self._children: dict[str, set[str]] = {}
@@ -695,6 +696,7 @@ class ContextIssuer:
             self._leases.pop(key, None)
             self._messages.pop(key, None)
             self._command_prompts.pop(key, None)
+            self._notification_requests.pop(key, None)
             self._command_inputs.pop(key, None)
             self._job_proofs.pop(key, None)
             proof = self._web_proofs.pop(key, None)

@@ -105,6 +105,8 @@ from .services import ModuleHandlers as ModuleHandlers
 from .services import ModuleInstance as ModuleInstance
 from .services import ModuleRecords as ModuleRecords
 from .services import ModuleServices as ModuleServices
+from .services import NotificationChannel as NotificationChannel
+from .services import NotificationStatus as NotificationStatus
 from .services import PlayerDeviceResult as PlayerDeviceResult
 from .services import PlayerExchangeFieldsResult as PlayerExchangeFieldsResult
 from .services import PlayerExchangeResult as PlayerExchangeResult
@@ -334,6 +336,8 @@ __all__.extend(
         "MessageContext",
         "MessageAttachment",
         "MessageAccess",
+        "NotificationChannel",
+        "NotificationStatus",
         "MessageReference",
         "CommandInput",
     ]

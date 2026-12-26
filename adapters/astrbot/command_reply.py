@@ -79,20 +79,20 @@ def _discard_staged(task):
             temporary.cleanup()
 
 
-def _components(port, ingress, frame, paths):
+def components(port, evidence, frame, paths):
     """WebChat stores each text or image component as an ordered chat entry."""
     for part in frame:
-        if part.kind == "forward" and ingress.evidence.platform == "webchat":
+        if part.kind == "forward" and evidence.platform == "webchat":
             # The sealed forward contains only text and images from this bot.
             # WebChat ignores Nodes. Give it the original components in place,
             # preserving the enclosing send and the boundaries between entries.
             for child in part.data:
-                yield _part(port, ingress, child, paths)
+                yield _part(port, evidence, child, paths)
         else:
-            yield _part(port, ingress, part, paths)
+            yield _part(port, evidence, part, paths)
 
 
-def _part(port, ingress, part, paths):
+def _part(port, evidence, part, paths):
     if part.kind == "text":
         return port._plain_factory(part.data)
     if part.kind == "image":
@@ -101,7 +101,6 @@ def _part(port, ingress, part, paths):
         return port._file_factory(part.name, paths[id(part)])
     if part.kind == "audio":
         return port._audio_factory(base64.b64encode(part.data).decode("ascii"))
-    evidence = ingress.evidence
     if part.kind in ("video", "forward"):
         # Both of these event implementations handle typed Nodes and Video.
         # Other senders (including WebChat) may silently discard either.
@@ -111,9 +110,9 @@ def _part(port, ingress, part, paths):
             return port._video_factory(base64.b64encode(part.data).decode("ascii"))
         if not evidence.bot_self_id:
             raise ValueError("missing sender for forwarded content")
-        entries = tuple(_part(port, ingress, child, paths) for child in part.data)
+        entries = tuple(_part(port, evidence, child, paths) for child in part.data)
         return port._forward_factory(evidence.bot_self_id, entries)
-    if ingress.conversation_kind is not ConversationKind.GROUP:
+    if evidence.conversation_kind is not ConversationKind.GROUP:
         raise ValueError("group references require a group event")
     if part.kind == "mention_sender":
         sender = evidence.sender_id
@@ -159,23 +158,11 @@ async def prepare_reply(port, ingress, target, reply, *, prompt_index=None):
         if port._command_current(ingress) is not True:
             raise ValueError("command reply event expired")
 
-    temporary = None
-    paths = {}
-    if any(
-        p.kind in ("image", "file")
-        for frame in reply.frames
-        for p in reply_parts(frame)
-    ):
-        task = asyncio.create_task(asyncio.to_thread(_stage, reply))
-        try:
-            temporary, paths = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            task.add_done_callback(_discard_staged)
-            raise
+    temporary, paths = await stage_media(reply)
     try:
         current()
         frames = tuple(
-            chain(list(_components(port, ingress, frame, paths)))
+            chain(list(components(port, ingress.evidence, frame, paths)))
             for frame in reply.frames
         )
         if any(frame is None for frame in frames):
@@ -185,6 +172,21 @@ async def prepare_reply(port, ingress, target, reply, *, prompt_index=None):
     except BaseException:
         if temporary is not None:
             temporary.cleanup()
+        raise
+
+
+async def stage_media(reply):
+    if not any(
+        p.kind in ("image", "file")
+        for frame in reply.frames
+        for p in reply_parts(frame)
+    ):
+        return None, {}
+    task = asyncio.create_task(asyncio.to_thread(_stage, reply))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        task.add_done_callback(_discard_staged)
         raise
 
 

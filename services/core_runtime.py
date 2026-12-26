@@ -116,6 +116,7 @@ from .module_services import (
     _freeze_host_config_snapshots,
 )
 from .module_storage import ModuleStorageRouter
+from .notifications import NotificationChannels
 from .output import (
     CommandHeadingProjector,
     LifecycleApprovedSendScheduler,
@@ -574,6 +575,7 @@ class CoreRuntime:
         self.resource_visibility = SQLiteResourceVisibilityProbe(database)
         self._command_ingresses = {}
         self.command_dialogues = CommandDialogues(self)
+        self.notifications = NotificationChannels(self, identity_namespace)
         self._command_message_port = message_port
 
         def bind_scopes(invocation):
@@ -1916,12 +1918,16 @@ class CoreRuntime:
                             self.issuer._command_prompts[view.invocation_id] = (
                                 self.command_dialogues.ask
                             )
+                            self.issuer._notification_requests[view.invocation_id] = (
+                                self.notifications.request
+                            )
                     try:
                         result = await self.gateway.invoke_command(
                             view, target, parameters
                         )
                     finally:
                         self.issuer._command_prompts.pop(view.invocation_id, None)
+                        self.issuer._notification_requests.pop(view.invocation_id, None)
                         self.issuer._command_inputs.pop(view.invocation_id, None)
                         self.command_dialogues.close(view)
                 else:
@@ -2219,6 +2225,7 @@ class CoreRuntime:
             return True
         self._closing = True
         self._accepting = False
+        self.notifications.close()
         if self.output._generated_png is not None:
             self.output._generated_png.close()
         if self.output._collage_png is not None:

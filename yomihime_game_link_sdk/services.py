@@ -422,6 +422,33 @@ class ModuleServices:
     scopes: "InvocationServiceBinder"
 
 
+class NotificationStatus(str, Enum):
+    """Adapter dispatch status. UNKNOWN must never trigger automatic replay."""
+
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
+class NotificationChannel(Protocol):
+    """A revocable channel for one consenting conversation and module run.
+
+    It carries no account, source, storage, member lookup or scheduling rights.
+    Expires on revocation, module exit, adapter replacement or the host time limit.
+    """
+
+    @property
+    def active(self) -> bool: ...
+
+    async def send(self, reply: CommandReply) -> NotificationStatus:
+        """Submit ordered notifications. No command quote or sender mention."""
+        ...
+
+    def close(self) -> None:
+        """Stop admitting notifications on this channel."""
+        ...
+
+
 class MessageAccess(Protocol):
     """Read the current invocation's message without exposing host objects."""
 
@@ -433,6 +460,15 @@ class MessageAccess(Protocol):
         Only available inside a live, verified public or direct owner command.
         Quoted bodies, local paths and arbitrary group membership are excluded.
         A reply to ask() carries its own input in the returned context.
+        """
+        ...
+
+    async def request_notifications(self) -> NotificationChannel | None:
+        """Ask through Core's own consent prompt on this command.
+
+        Requires an owner command in private or a public command by the
+        current group's administrator. Decline or timeout returns None.
+        A module cannot supply an address or answer its own prompt.
         """
         ...
 

@@ -30,6 +30,7 @@ from .ports import (
     DeliveryWorkKind,
     DependencyIdentity,
     ExecutionLease,
+    NotificationLease,
     RunIdentity,
     ScheduledLease,
     SendApproval,
@@ -70,13 +71,20 @@ UtcClock = Callable[[], datetime]
 
 @dataclass(slots=True)
 class _LeaseRecord:
-    lease: AdmissionLease | ScheduledLease | DeliveryLease | JobRunLease
+    lease: (
+        AdmissionLease
+        | ScheduledLease
+        | DeliveryLease
+        | NotificationLease
+        | JobRunLease
+    )
     identity: RunIdentity
     view: InvocationView | None = None
     capability_id: str | None = None
     collector_id: str | None = None
     execution: ExecutionLease | None = None
     dependencies: tuple[DependencyIdentity, ...] = ()
+    revoke: Callable[[], None] | None = None
 
 
 class AdmissionController(AdmissionPort):
@@ -171,6 +179,36 @@ class AdmissionController(AdmissionPort):
         except BaseException:
             self.issuer.detach_lease_for_cleanup(trusted, lease)
             raise
+        return lease
+
+    def admit_notifications(
+        self, root: AdmissionLease, revoke: Callable[[], None]
+    ) -> NotificationLease:
+        """Keep run and capability checks without retaining command authority."""
+        if type(root) is not AdmissionLease or not callable(revoke):
+            raise InvalidAdmissionLease("notification consent requires a command")
+        self.check(root)
+        record = self._require_record(root)
+        view = record.view
+        if (
+            view is None
+            or view.origin is not InvocationOrigin.COMMAND
+            or view.parent_id is not None
+            or view.grant_id is not None
+            or self.issuer.require_adapter(view) is not view
+        ):
+            raise AdmissionError("notification consent requires an active root")
+        lease = NotificationLease(
+            uuid4().hex,
+            root.module_id,
+            root.module_epoch,
+            root.capability_id,
+            root.health_revision,
+            root.dependencies,
+        )
+        self._record(
+            lease, record.identity, capability_id=root.capability_id, revoke=revoke
+        )
         return lease
 
     def admit_job(self, view: InvocationView) -> JobRunLease:
@@ -290,7 +328,9 @@ class AdmissionController(AdmissionPort):
         self._record(lease, identity, collector_id=collector_id)
         return lease
 
-    def check(self, lease: AdmissionLease | ScheduledLease | DeliveryLease) -> None:
+    def check(
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
+    ) -> None:
         """Check an exact issued lease against current run and health state."""
         record = self._require_record(lease)
         snapshot, module = self._registered(lease.module_id)
@@ -307,7 +347,7 @@ class AdmissionController(AdmissionPort):
                     raise InvalidInvocation("invocation lease sidecar changed")
             except InvalidInvocation as exc:
                 raise AdmissionError("invocation is no longer active") from exc
-        if isinstance(lease, AdmissionLease):
+        if isinstance(lease, (AdmissionLease, NotificationLease)):
             descriptor = self._capability(module.manifest, lease.capability_id)
             _, revision = self._available_health(module.module_id, lease.capability_id)
             if revision != lease.health_revision:
@@ -348,13 +388,24 @@ class AdmissionController(AdmissionPort):
         await while either is held. No path here acquires the Registry lock.
         """
         with self._commit_lock:
+            if isinstance(lease, NotificationLease):
+                raise InvalidAdmissionLease("notification consent is send-only")
             self.check(lease)
             yield
 
-    def release(self, lease: AdmissionLease | ScheduledLease | DeliveryLease) -> None:
+    def release(
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
+    ) -> None:
         """Drop one exact lease record; repeated release is harmless."""
         if not isinstance(
-            lease, (AdmissionLease, ScheduledLease, DeliveryLease, JobRunLease)
+            lease,
+            (
+                AdmissionLease,
+                ScheduledLease,
+                DeliveryLease,
+                JobRunLease,
+                NotificationLease,
+            ),
         ):
             raise InvalidAdmissionLease("unrecognized lease")
         with self._commit_lock:
@@ -399,6 +450,11 @@ class AdmissionController(AdmissionPort):
         with self._commit_lock:
             if self._open.get(identity.module_id) is identity:
                 self._open.pop(identity.module_id, None)
+                # These leases outlive a command. Release their host-owned
+                # destinations now, even when a module forgets to close them.
+                for record in tuple(self._leases.values()):
+                    if record.identity is identity and record.revoke is not None:
+                        record.revoke()
 
     @asynccontextmanager
     async def mutation(self, owner: str) -> AsyncIterator[None]:
@@ -424,7 +480,7 @@ class AdmissionController(AdmissionPort):
 
     async def approve_and_schedule_send(
         self,
-        lease: AdmissionLease | DeliveryLease,
+        lease: AdmissionLease | DeliveryLease | NotificationLease,
         *,
         name: str,
         final_check: Callable[[], Awaitable[SendApproval | None]],
@@ -593,13 +649,14 @@ class AdmissionController(AdmissionPort):
 
     def _record(
         self,
-        lease: AdmissionLease | ScheduledLease | DeliveryLease,
+        lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease,
         identity: RunIdentity,
         *,
         view: InvocationView | None = None,
         capability_id: str | None = None,
         collector_id: str | None = None,
         execution: ExecutionLease | None = None,
+        revoke: Callable[[], None] | None = None,
     ) -> None:
         validate_contract(view)
         if lease.lease_id in self._leases:
@@ -613,13 +670,21 @@ class AdmissionController(AdmissionPort):
             collector_id=collector_id,
             execution=execution,
             dependencies=dependencies,
+            revoke=revoke,
         )
 
     def _require_record(
-        self, lease: AdmissionLease | ScheduledLease | DeliveryLease
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
     ) -> _LeaseRecord:
         if not isinstance(
-            lease, (AdmissionLease, ScheduledLease, DeliveryLease, JobRunLease)
+            lease,
+            (
+                AdmissionLease,
+                ScheduledLease,
+                DeliveryLease,
+                JobRunLease,
+                NotificationLease,
+            ),
         ):
             raise InvalidAdmissionLease("unrecognized lease")
         record = self._leases.get(lease.lease_id)

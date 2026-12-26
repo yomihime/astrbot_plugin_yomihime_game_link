@@ -286,6 +286,28 @@ class AdmissionLease:
 
 
 @dataclass(frozen=True, slots=True)
+class NotificationLease:
+    """A send-only lease derived from an admitted, consenting chat command."""
+
+    lease_id: str
+    module_id: str
+    module_epoch: int
+    capability_id: str
+    health_revision: int
+    dependencies: tuple[DependencyIdentity, ...]
+
+    def __post_init__(self) -> None:
+        _lease_text(self.lease_id, "lease_id")
+        validate_module_id(self.module_id)
+        _positive_int(self.module_epoch, "module_epoch")
+        _lease_text(self.capability_id, "capability_id")
+        _non_negative_int(self.health_revision, "health_revision")
+        object.__setattr__(
+            self, "dependencies", _lease_dependencies(self.dependencies, "dependencies")
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduledLease:
     """Lease derived from a persisted scheduler execution claim."""
 
@@ -458,6 +480,10 @@ class AdmissionPort(Protocol):
 
     def admit(self, view: InvocationView, capability_id: str) -> AdmissionLease: ...
 
+    def admit_notifications(
+        self, root: AdmissionLease, revoke: Callable[[], None]
+    ) -> NotificationLease: ...
+
     def admit_schedule(
         self, execution: ExecutionLease, collector_id: str
     ) -> ScheduledLease: ...
@@ -473,7 +499,9 @@ class AdmissionPort(Protocol):
         members: tuple[DeliveryMemberIdentity, ...],
     ) -> DeliveryLease: ...
 
-    def check(self, lease: AdmissionLease | ScheduledLease | DeliveryLease) -> None: ...
+    def check(
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
+    ) -> None: ...
 
     def commit_guard(
         self, lease: AdmissionLease | ScheduledLease | DeliveryLease
@@ -482,7 +510,7 @@ class AdmissionPort(Protocol):
         ...
 
     def release(
-        self, lease: AdmissionLease | ScheduledLease | DeliveryLease
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
     ) -> None: ...
 
     def activate(self, identity: RunIdentity, health: HealthReport) -> None: ...
@@ -493,7 +521,7 @@ class AdmissionPort(Protocol):
 
     async def approve_and_schedule_send(
         self,
-        lease: AdmissionLease | DeliveryLease,
+        lease: AdmissionLease | DeliveryLease | NotificationLease,
         *,
         name: str,
         final_check: Callable[[], Awaitable[SendApproval | None]],

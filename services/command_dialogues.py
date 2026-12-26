@@ -187,7 +187,7 @@ class CommandDialogues:
         if active is not None or index >= 8:
             raise AccessDenied()
         code = secrets.token_hex(8)
-        if code in self.pending:
+        if code in self.pending or self.runtime.notifications.reserved(code):
             raise ServiceUnavailable()
         pending = _Turn(
             view, asyncio.get_running_loop().create_future(), asyncio.current_task()
@@ -244,6 +244,8 @@ class CommandDialogues:
         ):
             return False
         pending = self.pending.get(match[1])
+        if pending is None and answer.strip() == "取消":
+            return await self.runtime.notifications.revoke(match[1], ingress)
         if pending is None or pending.future.done():
             return False
         view = pending.invocation

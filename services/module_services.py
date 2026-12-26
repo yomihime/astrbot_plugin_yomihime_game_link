@@ -1593,6 +1593,26 @@ class _BoundMessage:
         return result
 
     @public_boundary("proof")
+    async def request_notifications(self):
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = self.__issuer._notification_requests.get(key)
+        if callback is None:
+            raise AccessDenied()
+        channel = await callback(self.__view)
+        try:
+            await self.__check()
+            self.__check_sync()
+            if self.__issuer._notification_requests.get(key) is not callback:
+                raise AccessDenied()
+            return channel
+        except BaseException:
+            if channel is not None:
+                channel.close()
+            raise
+
+    @public_boundary("proof")
     async def ask(
         self, prompt: str | CommandReply, *, timeout: float = 60
     ) -> MessageContext | None:
