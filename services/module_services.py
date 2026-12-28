@@ -1233,6 +1233,26 @@ class _BoundResources:
         return result
 
 
+def _player_read_scope(context: InvocationView):
+    """Receipts belong to one private route in one installed module generation."""
+    return (
+        context.module_id,
+        context.module_epoch,
+        context.registry_revision,
+        context.capability_id,
+        context.origin,
+        context.parent_id,
+        context.conversation_kind,
+        context.conversation_id,
+        context.actor_id,
+        context.adapter_id,
+        context.bot_self_id,
+        context.delivery_route,
+        context.grant_id,
+        context.grant_revision,
+    )
+
+
 class _BoundHttp:
     __slots__ = (
         "__http",
@@ -1240,6 +1260,8 @@ class _BoundHttp:
         "__check",
         "__read_only",
         "__player",
+        "__player_reads",
+        "__player_invocation",
         "__references",
     )
 
@@ -1251,9 +1273,17 @@ class _BoundHttp:
         read_only: bool = False,
         player=None,
         references=None,
+        player_reads=None,
+        player_invocation=None,
     ) -> None:
         object.__setattr__(self, "_BoundHttp__http", http)
         object.__setattr__(self, "_BoundHttp__player", player)
+        object.__setattr__(
+            self,
+            "_BoundHttp__player_reads",
+            {} if player_reads is None else player_reads,
+        )
+        object.__setattr__(self, "_BoundHttp__player_invocation", player_invocation)
         object.__setattr__(self, "_BoundHttp__references", references)
         object.__setattr__(self, "_BoundHttp__read_only", read_only)
         object.__setattr__(self, "_BoundHttp__check_sync", check_sync)
@@ -1395,9 +1425,68 @@ class _BoundHttp:
                 expected.form_choice,
                 expected.application_sha256,
             )
-        return await self.__fetch(
-            request, player=lambda policy, req: self.__player(policy, req, expected)
-        )
+        reads = self.__player_reads
+        reads.pop(id(request), None)
+        captured = []
+
+        def acquire(policy, checked):
+            def capture(revalidate):
+                key = checked.source_id, checked.path, checked.query, expected
+                scope = _player_read_scope(self.__player_invocation)
+                captured.append((request, scope, key, revalidate))
+
+            return self.__player(policy, checked, expected, capture)
+
+        response = await self.__fetch(request, player=acquire)
+        if (
+            captured
+            and response.status_code == 200
+            and not any(
+                name.lower() == "cache-control"
+                and any(
+                    part.strip().split("=", 1)[0].strip().lower()
+                    in {"no-store", "no-cache", "must-revalidate", "max-age"}
+                    for part in value.split(",")
+                )
+                for name, value in response.headers.items()
+            )
+        ):
+            # The caller keeps its own result. Retain neither a response body
+            # nor wire credentials. Failed reads cannot authorize later reuse.
+            if len(reads) >= 16:
+                del reads[next(iter(reads))]
+            reads[id(request)] = captured[0]
+        return response
+
+    @public_boundary("service")
+    async def can_reuse_player_read(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation
+    ) -> bool:
+        parameters(_canonical_input, request, HttpRequest)
+        parameters(_canonical_input, expected, PlayerReadExpectation)
+        try:
+            await self.__check()
+            receipt = self.__player_reads.get(id(request))
+            if receipt is None:
+                return False
+            original, scope, key, revalidate = receipt
+            context = self.__player_invocation
+            if (
+                self.__player is None
+                or context is None
+                or original is not request
+                or scope != _player_read_scope(context)
+                or request.method != "GET"
+                or request.body is not None
+                or request.headers
+                or key != (request.source_id, request.path, request.query, expected)
+            ):
+                return False
+            reusable = await revalidate(context)
+            self.__check_sync()
+            return reusable and receipt is self.__player_reads.get(id(request))
+        except (InvocationBindingError, AccessDenied):
+            raise SourceHttpError("request_rejected") from None
 
     async def __fetch(self, request, player):
         parameters(_canonical_input, request, HttpRequest)
@@ -1666,6 +1755,7 @@ class InvocationServiceBinder:
         "_owner_authority",
         "_caller_issuer",
         "_http",
+        "_player_reads",
         "_clock",
         "_utc_clock",
         "_diagnostic_policy",
@@ -1715,6 +1805,7 @@ class InvocationServiceBinder:
         self._owner_authority = owner_authority
         self._caller_issuer = caller_issuer
         self._http = http
+        self._player_reads = {}
         self._clock = clock
         self._utc_clock = utc_clock or (lambda: datetime.now(UTC))
 
@@ -2075,7 +2166,9 @@ class InvocationServiceBinder:
                 references=resolve_reference
                 if is_owner and owner_capability.effect is CapabilityEffect.WRITE
                 else None,
-                player=lambda policy, request, expected: policy.acquire(
+                player_invocation=invocation,
+                player_reads=self._player_reads,
+                player=lambda policy, request, expected, capture: policy.acquire(
                     invocation,
                     request,
                     self._authorization,
@@ -2085,6 +2178,7 @@ class InvocationServiceBinder:
                     finish_request=self._issuer.finish_player_request,
                     check_invocation=check,
                     expected=expected,
+                    capture_read=capture,
                 ),
             ),
             resources=_BoundResources(

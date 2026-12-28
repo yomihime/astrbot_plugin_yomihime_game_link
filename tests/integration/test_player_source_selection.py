@@ -50,7 +50,7 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
                 "        del services",
                 "        global SERVICES\n        SERVICES=services",
             )
-            text += "\nfrom yomihime_game_link_sdk import HttpRequest, PlayerReadExpectation\nOBS=[]\nREFS={}\n"
+            text += "\nfrom yomihime_game_link_sdk import HttpRequest, PlayerReadExpectation\nOBS=[]\nREFS={}\nREADS=[]\n"
             return text.replace(
                 "        del context, parameters",
                 """
@@ -76,8 +76,24 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
             else:
                 scope=await SERVICES.scopes.bind(context)
                 expected=PlayerReadExpectation('91',DIGESTS[parameters.get('code',source)])
-                response=await scope.http.fetch_player(HttpRequest(source,'/profile'),expected=expected)
-                value=response.status_code
+                request=HttpRequest(source,'/profile')
+                if action=='previous':
+                    value=await scope.http.can_reuse_player_read(READS[-1],expected=expected)
+                else:
+                    response=await scope.http.fetch_player(request,expected=expected)
+                    value=response.status_code
+                    if action=='reuse':
+                        READS.append(request)
+                        verify=scope.http.can_reuse_player_read
+                        wrong=PlayerReadExpectation('91',DIGESTS['west'])
+                        value=(await verify(request,expected=expected),
+                               await verify(request,expected=wrong),
+                               await verify(HttpRequest(source,'/profile'),expected=expected),
+                               await verify(request,expected=expected))
+                    elif action=='revoke_after_read':
+                        ref=await SERVICES.accounts.status(context,**args)
+                        await SERVICES.accounts.revoke(context,ref)
+                        value=await scope.http.can_reuse_player_read(request,expected=expected)
         except Exception as exc:
             value='denied:'+type(exc).__name__
         OBS.append(value)
@@ -114,6 +130,54 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result.startswith("denied:"), str(type(result)))
 
         return peers, credentials, send, denied
+
+    async def test_reuse_requires_a_current_receipt_for_the_same_owner(self):
+        peers, credentials, send, denied = await self.open_sources()
+        east, west = peers
+        sid = await send("first", "begin", path="east")
+        code = east.confirm(sid, "91", credentials["east"])
+        ref = await send("first", "confirm", sid=sid, code=code, path="east")
+        self.assertNotIsInstance(ref, str)
+        self.assertEqual(
+            await send("first", "reuse", path="east"), (True, False, False, True)
+        )
+        self.assertIs(await send("first", "previous", path="east"), True)
+        self.assertIs(await send("second", "previous", path="east"), False)
+        self.assertEqual([x[0] for x in east.receipts], ["material", "resource"])
+        self.assertFalse(west.receipts)
+        with patch("ygl_test_subject.services.player_source.time") as clock:
+            clock.time.return_value = float("inf")
+            self.assertEqual(await send("first", "reuse", path="east"), (False,) * 4)
+        denied(await send("first", "revoke_after_read", path="east"))
+        self.assertIsNone(await send("first", "status", path="east"))
+        denied(await send("first", "previous", path="east"))
+        sid = await send("first", "begin", path="east")
+        code = east.confirm(sid, "91", credentials["east"])
+        fresh = await send("first", "confirm", sid=sid, code=code, path="east")
+        self.assertNotIsInstance(fresh, str)
+        self.assertIs(await send("first", "previous", path="east"), False)
+        self.assertEqual(await send("first", "fetch", path="east"), 200)
+        self.assertEqual([x[0] for x in east.receipts], ["material", "resource"] * 4)
+
+    async def test_no_store_response_never_confers_read_reuse(self):
+        from tests.fixtures.player_delivery import PlayerPeer
+
+        original = PlayerPeer.resource
+
+        async def no_store(peer, request):
+            response = await original(peer, request)
+            response.headers["Cache-Control"] = "private, No-Store"
+            return response
+
+        with patch.object(PlayerPeer, "resource", no_store):
+            peers, credentials, send, _ = await self.open_sources()
+            east, _ = peers
+            sid = await send("first", "begin", path="east")
+            code = east.confirm(sid, "91", credentials["east"])
+            ref = await send("first", "confirm", sid=sid, code=code, path="east")
+            self.assertNotIsInstance(ref, str)
+            self.assertEqual(await send("first", "reuse", path="east"), (False,) * 4)
+            self.assertEqual([x[0] for x in east.receipts], ["material", "resource"])
 
     async def test_two_issuers_same_subject_reopen_and_revoke(self):
         peers, credentials, send, denied = await self.open_sources()
@@ -268,7 +332,7 @@ class SourceSelection(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "ygl_test_subject.infrastructure.sqlite.repositories_auth.datetime",
+                "ygl_test_subject.infrastructure.sqlite.auth.datetime",
                 Later,
             ),
             patch(

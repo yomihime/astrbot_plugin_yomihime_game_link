@@ -1,7 +1,9 @@
 """Host-approved reads of fixed resources for the current player."""
 
+import hashlib
 import json
 import re
+import time
 from dataclasses import dataclass, replace
 
 from ..core.contracts.validation_boundary import validate_contract
@@ -454,6 +456,7 @@ class PlayerReadPolicy:
         finish_request=None,
         check_invocation=None,
         expected=None,
+        capture_read=None,
     ):
         if getattr(self.delivery, "role_exchange", None):
             raise SourceHttpError("request_rejected")
@@ -507,7 +510,7 @@ class PlayerReadPolicy:
         elif request.query:
             raise SourceHttpError("request_rejected")
 
-        async def current():
+        async def current(invocation):
             room = await repositories.conversations.current(
                 invocation.adapter_id, invocation.conversation_id
             )
@@ -531,7 +534,7 @@ class PlayerReadPolicy:
                 raise SourceHttpError("credentials_unavailable")
             return grant
 
-        grant = await current()
+        grant = await current(invocation)
         if (
             type(self.delivery) is PlayerAccountForm
             and type(expected) is PlayerReadExpectation
@@ -541,12 +544,17 @@ class PlayerReadPolicy:
             # verified login; the module only compares its input credential bundle.
             expected = replace(expected, account_id=grant.account_id)
         ref = grant.secret_ref
-        material = await repositories.secret_store.read(
-            ref,
-            owner=SecretOwner(
-                grant.principal_id, self.module_id, self.field, ref.operation_id
-            ),
-        )
+
+        async def read_ticket(grant):
+            ref = grant.secret_ref
+            return await repositories.secret_store.read(
+                ref,
+                owner=SecretOwner(
+                    grant.principal_id, self.module_id, self.field, ref.operation_id
+                ),
+            )
+
+        material = await read_ticket(grant)
         if (
             getattr(self.delivery, "exchange_profile", None) is not None
             or getattr(self.delivery, "exchange_fields", None) is not None
@@ -569,7 +577,7 @@ class PlayerReadPolicy:
             raise SourceHttpError("credentials_unavailable")
         token = material.decode("ascii")
 
-        def verified_query():
+        def verified_query(grant, token):
             if self.delivery:
                 pairs = (
                     authorization.player_query_for_grant(
@@ -592,7 +600,7 @@ class PlayerReadPolicy:
                 raise SourceHttpError("credentials_unavailable") from None
 
         try:
-            query = verified_query()
+            query = verified_query(grant, token)
         except AuthorizationError:
             raise SourceHttpError("credentials_unavailable") from None
 
@@ -623,7 +631,10 @@ class PlayerReadPolicy:
         async def grant_check():
             if protected:
                 await check_invocation()
-            if await current() != grant or verified_query() != query:
+            if (
+                await current(invocation) != grant
+                or verified_query(grant, token) != query
+            ):
                 raise SourceHttpError("credentials_unavailable")
 
         if self.delivery:
@@ -634,6 +645,44 @@ class PlayerReadPolicy:
             lease = CredentialLease(
                 f"Bearer {token}", grant.revision, ref.token, redactions=(token,)
             )
+
+        if (
+            capture_read is not None
+            and type(self.delivery) is PlayerDelivery
+            and request.method == "GET"
+            and not role_json
+            and expected is not None
+        ):
+            # Remember only the identity of the completed read. Never retain a
+            # bearer, the one-shot headers, or the transport's lease in a module.
+            identity = grant.grant_id, grant.revision, ref.operation_id
+            fingerprint = hashlib.sha256(material).digest()
+
+            async def revalidate(context):
+                live = await current(context)
+                if (
+                    live.grant_id,
+                    live.revision,
+                    live.secret_ref.operation_id,
+                ) != identity:
+                    # The caller has a valid but different grant. Only a new
+                    # checked GET may supply data for this generation.
+                    return False
+                ticket = await read_ticket(live)
+                if (
+                    type(ticket) is not bytes
+                    or hashlib.sha256(ticket).digest() != fingerprint
+                    or await current(context) != live
+                ):
+                    raise SourceHttpError("credentials_unavailable")
+                try:
+                    if verified_query(live, ticket.decode("ascii")) != query:
+                        raise SourceHttpError("credentials_unavailable")
+                except AuthorizationError:
+                    raise SourceHttpError("credentials_unavailable") from None
+                return time.time() < expiry
+
+            capture_read(revalidate)
 
         if protected:
             session_value = dict(lease.headers).get("b-at")

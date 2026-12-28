@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CLIS = ("scripts/configure_source_credentials.py", "scripts/admin_credentials.py")
 REVIEWED_RELEASE = "0.1.0a25.dev62"
 REVIEWED_WHEEL_SHA256 = (
-    "de2120807d687efe5d3b8e452cdc37fdb0b48e96b749c826d4dbefbda69cb633"
+    "4d2e2684556c6e565155ed0c48b217755a3efe8b043b8f0b0bc343033a40a643"
 )
 
 

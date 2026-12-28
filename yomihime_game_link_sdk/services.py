@@ -334,6 +334,18 @@ class SourceHttp(Protocol):
         self, request: HttpRequest, *, expected: PlayerReadExpectation | None = None
     ) -> HttpResponse: ...
 
+    async def can_reuse_player_read(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation
+    ) -> bool:
+        """Recheck a completed fixed GET without issuing a network request.
+
+        Pass the original request instance and its expectation. Only the same
+        private caller, route, capability and installed generation may reuse a
+        result. Missing or expired receipts are cache misses. Revocation is an
+        error. No response or wire credentials are retained by this check.
+        """
+        ...
+
     async def budget(self, source_id: str) -> HttpBudgetStatus:
         """Shared local rolling-hour wire-attempt budget, excluding cache hits."""
         ...

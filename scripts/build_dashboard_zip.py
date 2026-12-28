@@ -29,7 +29,7 @@ def _asset_path(key: str) -> str:
 
 ARCHIVE = ROOT / "dist" / "astrbot_plugin_yomihime_game_link-local.zip"
 EXPECTED_WHEEL_SHA256 = (
-    "de2120807d687efe5d3b8e452cdc37fdb0b48e96b749c826d4dbefbda69cb633"
+    "4d2e2684556c6e565155ed0c48b217755a3efe8b043b8f0b0bc343033a40a643"
 )
 EXPECTED_WHEEL_ENTRIES = {
     "yomihime_game_link_sdk/jobs.py",
