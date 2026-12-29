@@ -38,6 +38,7 @@ from ..infrastructure.http import SourceHttpError, SourceHttpService
 from ..infrastructure.sqlite.repositories import SQLiteRepositories
 from ..infrastructure.sync_diagnostics import measure_stage, record_cache_batch_results
 from ..yomihime_game_link_sdk.contexts import (
+    CommandInput,
     InvocationOrigin,
     InvocationView,
     MessageContext,
@@ -55,6 +56,7 @@ from ..yomihime_game_link_sdk.errors import (
 )
 from ..yomihime_game_link_sdk.results import (
     CapabilityResult,
+    CommandReply,
     ErrorCode,
     ErrorDetail,
     ResultStatus,
@@ -69,6 +71,8 @@ from ..yomihime_game_link_sdk.services import (
     HttpResponse,
     InvocationServices,
     ModuleServices,
+    NotificationStatus,
+    PlayerReadExpectation,
     ResolvedIdentity,
     ResourceCacheClass,
     ResourceCacheStats,
@@ -108,6 +112,7 @@ from .identity import IdentityResolverService, InvocationPrincipalResolver
 from .jobs import InvocationJobs
 from .managed_resources import ResourceCapacityError
 from .module_storage import ModuleStorageRouter
+from .player_source import PlayerReadPolicy
 from .records import ModuleRecordsService, _collection_name
 from .resources import ResourceAccessService, _asset_id
 from .source_credentials import (
@@ -466,13 +471,20 @@ class _AccountOperations(AccountOperations):
         self._bindings = bindings
         self._authorization = authorization
 
-    async def status(self, invocation: InvocationView) -> GrantReference | None:
+    async def status(
+        self, invocation: InvocationView, *, source_id=None
+    ) -> GrantReference | None:
         validate_contract(invocation)
-        return await self._authorization.status(invocation)
+        return await self._authorization.status(invocation, source_id=source_id)
 
-    async def begin_login(self, invocation: InvocationView) -> str:
+    async def begin_login(self, invocation: InvocationView, *, source_id=None) -> str:
         validate_contract(invocation)
-        return await self._authorization.begin_login(invocation)
+        return await self._authorization.begin_login(invocation, source_id=source_id)
+
+    async def confirm_player_login(self, invocation, session_id, confirmation):
+        return await self._authorization.confirm_player_login(
+            invocation, session_id, confirmation
+        )
 
     async def bind(
         self, invocation: InvocationView, identity: ResolvedIdentity
@@ -547,13 +559,19 @@ class _BoundAccountOperations(AccountOperations):
         _account_output(name, result)
         return result
 
-    async def status(self, invocation: InvocationView):
+    async def status(self, invocation: InvocationView, *, source_id=None):
         proof(validate_contract, invocation)
-        return await self._call("status", invocation)
+        return await self._call("status", invocation, source_id=source_id)
 
-    async def begin_login(self, invocation: InvocationView):
+    async def begin_login(self, invocation: InvocationView, *, source_id=None):
         proof(validate_contract, invocation)
-        return await self._call("begin_login", invocation)
+        return await self._call("begin_login", invocation, source_id=source_id)
+
+    @public_boundary("service")
+    async def confirm_player_login(self, invocation, session_id, confirmation):
+        return await self._call(
+            "confirm_player_login", invocation, session_id, confirmation
+        )
 
     @public_boundary("service")
     async def bind(self, invocation: InvocationView, identity: ResolvedIdentity):
@@ -593,7 +611,12 @@ def _canonical_input(value, expected):
 
 
 def _account_output(name, result):
-    expected = {"status": GrantReference, "bind": BindingView, "bindings": BindingView}
+    expected = {
+        "confirm_player_login": GrantReference,
+        "status": GrantReference,
+        "bind": BindingView,
+        "bindings": BindingView,
+    }
     if name == "begin_login":
         if type(result) is not str or not result.strip():
             raise ValueError("login response is invalid")
@@ -1210,8 +1233,37 @@ class _BoundResources:
         return result
 
 
+def _player_read_scope(context: InvocationView):
+    """Receipts belong to one private route in one installed module generation."""
+    return (
+        context.module_id,
+        context.module_epoch,
+        context.registry_revision,
+        context.capability_id,
+        context.origin,
+        context.parent_id,
+        context.conversation_kind,
+        context.conversation_id,
+        context.actor_id,
+        context.adapter_id,
+        context.bot_self_id,
+        context.delivery_route,
+        context.grant_id,
+        context.grant_revision,
+    )
+
+
 class _BoundHttp:
-    __slots__ = ("__http", "__check_sync", "__check", "__read_only")
+    __slots__ = (
+        "__http",
+        "__check_sync",
+        "__check",
+        "__read_only",
+        "__player",
+        "__player_reads",
+        "__player_invocation",
+        "__references",
+    )
 
     def __init__(
         self,
@@ -1219,14 +1271,224 @@ class _BoundHttp:
         check_sync: Callable[[], None],
         check: Callable[[], Awaitable[None]],
         read_only: bool = False,
+        player=None,
+        references=None,
+        player_reads=None,
+        player_invocation=None,
     ) -> None:
         object.__setattr__(self, "_BoundHttp__http", http)
+        object.__setattr__(self, "_BoundHttp__player", player)
+        object.__setattr__(
+            self,
+            "_BoundHttp__player_reads",
+            {} if player_reads is None else player_reads,
+        )
+        object.__setattr__(self, "_BoundHttp__player_invocation", player_invocation)
+        object.__setattr__(self, "_BoundHttp__references", references)
         object.__setattr__(self, "_BoundHttp__read_only", read_only)
         object.__setattr__(self, "_BoundHttp__check_sync", check_sync)
         object.__setattr__(self, "_BoundHttp__check", check)
 
     @public_boundary("service")
     async def fetch(self, request: HttpRequest) -> HttpResponse:
+        return await self.__fetch(request, player=None)
+
+    @public_boundary("service")
+    async def resolve_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> str:
+        if self.__references is None:
+            raise SourceHttpError("request_rejected")
+        await self.__check()
+        try:
+            result = await self.__references(
+                source_id,
+                account_id=account_id,
+                kind=kind,
+                input_sha256=input_sha256,
+                exchange=False,
+            )
+        except PermissionError:
+            raise SourceHttpError("credentials_unavailable") from None
+        self.__check_sync()
+        return result
+
+    @public_boundary("service")
+    async def exchange_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ):
+        return await self.__exchange(
+            source_id, account_id, kind, input_sha256, fields=False
+        )
+
+    @public_boundary("service")
+    async def exchange_player_device(
+        self, source_id: str, *, account_id: str, stage: str, input_sha256: str
+    ):
+        if type(stage) is not str or stage not in (
+            "register",
+            "login",
+            "save",
+            "initialize",
+        ):
+            raise SourceHttpError("request_rejected")
+        return await self.__exchange(
+            source_id,
+            account_id,
+            "device_" + stage,
+            input_sha256,
+            fields=False,
+            device=True,
+        )
+
+    @public_boundary("service")
+    async def exchange_player_fields(
+        self,
+        source_id: str,
+        *,
+        account_id: str,
+        kind: str,
+        input_sha256: str,
+        profile_id: str | None = None,
+    ):
+        return await self.__exchange(
+            source_id,
+            account_id,
+            kind,
+            input_sha256,
+            fields=True,
+            profile_id=profile_id,
+        )
+
+    async def __exchange(
+        self,
+        source_id,
+        account_id,
+        kind,
+        input_sha256,
+        *,
+        fields,
+        device=False,
+        profile_id=None,
+    ):
+        if self.__references is None:
+            raise SourceHttpError("request_rejected")
+        await self.__check()
+        try:
+            result = await self.__references(
+                source_id,
+                account_id=account_id,
+                kind=kind,
+                input_sha256=input_sha256,
+                exchange=True,
+                fields=fields,
+                device=device,
+                **({"profile_id": profile_id} if profile_id is not None else {}),
+            )
+        except PermissionError:
+            raise SourceHttpError("credentials_unavailable") from None
+        self.__check_sync()
+        from ..yomihime_game_link_sdk.services import (
+            PlayerDeviceResult,
+            PlayerExchangeFieldsResult,
+            PlayerExchangeResult,
+        )
+
+        _canonical_input(
+            result,
+            PlayerDeviceResult
+            if device
+            else PlayerExchangeFieldsResult
+            if fields
+            else PlayerExchangeResult,
+        )
+        return result
+
+    @public_boundary("service")
+    async def fetch_player(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation | None = None
+    ) -> HttpResponse:
+        if self.__player is None or (
+            expected is not None and type(expected) is not PlayerReadExpectation
+        ):
+            raise SourceHttpError("request_rejected")
+        if expected is not None:
+            try:
+                validate_contract(expected)
+            except (TypeError, ValueError):
+                raise SourceHttpError("request_rejected") from None
+            expected = PlayerReadExpectation(
+                expected.account_id,
+                expected.credential_sha256,
+                expected.role_id,
+                expected.region,
+                expected.form_choice,
+                expected.application_sha256,
+            )
+        reads = self.__player_reads
+        reads.pop(id(request), None)
+        captured = []
+
+        def acquire(policy, checked):
+            def capture(revalidate):
+                key = checked.source_id, checked.path, checked.query, expected
+                scope = _player_read_scope(self.__player_invocation)
+                captured.append((request, scope, key, revalidate))
+
+            return self.__player(policy, checked, expected, capture)
+
+        response = await self.__fetch(request, player=acquire)
+        if (
+            captured
+            and response.status_code == 200
+            and not any(
+                name.lower() == "cache-control"
+                and any(
+                    part.strip().split("=", 1)[0].strip().lower()
+                    in {"no-store", "no-cache", "must-revalidate", "max-age"}
+                    for part in value.split(",")
+                )
+                for name, value in response.headers.items()
+            )
+        ):
+            # The caller keeps its own result. Retain neither a response body
+            # nor wire credentials. Failed reads cannot authorize later reuse.
+            if len(reads) >= 16:
+                del reads[next(iter(reads))]
+            reads[id(request)] = captured[0]
+        return response
+
+    @public_boundary("service")
+    async def can_reuse_player_read(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation
+    ) -> bool:
+        parameters(_canonical_input, request, HttpRequest)
+        parameters(_canonical_input, expected, PlayerReadExpectation)
+        try:
+            await self.__check()
+            receipt = self.__player_reads.get(id(request))
+            if receipt is None:
+                return False
+            original, scope, key, revalidate = receipt
+            context = self.__player_invocation
+            if (
+                self.__player is None
+                or context is None
+                or original is not request
+                or scope != _player_read_scope(context)
+                or request.method != "GET"
+                or request.body is not None
+                or request.headers
+                or key != (request.source_id, request.path, request.query, expected)
+            ):
+                return False
+            reusable = await revalidate(context)
+            self.__check_sync()
+            return reusable and receipt is self.__player_reads.get(id(request))
+        except (InvocationBindingError, AccessDenied):
+            raise SourceHttpError("request_rejected") from None
+
+    async def __fetch(self, request, player):
         parameters(_canonical_input, request, HttpRequest)
         if self.__read_only and (request.method != "GET" or request.body is not None):
             raise SourceHttpError("request_rejected")
@@ -1241,9 +1503,16 @@ class _BoundHttp:
             except (InvocationBindingError, AccessDenied):
                 raise SourceHttpError("request_rejected") from None
 
-        response = await self.__http.fetch(request, _check_authority=check_authority)
+        response = await self.__http.fetch(
+            request, _check_authority=check_authority, _player=player
+        )
         try:
-            await self.__check()
+            if player is None:
+                await self.__check()
+            else:
+                # SourceHttpService just revalidated both the live invocation
+                # and the player ticket/material. Do not yield again here.
+                self.__check_sync()
         except (InvocationBindingError, AccessDenied):
             raise SourceHttpError("request_rejected") from None
         _canonical_input(response, HttpResponse)
@@ -1398,6 +1667,65 @@ class _BoundMessage:
         self.__issuer._require_message_current(self.__view)
         return result
 
+    @public_boundary("proof")
+    async def command_input(self) -> CommandInput:
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = self.__issuer._command_inputs.get(key)
+        if callback is None:
+            raise AccessDenied()
+        result = await callback(self.__view)
+        await self.__check()
+        self.__check_sync()
+        if self.__issuer._command_inputs.get(key) is not callback:
+            raise AccessDenied()
+        return result
+
+    @public_boundary("proof")
+    async def request_notifications(self):
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = self.__issuer._notification_requests.get(key)
+        if callback is None:
+            raise AccessDenied()
+        channel = await callback(self.__view)
+        try:
+            await self.__check()
+            self.__check_sync()
+            if self.__issuer._notification_requests.get(key) is not callback:
+                raise AccessDenied()
+            return channel
+        except BaseException:
+            if channel is not None:
+                channel.close()
+            raise
+
+    async def __turn(self, callbacks, *args):
+        self.__check_sync()
+        await self.__check()
+        key = self.__view.invocation_id
+        callback = callbacks.get(key)
+        if callback is None:
+            raise AccessDenied()
+        result = await callback(self.__view, *args)
+        await self.__check()
+        self.__check_sync()
+        if callbacks.get(key) is not callback:
+            raise AccessDenied()
+        return result
+
+    @public_boundary("proof")
+    async def send_reply(self, reply: CommandReply) -> NotificationStatus:
+        return await self.__turn(self.__issuer._command_replies, reply)
+
+    @public_boundary("proof")
+    async def ask(
+        self, prompt: str | CommandReply, *, timeout: float = 60
+    ) -> MessageContext | None:
+        return await self.__turn(self.__issuer._command_prompts, prompt, timeout)
+
 
 @dataclass(frozen=True, slots=True)
 class _InvocationServices(InvocationServices):
@@ -1427,6 +1755,7 @@ class InvocationServiceBinder:
         "_owner_authority",
         "_caller_issuer",
         "_http",
+        "_player_reads",
         "_clock",
         "_utc_clock",
         "_diagnostic_policy",
@@ -1476,6 +1805,7 @@ class InvocationServiceBinder:
         self._owner_authority = owner_authority
         self._caller_issuer = caller_issuer
         self._http = http
+        self._player_reads = {}
         self._clock = clock
         self._utc_clock = utc_clock or (lambda: datetime.now(UTC))
 
@@ -1786,6 +2116,21 @@ class InvocationServiceBinder:
             if is_job
             else self._lifecycle.scope(module.module_id)
         )
+
+        async def resolve_reference(source_id, *, exchange, **fields):
+            if (
+                type(source_id) is not str
+                or source_id not in owner_capability.required_sources
+            ):
+                raise SourceHttpError("request_rejected")
+            if exchange:
+                return await self._authorization.exchange_player_reference(
+                    invocation, source_id, **fields
+                )
+            return await self._authorization.resolve_player_reference(
+                invocation, source_id, **fields
+            )
+
         bound = _InvocationServices(
             invocation=invocation,
             message=_BoundMessage(self._issuer, invocation, check_sync, check),
@@ -1813,7 +2158,29 @@ class InvocationServiceBinder:
                 and owner_capability.privacy_floor is PrivacyFloor.PUBLIC
                 and owner_capability.effect is CapabilityEffect.READ_ONLY,
             ),
-            http=_BoundHttp(self._http, check_sync, check, read_only=is_job),
+            http=_BoundHttp(
+                self._http,
+                check_sync,
+                check,
+                read_only=is_job,
+                references=resolve_reference
+                if is_owner and owner_capability.effect is CapabilityEffect.WRITE
+                else None,
+                player_invocation=invocation,
+                player_reads=self._player_reads,
+                player=lambda policy, request, expected, capture: policy.acquire(
+                    invocation,
+                    request,
+                    self._authorization,
+                    self._repositories,
+                    owner_command=is_owner,
+                    reserve_session=self._issuer.reserve_player_session,
+                    finish_request=self._issuer.finish_player_request,
+                    check_invocation=check,
+                    expected=expected,
+                    capture_read=capture,
+                ),
+            ),
             resources=_BoundResources(
                 resources,
                 check_sync,
@@ -1848,6 +2215,8 @@ class ModuleServicesFactory:
         "_identity_namespace",
         "_http_transport",
         "_source_credential_policies",
+        "_player_read_policies",
+        "_player_issuers",
         "_source_request_budget",
         "_exchange_verifier",
         "_caller_issuer",
@@ -1882,6 +2251,8 @@ class ModuleServicesFactory:
         principal_resolver: InvocationPrincipalResolver | None = None,
         owner_authority: object | None = None,
         source_credential_policies: Sequence[SourceCredentialPolicy] = (),
+        player_read_policies: Sequence[PlayerReadPolicy] = (),
+        player_issuers=(),
         secret_available: SecretAvailability | None = None,
         exchange_verifier: Callable[..., object] | None = None,
         clock: Callable[[], float] = monotonic,
@@ -1970,9 +2341,27 @@ class ModuleServicesFactory:
         self._identity_namespace = identity_namespace
         self._http_transport = http_transport
         self._source_credential_policies = credential_policies
+        player_policies = tuple(player_read_policies)
+        if any(type(p) is not PlayerReadPolicy for p in player_policies):
+            raise TypeError("invalid player read policy")
+        self._player_read_policies = {
+            (p.module_id, p.source_id): p for p in player_policies
+        }
+        if len(self._player_read_policies) != len(player_policies):
+            raise ValueError("duplicate player read policy")
         from .source_request_budget import SourceRequestBudget
 
         self._source_request_budget = SourceRequestBudget(repositories.database)
+        issuers = tuple(player_issuers)
+        if issuers and exchange_verifier is not None:
+            raise ValueError("ambiguous player credential authority")
+        if any(i.policy not in player_policies for i in issuers) or len(
+            {(i.policy.module_id, i.policy.source_id) for i in issuers}
+        ) != len(issuers):
+            raise ValueError("player issuer needs one approved module policy")
+        self._player_issuers = {
+            (i.policy.module_id, i.policy.source_id): i for i in issuers
+        }
         self._exchange_verifier = exchange_verifier
         self._caller_issuer = _IssuerCallerCapabilityIssuer(issuer, registry)
         self._service_lifetimes: WeakSet[_ServiceLifetime] = WeakSet()
@@ -2033,7 +2422,7 @@ class ModuleServicesFactory:
             )
         return self._build_module(module_id, manifest, service_lifetime)
 
-    def _new_authorization(self) -> AuthorizationService:
+    def _new_authorization(self, module_id=None) -> AuthorizationService:
         return AuthorizationService(
             self._repositories.authorization,
             self._repositories.authorization,
@@ -2047,6 +2436,13 @@ class ModuleServicesFactory:
             secret_store=self._repositories.secret_store,
             secret_available=self._secret_available,
             exchange_verifier=self._exchange_verifier,
+            player_verifiers={
+                source: issuer.verifier(
+                    self._repositories.secret_store, self._repositories.authorization
+                )
+                for (module, source), issuer in self._player_issuers.items()
+                if module == module_id
+            },
             admission=self._lifecycle.admission,
             now=self._utc_clock,
         )
@@ -2170,7 +2566,7 @@ class ModuleServicesFactory:
             admission=self._lifecycle.admission,
             principal_resolver=self._principal_resolver,
         )
-        authorization = self._new_authorization()
+        authorization = self._new_authorization(module_id)
         cached_http = self._http_by_module.get(module_id)
         if cached_http is None or cached_http[0] != manifest:
             credential_policies = tuple(
@@ -2197,11 +2593,32 @@ class ModuleServicesFactory:
                 self._credential_services.append(
                     (module_id, manifest, credential_service)
                 )
+            player = {
+                source: policy
+                for (module, source), policy in self._player_read_policies.items()
+                if module == module_id
+            }
+            for (module, source), issuer in self._player_issuers.items():
+                if module == module_id and not any(
+                    cap.capability_id == issuer.policy.capability_id
+                    and cap.privacy_floor is PrivacyFloor.OWNER
+                    for cap in manifest.capabilities
+                ):
+                    raise ValueError("player issuer requires an owner capability")
+            if player.keys() - {source.source_id for source in effective_sources}:
+                raise ValueError("missing declared player source")
+            effective_sources = tuple(
+                player[source.source_id].bind(manifest, source)
+                if source.source_id in player
+                else source
+                for source in effective_sources
+            )
             http = SourceHttpService(
                 effective_sources,
                 self._http_transport,
                 module_id=module_id,
                 credential_service=credential_service,
+                player_policies=player,
                 request_budget=self._source_request_budget,
                 budget_config=config,
                 clock=self._clock,
@@ -2268,7 +2685,15 @@ class ModuleServicesFactory:
                 accounts=_LifetimePort(
                     bundle.accounts,
                     service_lifetime,
-                    {"status", "begin_login", "bind", "bindings", "unbind", "revoke"},
+                    {
+                        "status",
+                        "begin_login",
+                        "confirm_player_login",
+                        "bind",
+                        "bindings",
+                        "unbind",
+                        "revoke",
+                    },
                 ),
                 subscriptions=_LifetimePort(
                     bundle.subscriptions,

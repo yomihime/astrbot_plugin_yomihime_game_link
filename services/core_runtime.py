@@ -25,6 +25,7 @@ from ..core.contracts.administration import (
 )
 from ..core.contracts.subscriptions import CadenceConfiguration
 from ..core.contracts.validation_boundary import validate_contract
+from ..core.handler_dispatch import HandlerDispatch
 from ..core.health import HealthResolver
 from ..core.invocation import Gateway
 from ..core.lifecycle import LifecycleController
@@ -53,6 +54,7 @@ from ..infrastructure.sqlite.runtime import SQLiteModuleRuntimeRepository
 from ..infrastructure.sync_diagnostics import SyncDiagnostics
 from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.contexts import (
+    InvocationConversationKind,
     InvocationOrigin,
     InvocationView,
 )
@@ -81,6 +83,7 @@ from .admin_operations import (
     AdminStartupFailure,
 )
 from .b04_runtime import SQLiteResourceVisibilityProbe
+from .command_dialogues import CommandDialogues
 from .configuration.defaults import ThemeSettingsView
 from .delivery import DeliveryService
 from .diagnostics import DiagnosticStore
@@ -113,6 +116,7 @@ from .module_services import (
     _freeze_host_config_snapshots,
 )
 from .module_storage import ModuleStorageRouter
+from .notifications import NotificationChannels
 from .output import (
     CommandHeadingProjector,
     LifecycleApprovedSendScheduler,
@@ -122,6 +126,7 @@ from .output import (
     _require_public_fact_resources,
 )
 from .owner_authority import OwnerRouteProofAuthority
+from .player_source import PlayerReadPolicy
 from .pump import BackgroundPump
 from .runtime_effect_gate import EffectRejected
 from .scheduler import (
@@ -325,6 +330,8 @@ class CoreRuntime:
         capability_timeouts: Mapping[tuple[str, str], float] | None = None,
         collector_timeouts: Mapping[tuple[str, str], float] | None = None,
         source_credential_policies: Sequence[SourceCredentialPolicy] = (),
+        player_read_policies: Sequence[PlayerReadPolicy] = (),
+        player_issuers=(),
         managed_source_credentials=(),
         commentary_port=None,
         analysis_port=None,
@@ -552,6 +559,8 @@ class CoreRuntime:
             principal_resolver=self.principal_resolver,
             owner_authority=self.owner_authority,
             source_credential_policies=source_credential_policies,
+            player_read_policies=player_read_policies,
+            player_issuers=player_issuers,
             clock=monotonic_clock,
             utc_clock=utc_clock,
             module_host_config_snapshots=host_config_snapshots,
@@ -565,6 +574,8 @@ class CoreRuntime:
         self.root_output_repository = SQLiteRootOutputRepository(database)
         self.resource_visibility = SQLiteResourceVisibilityProbe(database)
         self._command_ingresses = {}
+        self.command_dialogues = CommandDialogues(self)
+        self.notifications = NotificationChannels(self, identity_namespace)
         self._command_message_port = message_port
 
         def bind_scopes(invocation):
@@ -594,6 +605,11 @@ class CoreRuntime:
                 if callable(getattr(message_port, "prepare_command", None))
                 else None
             ),
+            reply_preparer=(
+                self._prepare_reply
+                if callable(getattr(message_port, "prepare_reply", None))
+                else None
+            ),
             collage_scope_binder=bind_scopes,
             limits=display_limits,
             conversations=self._conversation_resolver,
@@ -611,7 +627,9 @@ class CoreRuntime:
         )
         from .jobs import JobsService
 
+        handler_dispatch = HandlerDispatch()
         self.jobs = JobsService(
+            dispatch=handler_dispatch,
             database=database,
             registry=self.registry,
             issuer=self.issuer,
@@ -655,6 +673,7 @@ class CoreRuntime:
             )
 
         self.scheduler = SharedCollectionScheduler(
+            dispatch=handler_dispatch,
             diagnostics=self.sync_diagnostics,
             collector_timeouts=collector_timeouts,
             registry=self.registry,
@@ -736,6 +755,7 @@ class CoreRuntime:
         self.gateway = Gateway(
             self.registry,
             self.issuer,
+            dispatch=handler_dispatch,
             diagnostics=self.sync_diagnostics,
             admission=self.lifecycle.admission,
             lifecycle=self.lifecycle,
@@ -1792,6 +1812,7 @@ class CoreRuntime:
         try:
             self._require_accepting_ingress()
             accepted_ingress = await self._host_ingress(origin, ingress)
+            bot_self_id = ingress.bot_self_id
             module, capability_id = self._active_module(
                 module_id,
                 origin=origin,
@@ -1848,6 +1869,12 @@ class CoreRuntime:
                 actor_id=ingress.actor_id,
                 conversation_id=ingress.conversation_id,
                 adapter_id=ingress.adapter_id,
+                bot_self_id=bot_self_id,
+                conversation_kind=(
+                    InvocationConversationKind(ingress.conversation_kind.value)
+                    if origin is InvocationOrigin.COMMAND
+                    else None
+                ),
                 capability_id=capability_id,
                 deadline=deadline,
                 grant_id=(
@@ -1874,7 +1901,39 @@ class CoreRuntime:
                     if len(self._command_ingresses) >= 128:
                         raise PermissionError("command ingress capacity exceeded")
                     self._command_ingresses[view.invocation_id] = (view, ingress)
-                    result = await self.gateway.invoke_command(view, target, parameters)
+                    if view.grant_id is None and any(
+                        item.capability_id == capability_id
+                        and (
+                            item.privacy_floor is PrivacyFloor.PUBLIC
+                            or item.privacy_floor is PrivacyFloor.OWNER
+                            and view.conversation_kind
+                            is InvocationConversationKind.DIRECT
+                        )
+                        for item in module.manifest.capabilities
+                    ):
+                        self.issuer._command_inputs[view.invocation_id] = (
+                            self.command_dialogues.command_input
+                        )
+                        if view.bot_self_id:
+                            self.issuer._command_prompts[view.invocation_id] = (
+                                self.command_dialogues.ask
+                            )
+                            self.issuer._command_replies[view.invocation_id] = (
+                                self.command_dialogues.send_reply
+                            )
+                            self.issuer._notification_requests[view.invocation_id] = (
+                                self.notifications.request
+                            )
+                    try:
+                        result = await self.gateway.invoke_command(
+                            view, target, parameters
+                        )
+                    finally:
+                        self.issuer._command_prompts.pop(view.invocation_id, None)
+                        self.issuer._command_replies.pop(view.invocation_id, None)
+                        self.issuer._notification_requests.pop(view.invocation_id, None)
+                        self.issuer._command_inputs.pop(view.invocation_id, None)
+                        self.command_dialogues.close(view)
                 else:
                     result = await self.gateway.invoke_tool(
                         view,
@@ -1952,6 +2011,54 @@ class CoreRuntime:
         return await self._command_message_port.send_command(
             owned[1], target, payload, image_current=image_current
         )
+
+    async def _prepare_reply(self, invocation, result, target, *, prompt_index):
+        """Use only this invocation's accepted event, including for private files."""
+        from .prepared_command import PreparedCommand
+
+        owned = self._command_ingresses.get(invocation.invocation_id)
+        if (
+            owned is None
+            or owned[0] is not invocation
+            or invocation.grant_id is not None
+        ):
+            raise PermissionError("command ingress is unavailable")
+        ingress = owned[1]
+
+        def require_active():
+            if self._command_ingresses.get(invocation.invocation_id) is not owned:
+                raise PermissionError("command ingress changed")
+            self._require_accepting_ingress()
+            self.issuer.require(invocation)
+            self.lifecycle.admission.check(self.output._root_lease(invocation))
+
+        require_active()
+        await self._host_ingress(InvocationOrigin.COMMAND, ingress)
+        require_active()
+        host = await self._command_message_port.prepare_reply(
+            ingress, target, result.command_reply, prompt_index=prompt_index
+        )
+
+        def current():
+            require_active()
+            host.check_current()
+
+        async def dispatch():
+            # A prior frame can yield for arbitrarily long. Recheck lifecycle
+            # ownership before the adapter can start each subsequent send.
+            return await host.dispatch(require_active=require_active)
+
+        try:
+            current()
+            await self._host_ingress(InvocationOrigin.COMMAND, ingress)
+            await self.output._validate_command_current(invocation, result, target)
+            current()
+            return PreparedCommand(
+                invocation, result, target, current, dispatch, host.close
+            )
+        except BaseException:
+            host.close()
+            raise
 
     async def _prepare_command_image(
         self, invocation, result, target, payload, *, image_current
@@ -2122,6 +2229,7 @@ class CoreRuntime:
             return True
         self._closing = True
         self._accepting = False
+        self.notifications.close()
         if self.output._generated_png is not None:
             self.output._generated_png.close()
         if self.output._collage_png is not None:

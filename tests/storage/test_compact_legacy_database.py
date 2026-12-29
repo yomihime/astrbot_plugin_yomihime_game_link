@@ -301,7 +301,7 @@ class CompactLegacyDatabaseTests(unittest.TestCase):
             self.assertEqual(compact._known_schema(db), schema)
             self.assertEqual(
                 db.execute("SELECT max(version) FROM schema_migrations").fetchone(),
-                (310,),
+                (340,),
             )
             self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone(), (2,))
             self.assertEqual(

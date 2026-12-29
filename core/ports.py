@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import Enum, StrEnum
 from math import isfinite
@@ -285,6 +286,28 @@ class AdmissionLease:
 
 
 @dataclass(frozen=True, slots=True)
+class NotificationLease:
+    """A send-only lease derived from an admitted, consenting chat command."""
+
+    lease_id: str
+    module_id: str
+    module_epoch: int
+    capability_id: str
+    health_revision: int
+    dependencies: tuple[DependencyIdentity, ...]
+
+    def __post_init__(self) -> None:
+        _lease_text(self.lease_id, "lease_id")
+        validate_module_id(self.module_id)
+        _positive_int(self.module_epoch, "module_epoch")
+        _lease_text(self.capability_id, "capability_id")
+        _non_negative_int(self.health_revision, "health_revision")
+        object.__setattr__(
+            self, "dependencies", _lease_dependencies(self.dependencies, "dependencies")
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduledLease:
     """Lease derived from a persisted scheduler execution claim."""
 
@@ -457,6 +480,10 @@ class AdmissionPort(Protocol):
 
     def admit(self, view: InvocationView, capability_id: str) -> AdmissionLease: ...
 
+    def admit_notifications(
+        self, root: AdmissionLease, revoke: Callable[[], None]
+    ) -> NotificationLease: ...
+
     def admit_schedule(
         self, execution: ExecutionLease, collector_id: str
     ) -> ScheduledLease: ...
@@ -472,7 +499,9 @@ class AdmissionPort(Protocol):
         members: tuple[DeliveryMemberIdentity, ...],
     ) -> DeliveryLease: ...
 
-    def check(self, lease: AdmissionLease | ScheduledLease | DeliveryLease) -> None: ...
+    def check(
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
+    ) -> None: ...
 
     def commit_guard(
         self, lease: AdmissionLease | ScheduledLease | DeliveryLease
@@ -481,7 +510,7 @@ class AdmissionPort(Protocol):
         ...
 
     def release(
-        self, lease: AdmissionLease | ScheduledLease | DeliveryLease
+        self, lease: AdmissionLease | ScheduledLease | DeliveryLease | NotificationLease
     ) -> None: ...
 
     def activate(self, identity: RunIdentity, health: HealthReport) -> None: ...
@@ -492,7 +521,7 @@ class AdmissionPort(Protocol):
 
     async def approve_and_schedule_send(
         self,
-        lease: AdmissionLease | DeliveryLease,
+        lease: AdmissionLease | DeliveryLease | NotificationLease,
         *,
         name: str,
         final_check: Callable[[], Awaitable[SendApproval | None]],
@@ -650,10 +679,19 @@ class MessageReceipt:
 
     status: "MessageStatus"
     platform_message_id: str | None = None
+    # Ephemeral evidence from a live adapter call. Durable claims still record
+    # UNKNOWN and cannot be used to resume a prompt after restart.
+    dispatched_without_ack: bool = dataclass_field(
+        default=False, kw_only=True, compare=False
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, MessageStatus):
             raise TypeError("message receipt status must be a MessageStatus")
+        if type(self.dispatched_without_ack) is not bool:
+            raise TypeError("invalid dispatch evidence")
+        if self.dispatched_without_ack and self.status is not MessageStatus.UNKNOWN:
+            raise ValueError("dispatch without an acknowledgement must remain unknown")
         if self.platform_message_id is not None and not isinstance(
             self.platform_message_id, str
         ):
@@ -679,6 +717,7 @@ class RootOutputOutcome(str, Enum):
     """Completed route kind; non-message paths carry no fake receipt."""
 
     MESSAGE = "message"
+    NO_OUTPUT = "no_output"
     TOOL_RETURNED = "tool_returned"
     SUBSCRIPTION_ENQUEUED = "subscription_enqueued"
     CONTROLLED_RESULT = "controlled_result"
@@ -1817,6 +1856,16 @@ class BindingRepository(Protocol):
 
 
 class GrantStore(Protocol):
+    async def reserve_player_exchange(
+        self, grant: Grant, operation: str, attempt: str
+    ) -> bool:
+        """Reserve submission once on this exact current grant, including after restart."""
+        ...
+
+    async def cancel_unsent_player_exchange(self, operation: str, attempt: str) -> None:
+        """Release a fence only if its own transport never started writing."""
+        ...
+
     async def current_grant(self, grant_id: str) -> Grant | None: ...
 
     async def list_for(
@@ -1842,7 +1891,12 @@ class LoginSessionRepository(Protocol):
     async def current(self, session_id: str) -> LoginSession | None: ...
 
     async def next_generation(
-        self, principal_id: str, module_id: str, *, expected_generation: int
+        self,
+        principal_id: str,
+        module_id: str,
+        *,
+        expected_generation: int,
+        source_id: str | None = None,
     ) -> LoginSession: ...
 
     async def save(
@@ -1871,6 +1925,7 @@ class AuthorizationRepository(GrantStore, LoginSessionRepository, Protocol):
         *,
         expected_generation: int,
         expected_grant_revision: int | None,
+        expired_predecessor: SecretRef | None = None,
     ) -> tuple[LoginSession, Grant]:
         """Atomically complete the verified session and create or rotate grant.
 
@@ -1882,6 +1937,8 @@ class AuthorizationRepository(GrantStore, LoginSessionRepository, Protocol):
         with matching owner/module and reject old, superseded, cancelled or
         expired sessions. Any failed session CAS or grant CAS rolls back both
         writes and exposes neither a completed session nor a new grant.
+        Replacing an expired player row additionally requires the exact
+        previous secret reference verified under the current source issuer.
         """
         ...
 

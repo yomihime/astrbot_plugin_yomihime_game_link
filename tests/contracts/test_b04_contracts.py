@@ -214,7 +214,13 @@ class B04ContractTests(unittest.TestCase):
         )
         self.assertEqual(
             {outcome.value for outcome in RootOutputOutcome},
-            {"message", "tool_returned", "subscription_enqueued", "controlled_result"},
+            {
+                "message",
+                "no_output",
+                "tool_returned",
+                "subscription_enqueued",
+                "controlled_result",
+            },
         )
 
     def test_c13_root_output_generation_is_required_and_positive(self):

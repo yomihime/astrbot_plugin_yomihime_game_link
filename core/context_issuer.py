@@ -83,9 +83,14 @@ class ContextIssuer:
         self._web_validator = public_web_validator
         self._web_deployment = deployment
         self._external_web_deployment = frozenset()
+        self._player_sessions = {}
         self._web_proofs: dict[str, tuple[object, PublicWebBinding]] = {}
         self._issued: dict[str, InvocationView] = {}
         self._messages: dict[str, _OwnedMessage] = {}
+        self._command_prompts = {}
+        self._command_replies = {}
+        self._notification_requests = {}
+        self._command_inputs = {}
         self._message_scope_key = token_bytes(32)
         self._children: dict[str, set[str]] = {}
         self._leases: dict[str, object] = {}
@@ -169,6 +174,7 @@ class ContextIssuer:
         delivery_route: str | None = None,
         conversation_kind: InvocationConversationKind | None = None,
         subscription_scope: InvocationSubscriptionScope | None = None,
+        bot_self_id: str | None = None,
         deadline: float | None = None,
         grant_id: str | None = None,
         grant_revision: int | None = None,
@@ -234,9 +240,9 @@ class ContextIssuer:
             raise InvalidInvocation(
                 "Only subscription invocations may carry a delivery route"
             )
-        elif conversation_kind is not None:
+        elif conversation_kind is not None and origin is not InvocationOrigin.COMMAND:
             raise InvalidInvocation(
-                "Only subscription invocations may carry a conversation kind"
+                "Only command and subscription invocations may carry a conversation kind"
             )
         elif subscription_scope is not None:
             raise InvalidInvocation(
@@ -262,6 +268,7 @@ class ContextIssuer:
                 delivery_route=delivery_route,
                 conversation_kind=conversation_kind,
                 subscription_scope=subscription_scope,
+                bot_self_id=bot_self_id,
             )
         )
         self._check_deadline(view)
@@ -532,6 +539,7 @@ class ContextIssuer:
             capability_id=capability_id,
             grant_id=grant_id,
             grant_revision=grant_revision,
+            bot_self_id=None,
         )
         self._check_deadline(view)
         self._issued[view.invocation_id] = view
@@ -620,6 +628,42 @@ class ContextIssuer:
 
         return unsubscribe
 
+    def reserve_player_session(self, view, source, role, region, path):
+        self.require(view)
+        state = self._player_sessions.setdefault(view.invocation_id, {})
+        key = (source, role, region, path)
+        attempts, phase, _ = state.get(key, (0, "ready", None))
+        if phase != "ready" or attempts >= 8 or (key not in state and len(state) >= 32):
+            return False
+        state[key] = (attempts + 1, "pending", None)
+        return True
+
+    def finish_player_request(
+        self,
+        view,
+        source,
+        role,
+        region,
+        path,
+        issuing,
+        issued_fingerprint,
+        expired_fingerprint,
+    ):
+        """A confirmed resource response can reopen only the session it consumed."""
+        self.require(view)
+        state = self._player_sessions[view.invocation_id]
+        key = (source, role, region, path)
+        attempts, _, _ = state[key]
+        state[key] = (attempts, "issued" if issuing else "ready", issued_fingerprint)
+        if expired_fingerprint is not None:
+            for other, (count, phase, enrolled) in tuple(state.items()):
+                if (
+                    other[:3] == key[:3]
+                    and phase == "issued"
+                    and enrolled == expired_fingerprint
+                ):
+                    state[other] = (count, "ready", None)
+
     def release(self, view: InvocationView) -> None:
         """Release a completed request and its descendants, including expired ones."""
         try:
@@ -648,9 +692,14 @@ class ContextIssuer:
             pending.extend(self._children.pop(current_id, ()))
         observers = tuple(self._release_observers)
         for key in removed:
+            self._player_sessions.pop(key, None)
             released = self._issued.pop(key, None)
             self._leases.pop(key, None)
             self._messages.pop(key, None)
+            self._command_prompts.pop(key, None)
+            self._command_replies.pop(key, None)
+            self._notification_requests.pop(key, None)
+            self._command_inputs.pop(key, None)
             self._job_proofs.pop(key, None)
             proof = self._web_proofs.pop(key, None)
             if proof is not None and self._web_validator is not None:

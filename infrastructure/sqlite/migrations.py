@@ -29,6 +29,14 @@ _MIGRATION_NAME = re.compile(
 )
 
 
+# The unpublished player branch used these slots before the v0.2.13 migrations.
+# Recognize only its exact scripts; official histories retain their numbers.
+_PLAYER_DRAFT_VERSIONS = {
+    (260, "player_exchange_submissions"): 320,
+    (270, "source_bound_player_issuers"): 330,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Migration:
     """A migration script with a stable numeric version and content digest."""
@@ -214,15 +222,29 @@ class MigrationRunner:
                     raise MigrationError(
                         "schema migration metadata is unavailable"
                     ) from exc
+            # Track the verified version after any in-transaction relocation.
+            applied_versions: set[int] = set()
             for applied in applied_rows:
                 expected = discovered.get(int(applied[0]))
+                relocated = _PLAYER_DRAFT_VERSIONS.get((applied[0], applied[1]))
+                if relocated is not None and expected != (applied[1], applied[2]):
+                    # Verify against the byte-identical registered SQL before moving
+                    # its receipt. All history checks and migrations share this transaction.
+                    if discovered.get(relocated) != (applied[1], applied[2]):
+                        raise MigrationChecksumError(
+                            "applied player migration checksum mismatch"
+                        )
+                    connection.execute(
+                        "UPDATE schema_migrations SET version = ? WHERE version = ?",
+                        (relocated, applied[0]),
+                    )
+                    applied_versions.add(relocated)
+                    continue
                 if expected is None:
                     raise MigrationChecksumError("applied migration is missing")
                 if (applied[1], applied[2]) != expected:
                     raise MigrationChecksumError("applied migration checksum mismatch")
-            # The write transaction owns a consistent snapshot of the ledger.
-            # Registration already guarantees unique versions.
-            applied_versions = {int(row[0]) for row in applied_rows}
+                applied_versions.add(int(applied[0]))
             for migration in self._migrations:
                 if migration.version in applied_versions:
                     continue

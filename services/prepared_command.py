@@ -23,6 +23,7 @@ class PreparedCommand:
     target: MessageTarget
     check_current: Callable[[], None]
     dispatch: Callable[[], Awaitable[MessageReceipt]]
+    release: Callable[[], None] | None = None
 
     def require(self, invocation, result, target) -> None:
         if (

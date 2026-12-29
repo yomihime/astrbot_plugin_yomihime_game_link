@@ -7,6 +7,7 @@ from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from ..core.contracts.contexts import valid_bot_self_id
 from ..core.contracts.validation_boundary import validate_contract
 from ..core.ports import (
     AdmissionLease,
@@ -43,6 +44,7 @@ class HostIngress:
     grant_reference: GrantReference | None = None
     message_text: str | None = field(default=None, repr=False)
     message_correlation: str | None = field(default=None, repr=False)
+    bot_self_id: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         validate_contract(
@@ -57,6 +59,8 @@ class HostIngress:
             raise ValueError("host actor identity is required")
         if self.evidence is None:
             raise ValueError("host ingress evidence is required")
+        if self.bot_self_id is not None and not valid_bot_self_id(self.bot_self_id):
+            raise ValueError("host receiver identity is invalid")
         if self.grant_reference is not None and not isinstance(
             self.grant_reference, GrantReference
         ):
@@ -100,6 +104,7 @@ class _HostIngressAuthority:
             ingress.conversation_kind,
             ingress.message_text,
             ingress.message_correlation,
+            ingress.bot_self_id,
         )
 
     @public_boundary("proof")
@@ -128,6 +133,8 @@ class _HostIngressAuthority:
         validate_contract(origin)
         self.__accepting()
         facts = self._facts(ingress)
+        if origin is not InvocationOrigin.COMMAND and ingress.bot_self_id is not None:
+            raise InvalidInvocation()
         if origin is InvocationOrigin.LLM_TOOL:
             if ingress.grant_reference is not None:
                 raise InvalidInvocation()

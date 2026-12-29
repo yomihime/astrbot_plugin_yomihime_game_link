@@ -4,6 +4,8 @@ import yomihime_game_link_sdk as ygl
 
 
 def result(status=ygl.ResultStatus.SUCCESS):
+    if status is ygl.ResultStatus.HANDLED_NO_OUTPUT:
+        return ygl.CapabilityResult("version-ack", status)
     if status is ygl.ResultStatus.ERROR:
         error = ygl.ErrorDetail(
             ygl.ErrorCode.NO_RECORDS, "No records; choose another source."

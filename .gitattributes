@@ -27,6 +27,7 @@
 /release.json -export-ignore
 /requirements.txt -export-ignore
 /requirements-news-screenshot.txt -export-ignore
+/requirements-player-issuer.txt -export-ignore
 /scripts -export-ignore
 /SDK-LICENSE -export-ignore
 /services -export-ignore

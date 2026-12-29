@@ -11,6 +11,8 @@
 
 模块在 `yomihime.manifest.json` 声明入口；工厂通过 `ModuleServices` 装配 handler。命令的 `operation_path`、参数模式、capability 和 schema 共同决定分派，`raw_tail` 的解释留给模块。工具参数直接进入能力，不拼接命令字符串；工具 owner 来自可信宿主事件。页面通过受限服务上下文调用能力，遵守 mount/update/dispose 和代际失效。帮助读取注册声明及健康投影，元数据读取不执行查询。
 
+Core 为聊天命令、工具、公共页面、采集和持久作业统一限制同时执行的顶层处理器数量，并为前台请求预留容量。排队消耗调用原本的超时预算，生命周期取消会撤销尚在排队的调用。模块继续使用原有处理器。可信聊天命令的 `InvocationView.conversation_kind` 来自宿主事件，取值为 `direct` 或 `group`。缺少该事实时按未知处理，模块不能据此推定私聊。
+
 磁盘声明包含 `package_id`、`contract_version`、局部 `module_id` 和 `factory_entry`，全局 owner 是 `package_id/module_id`。现有 FF14 的 `factory_entry="module:Factory"`；`ModuleFactory.create(ModuleServices)` 返回实现 `handlers/start/stop/check_health` 的实例，handlers 的 capabilities、collectors 和 evaluators 必须与声明精确一致。生产链经可信授权、不可变源码捕获、工厂解析、受限服务创建、生命周期接管后注册；测试直接调用 Registry 注册 fixture 不等于第二个生产包安装成功。
 
 | 维护对象 | 实际入口与检查位置 |
@@ -48,6 +50,12 @@ FF14 的 Universalis 服务器目录使用公共 `ModuleRecords` 集合 `server_
 
 旧 Host `config_adapter.py` 与 `ff14_pages.py` 兼容别名已删除；普通配置使用 Core 当前设置服务，页面使用 `PublicPages`。已退役的 FF14 定位页及其兼容投影也已删除；所有 FF14 业务界面由当前模块页承载。
 
+## 聊天通知
+
+在用户直接执行的写命令中，调用 `scope.message.request_notifications()` 让 Core 在当前会话询问。私聊须为所有者命令，群聊须为公开命令且发起和确认时均具备群管理权限。拒绝或超时返回 `None`。适配器必须支持主动发送，且能核对发送账号。
+
+返回的 `NotificationChannel` 只允许向已确认的会话发送 `CommandReply`。不能引用原命令或提及原发送人。逐帧检查授权，`ACCEPTED` 表示适配器已接收，`UNKNOWN` 包括部分送达，不能自动重试。用户可按提示撤销，模块可调用 `close()`。授权最长 24 小时，停用、重载或切换适配器后失效。
+
 ## 统一设置与生命周期能力矩阵
 
 | 需求 | 当前正式能力 | 验收边界 |
@@ -64,7 +72,7 @@ Core 与模块的命名空间配置是当前读写权威；Core 目录不依赖 
 
 `disable` 关闭业务准入，继续允许模块设置与启用管理。显式 `unload` 退出 active 普通/凭据目录、页面、来源、工具和 owner 注册，但模块管理仍显示可信恢复候选；保留最大部署政策不允许旧请求在卸载后提交。精确 owner、epoch 和生命周期检查不授予配置字段读写权。
 
-当前SDK为 `0.1.0a24`，保留a16服务并合入a19目录元数据、持久Jobs、受控投影/分析及模块聚合工具声明；a24 使用独立发布身份固定受审合同内容。模块ABI `2.0`、桥接 `1`，输出/展示/存储 `1.8.0`。部署固定canonical wheel字节；新增可选服务不代表旧Core可承载新消费者。SDK来源、导入顺序及正常冷启动需按候选实际验证。
+当前SDK为 `0.1.0a25.dev62`，保留a16服务并合入a19目录元数据、持久Jobs、受控投影/分析及模块聚合工具声明；a24 使用独立发布身份固定受审合同内容。模块ABI `2.0`、桥接 `1`，输出/展示/存储 `1.8.0`。部署固定canonical wheel字节；新增可选服务不代表旧Core可承载新消费者。SDK来源、导入顺序及正常冷启动需按候选实际验证。
 
 SDK 的后台调度声明仍受 PUBLIC ownership、固定参数和 schema 验证约束；细节见[SDK 说明](module-sdk.md#background-collectors)。历史候选和验收流水不属于当前模块维护合同。
 

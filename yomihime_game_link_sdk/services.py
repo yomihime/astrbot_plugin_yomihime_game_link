@@ -7,10 +7,10 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
-from .contexts import InvocationView, MessageContext
+from .contexts import CommandInput, InvocationView, MessageContext
 from .declarations import CapabilityReference
 from .jobs import JobHandler, JobOperations
-from .results import CapabilityResult
+from .results import CapabilityResult, CommandReply
 from .storage import (
     CacheEntry,
     CacheLookup,
@@ -87,6 +87,56 @@ class HttpRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PlayerReferenceField:
+    """Opaque issuer reference restricted to its signed field purpose and format."""
+
+    purpose: str
+    version: int
+    reference: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerDeviceResult:
+    """Private metadata from one issuer-confirmed device operation."""
+
+    code: int
+    fingerprint: str = field(repr=False)
+    device_id: str = field(repr=False)
+    seed_id: str = field(repr=False)
+    seed_time: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerExchangeFieldsResult:
+    """One confirmed, atomic set of issuer-private references."""
+
+    code: int
+    fields: tuple[PlayerReferenceField, ...] = ()
+    account_alias: str | None = field(default=None, repr=False)
+    profile_json: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerExchangeResult:
+    """Issuer-confirmed outcome of one account exchange."""
+
+    code: int
+    reference: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerReadExpectation:
+    """Compare-only identity of the original credential and optional game role."""
+
+    account_id: str | None = field(repr=False)
+    credential_sha256: str = field(repr=False)
+    role_id: str | None = field(default=None, repr=False)
+    region: str | None = field(default=None, repr=False)
+    form_choice: str | None = field(default=None, repr=False)
+    application_sha256: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class HttpResponse:
     status_code: int
     headers: Mapping[str, str]
@@ -136,9 +186,17 @@ class IdentityResolver(Protocol):
 class AccountOperations(Protocol):
     """Command-authorized account operations; the issuer validates provenance."""
 
-    async def status(self, invocation: InvocationView) -> GrantReference | None: ...
+    async def status(
+        self, invocation: InvocationView, *, source_id: str | None = None
+    ) -> GrantReference | None: ...
 
-    async def begin_login(self, invocation: InvocationView) -> str: ...
+    async def begin_login(
+        self, invocation: InvocationView, *, source_id: str | None = None
+    ) -> str: ...
+
+    async def confirm_player_login(
+        self, invocation: InvocationView, session_id: str, confirmation: str
+    ) -> GrantReference: ...
 
     async def bind(
         self, invocation: InvocationView, identity: ResolvedIdentity
@@ -240,7 +298,53 @@ class HttpBudgetStatus:
 
 
 class SourceHttp(Protocol):
+    async def exchange_player_device(
+        self, source_id: str, *, account_id: str, stage: str, input_sha256: str
+    ) -> PlayerDeviceResult:
+        """Request one authorized register, login or save operation."""
+        ...
+
+    async def exchange_player_fields(
+        self,
+        source_id: str,
+        *,
+        account_id: str,
+        kind: str,
+        input_sha256: str,
+        profile_id: str | None = None,
+    ) -> PlayerExchangeFieldsResult:
+        """Receive only the result shape selected by the host's granted issuer policy."""
+        ...
+
+    async def exchange_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> PlayerExchangeResult:
+        """Call the configured consenting issuer, comparing only an input fingerprint."""
+        ...
+
+    async def resolve_player_reference(
+        self, source_id: str, *, account_id: str, kind: str, input_sha256: str
+    ) -> str:
+        """Resolve a digest-bound private account reference attested at owner login."""
+        ...
+
     async def fetch(self, request: HttpRequest) -> HttpResponse: ...
+
+    async def fetch_player(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation | None = None
+    ) -> HttpResponse: ...
+
+    async def can_reuse_player_read(
+        self, request: HttpRequest, *, expected: PlayerReadExpectation
+    ) -> bool:
+        """Recheck a completed fixed GET without issuing a network request.
+
+        Pass the original request instance and its expectation. Only the same
+        private caller, route, capability and installed generation may reuse a
+        result. Missing or expired receipts are cache misses. Revocation is an
+        error. No response or wire credentials are retained by this check.
+        """
+        ...
 
     async def budget(self, source_id: str) -> HttpBudgetStatus:
         """Shared local rolling-hour wire-attempt budget, excluding cache hits."""
@@ -330,10 +434,74 @@ class ModuleServices:
     scopes: "InvocationServiceBinder"
 
 
+class NotificationStatus(str, Enum):
+    """Adapter dispatch status. UNKNOWN must never trigger automatic replay."""
+
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
+class NotificationChannel(Protocol):
+    """A revocable channel for one consenting conversation and module run.
+
+    It carries no account, source, storage, member lookup or scheduling rights.
+    Expires on revocation, module exit, adapter replacement or the host time limit.
+    """
+
+    @property
+    def active(self) -> bool: ...
+
+    async def send(self, reply: CommandReply) -> NotificationStatus:
+        """Submit ordered notifications. No command quote or sender mention."""
+        ...
+
+    def close(self) -> None:
+        """Stop admitting notifications on this channel."""
+        ...
+
+
 class MessageAccess(Protocol):
     """Read the current invocation's message without exposing host objects."""
 
     async def read(self) -> MessageContext: ...
+
+    async def command_input(self) -> CommandInput:
+        """Read the command's sender facts and non-text segments in input order.
+
+        Only available inside a live, verified public or direct owner command.
+        Quoted bodies, local paths and arbitrary group membership are excluded.
+        A reply to ask() carries its own input in the returned context.
+        """
+        ...
+
+    async def request_notifications(self) -> NotificationChannel | None:
+        """Ask through Core's own consent prompt on this command.
+
+        Requires an owner command in private or a public command by the
+        current group's administrator. Decline or timeout returns None.
+        A module cannot supply an address or answer its own prompt.
+        """
+        ...
+
+    async def send_reply(self, reply: CommandReply) -> NotificationStatus:
+        """Send an intermediate reply to this command's own conversation.
+
+        Shares the eight intermediate turns with ask(). No recipient can be
+        supplied. Stop on an unknown outcome without replaying the message.
+        """
+        ...
+
+    async def ask(
+        self, prompt: str | CommandReply, *, timeout: float = 60
+    ) -> MessageContext | None:
+        """Ask the current command sender, returning None on reply timeout.
+
+        Public commands can prompt in the current conversation. Owner commands
+        require a private chat. Each of at most eight turns stays bound to the
+        same sender, bot and conversation within the command's deadline.
+        """
+        ...
 
 
 class DiagnosticAccess(Protocol):

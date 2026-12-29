@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import weakref
 from collections.abc import Mapping
@@ -21,6 +22,7 @@ from ...core.contracts.administration import (
     AdminOperation,
     ManagementRecoveryProjection,
 )
+from ...core.contracts.contexts import valid_bot_self_id
 from ...core.contracts.validation_boundary import validate_contract
 from ...core.help_catalog import HelpCatalog
 from ...core.ports import MessageTarget, RenderedMessage
@@ -91,6 +93,8 @@ from .bundled import (
     open_installed_builtin,
 )
 from .command_bridge import AstrBotCommandBridge, CommandHelp, CommandInvocation
+from .command_input import SealedInput, capture_inputs
+from .command_reply import event_message_id, platform_name
 from .commentary import AstrBotSubscriptionCommentary
 from .diagnostics import (
     forward_diagnostic,
@@ -351,6 +355,10 @@ class _IngressEvidence:
     receipt: _MessageReceipt | None = field(default=None, repr=False)
     tool_handle: object | None = field(default=None, repr=False)
     command_text: str | None = field(default=None, repr=False)
+    bot_self_id: str | None = field(default=None, repr=False)
+    message_id: str | None = field(default=None, repr=False)
+    command_input: SealedInput | None = field(default=None, repr=False)
+    platform: str | None = field(default=None, repr=False)
 
 
 class _AstrBotMessageIngress:
@@ -387,6 +395,9 @@ class _AstrBotMessageIngress:
         else:
             facts = self._read_event_facts(event)
         adapter, sender, conversation, kind = facts
+        bot_self_id = (
+            self._receiver(event) if origin is InvocationOrigin.COMMAND else None
+        )
         evidence = _IngressEvidence(
             self._evidence_seal,
             receipt.event if receipt else event,
@@ -400,6 +411,12 @@ class _AstrBotMessageIngress:
             self._message_receipts._text(event)
             if origin is InvocationOrigin.COMMAND
             else None,
+            bot_self_id,
+            event_message_id(event) if origin is InvocationOrigin.COMMAND else None,
+            capture_inputs(event, facts)
+            if origin is InvocationOrigin.COMMAND
+            else None,
+            platform_name(event) if origin is InvocationOrigin.COMMAND else None,
         )
         return HostIngress(
             adapter_id=adapter,
@@ -410,6 +427,7 @@ class _AstrBotMessageIngress:
             evidence=evidence,
             message_text=receipt.text if receipt else None,
             message_correlation=receipt.correlation if receipt else None,
+            bot_self_id=bot_self_id,
         )
 
     def validate(self, origin: InvocationOrigin, ingress: HostIngress) -> bool:
@@ -432,6 +450,14 @@ class _AstrBotMessageIngress:
             facts = self._read_event_facts(evidence.event)
             if self._message_receipts._text(evidence.event) != evidence.command_text:
                 return False
+            if self._receiver(evidence.event) != evidence.bot_self_id:
+                return False
+            if event_message_id(evidence.event) != evidence.message_id:
+                return False
+            if platform_name(evidence.event) != evidence.platform:
+                return False
+            if capture_inputs(evidence.event, facts) != evidence.command_input:
+                return False
         except Exception:
             return False
         return self._identity_current(ingress, evidence, facts)
@@ -452,7 +478,19 @@ class _AstrBotMessageIngress:
             and ingress.conversation_id == conversation
             and ingress.delivery_route == adapter
             and ingress.conversation_kind is kind
+            and ingress.bot_self_id == evidence.bot_self_id
         )
+
+    @staticmethod
+    def _receiver(event):
+        # Only an adapter accessor on the very same event may supply this
+        # optional fact. Old adapters and unavailable identities remain usable.
+        try:
+            getter = getattr(event, "get_self_id", None)
+            value = getter() if callable(getter) else None
+        except Exception:
+            return None
+        return value if valid_bot_self_id(value) else None
 
     def _owned(self, receipt, handle):
         failed = False
@@ -568,6 +606,7 @@ class AstrBotRuntime:
         image_factory: ImageFactory | None = None,
         core_factory: Callable[..., CoreRuntime] = CoreRuntime,
         http_transport_factory: Callable[[], object] | None = None,
+        player_issuers=(),
         font_manager_factory=ManagedFont,
         bundled_selection: ReviewedBundleSelection | None = DEFAULT_BUNDLE_SELECTION,
     ) -> None:
@@ -619,6 +658,7 @@ class AstrBotRuntime:
         self._core_factory = core_factory
         if http_transport_factory is not None and not callable(http_transport_factory):
             raise TypeError("http_transport_factory must be callable")
+        self._player_issuers = tuple(player_issuers)
         self._http_transport_factory = http_transport_factory
         self._lock = asyncio.Lock()
         self._evidence_seal = object()
@@ -1948,6 +1988,8 @@ class AstrBotRuntime:
                     commentary_port=AstrBotSubscriptionCommentary(self._context),
                     analysis_port=AstrBotCommandAnalysis(self._context),
                     source_credential_policies=self._source_credential_policies,
+                    player_issuers=self._player_issuers,
+                    player_read_policies=tuple(i.policy for i in self._player_issuers),
                     managed_source_credentials=(
                         (self._assembly.managed_credentials if self._assembly else ())
                         + self._external_source_policies.managed_credentials
@@ -2667,6 +2709,21 @@ class AstrBotRuntime:
         if not self._ready or self._core is None or self._bridge is None:
             return _INITIALIZING
         try:
+            raw = event.get_message_str()
+            if isinstance(raw, str) and re.match(
+                r"\s*/?ygl\s+![0-9a-f]{16}(?:\s|$)", raw
+            ):
+                # AstrBot's process stage checks "not event.call_llm" for
+                # provider fallback. Keep the command handler's suppression
+                # even when the answer produces no reply on its own event.
+                event.should_call_llm(True)
+                ingress = self._make_ingress(event)
+                if (
+                    ingress.evidence.command_text == raw
+                    and await self._core.command_dialogues.submit(ingress)
+                ):
+                    return None
+                return "此回复已失效。"
             action = self._bridge.parse(event)
         except Exception:
             return "命令暂时不可用。"

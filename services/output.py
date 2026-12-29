@@ -55,6 +55,7 @@ from ..infrastructure.sync_diagnostics import measure_stage
 from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.cards import DenseCollage, WeightedCollage
 from ..yomihime_game_link_sdk.contexts import (
+    InvocationConversationKind,
     InvocationOrigin,
     InvocationSubscriptionScope,
     InvocationView,
@@ -156,6 +157,7 @@ class LifecycleApprovedSendScheduler(ApprovedSendScheduler):
 
 class OutputStatus(StrEnum):
     SENT = "sent"
+    NO_OUTPUT = "no_output"
     FAILED = "failed"
     UNKNOWN = "unknown"
     TOOL_RESULT = "tool_result"
@@ -213,6 +215,7 @@ class OutputService:
         command_card_logo=None,
         command_sender=None,
         command_preparer=None,
+        reply_preparer=None,
         collage_scope_binder=None,
         analysis_port=None,
         claim_lease: timedelta,
@@ -244,6 +247,7 @@ class OutputService:
             raise TypeError("command theme settings must be a trusted reader")
         self._command_sender = command_sender
         self._command_preparer = command_preparer
+        self._reply_preparer = reply_preparer
         self._collage_scope_binder = collage_scope_binder
         self._analysis = CommandAnalysisService(analysis_port)
         self._generated_png = None
@@ -253,6 +257,8 @@ class OutputService:
                 raise TypeError("command images require a trusted command sender")
         if command_preparer is not None and not callable(command_preparer):
             raise TypeError("command preparer must be trusted")
+        if reply_preparer is not None and not callable(reply_preparer):
+            raise TypeError("command reply preparer must be trusted")
         if collage_scope_binder is not None and not callable(collage_scope_binder):
             raise TypeError("collage scope binder must be trusted")
         self._limits = limits
@@ -306,6 +312,20 @@ class OutputService:
                 self._admission.check(lease)
         except Exception:
             return _failure("invocation_unavailable")
+
+        candidate = request.result if isinstance(request, CommandOutput) else request
+        if (
+            isinstance(candidate, CapabilityResult)
+            and (
+                candidate.status is ResultStatus.HANDLED_NO_OUTPUT
+                or candidate.command_reply is not None
+            )
+            and (
+                trusted.parent_id is not None
+                or trusted.origin is not InvocationOrigin.COMMAND
+            )
+        ):
+            return _failure("origin_mismatch")
 
         # A nested capability contributes data to its parent. It never owns a
         # host conversation send or a subscription scheduling action.
@@ -565,20 +585,52 @@ class OutputService:
             if entry.users == 0 and self._locks.get(invocation_id) is entry:
                 del self._locks[invocation_id]
 
+    async def send_prompt(
+        self, invocation: InvocationView, result: CapabilityResult, index: int
+    ) -> OutputResult:
+        """Use the command send gate with a distinct, host-issued round claim."""
+        trusted = self._issuer.require(invocation)
+        self._admission.check(self._root_lease(trusted))
+        capability = self._require_current_module(trusted)
+        if (
+            trusted.origin is not InvocationOrigin.COMMAND
+            or trusted.parent_id is not None
+            or trusted.grant_id is not None
+            or trusted.conversation_kind
+            not in (InvocationConversationKind.DIRECT, InvocationConversationKind.GROUP)
+            or not trusted.bot_self_id
+            or capability is None
+            or not (
+                capability.privacy_floor is PrivacyFloor.OWNER
+                and trusted.conversation_kind is InvocationConversationKind.DIRECT
+                and result.privacy is Privacy.PRIVATE
+                or capability.privacy_floor is PrivacyFloor.PUBLIC
+                and result.privacy is Privacy.PUBLIC
+                and result.command_reply is not None
+            )
+            or result.status is not ResultStatus.SUCCESS
+            or type(index) is not int
+            or not 1 <= index <= 8
+        ):
+            return _failure("invocation_unavailable")
+        return await self._command(trusted, CommandOutput(result), prompt_index=index)
+
     async def _command(
-        self, invocation: InvocationView, request: CommandOutput
+        self, invocation: InvocationView, request: CommandOutput, *, prompt_index=None
     ) -> OutputResult:
         image = {}
         try:
-            return await self._command_output(invocation, request, image)
+            return await self._command_output(invocation, request, image, prompt_index)
         finally:
             context = image.get("context")
             if context is not None:
                 self._generated_png.release(context)
-            if image.get("collage") and not image.get("transferred"):
-                self._release_collage_image(image)
+            if not image.get("transferred"):
+                self._release_prepared(image)
 
-    async def _command_output(self, invocation, request, image) -> OutputResult:
+    async def _command_output(
+        self, invocation, request, image, prompt_index
+    ) -> OutputResult:
         validate_contract(invocation)
         async with self._serialized_invocation(invocation.invocation_id):
             result = request.result
@@ -607,6 +659,8 @@ class OutputService:
                 )
                 await self._check_result_authority(invocation, capability, result)
                 target = await self._target(invocation, result.privacy)
+                if result.status is ResultStatus.HANDLED_NO_OUTPUT:
+                    return await self._no_output(invocation, result, target)
                 if result.analysis_request is not None:
 
                     async def analysis_current():
@@ -616,14 +670,20 @@ class OutputService:
                         invocation, target, result, current=analysis_current
                     )
                 with measure_stage("render"):
-                    rendered = await self._render(
-                        result,
-                        invocation=invocation,
-                        target=target,
-                        image=image
-                        if (public_command or collage or owned_image)
-                        else None,
-                    )
+                    if result.command_reply is not None:
+                        rendered = result.command_reply
+                        image["prepared"] = await self._prepare_reply(
+                            invocation, result, target, prompt_index=prompt_index
+                        )
+                    else:
+                        rendered = await self._render(
+                            result,
+                            invocation=invocation,
+                            target=target,
+                            image=image
+                            if (public_command or collage or owned_image)
+                            else None,
+                        )
                     if image.get("collage"):
                         try:
                             await self._prepare_collage_image(
@@ -636,6 +696,8 @@ class OutputService:
                             image.clear()
                 self._admission.check(self._root_lease(invocation))
             except _OutputFailure as exc:
+                if prompt_index is not None:
+                    return _failure(exc.code)
                 return await self._controlled(
                     invocation,
                     result.result_id,
@@ -643,6 +705,8 @@ class OutputService:
                     exc.code,
                 )
             except Exception:
+                if prompt_index is not None:
+                    return _failure("output_unavailable")
                 return await self._controlled(
                     invocation,
                     result.result_id,
@@ -659,7 +723,7 @@ class OutputService:
                         tuple(ref.digest for _, ref in image["pages"])
                         if image.get("collage")
                         else image["reference"].digest
-                        if image
+                        if "reference" in image
                         else None
                     ),
                     "privacy": result.privacy,
@@ -668,7 +732,9 @@ class OutputService:
                 }
             )
             try:
-                claim = await self._claim(invocation, result.result_id, fingerprint)
+                claim = await self._claim(
+                    invocation, result.result_id, fingerprint, prompt_index=prompt_index
+                )
             except _OutputInProgress:
                 return OutputResult(OutputStatus.IN_PROGRESS, result=request)
             except _OutputFailure as exc:
@@ -795,7 +861,7 @@ class OutputService:
                 if not isinstance(sending, RootOutputClaim):
                     raise RuntimeError("root send has no persisted SENDING claim")
                 try:
-                    if image.get("collage"):
+                    if "prepared" in image:
                         prepared = image["prepared"]
                         try:
                             prepared.require(invocation, result, target)
@@ -893,14 +959,14 @@ class OutputService:
 
             send_name = f"root-output:{invocation.module_id}:{invocation.invocation_id}"
             observer_registered = False
-            if image.get("collage"):
+            if "prepared" in image:
                 observer = getattr(self._send_scheduler, "observe_completion", None)
                 if not callable(observer):
-                    self._release_collage_image(image)
+                    self._release_prepared(image)
                     return await self._complete_controlled_claim(
                         claim, "output_unavailable"
                     )
-                observer(send_name, lambda _task: self._release_collage_image(image))
+                observer(send_name, lambda _task: self._release_prepared(image))
                 observer_registered = True
 
             try:
@@ -939,7 +1005,7 @@ class OutputService:
                 if isinstance(failure, str):
                     return _failure(failure)
                 return OutputResult(OutputStatus.IN_PROGRESS, result=request)
-            if image.get("collage"):
+            if observer_registered:
                 image["transferred"] = True
             try:
                 return await asyncio.wait_for(
@@ -951,6 +1017,55 @@ class OutputService:
                     result=request,
                     error_code="host_send_timeout",
                 )
+
+    async def _no_output(self, invocation, result, target) -> OutputResult:
+        try:
+            claim = await self._claim(
+                invocation,
+                result.result_id,
+                _fingerprint({"result": result, "target": target}),
+            )
+        except _OutputInProgress:
+            return OutputResult(OutputStatus.IN_PROGRESS)
+        except _OutputFailure as exc:
+            return _failure(exc.code)
+
+        async def current():
+            await self._validate_command_current(invocation, result, target)
+            self._admission.check(self._root_lease(invocation))
+
+        try:
+            await current()
+        except (_OutputFailure, AdmissionError) as exc:
+            code = (
+                exc.code
+                if isinstance(exc, _OutputFailure)
+                else "invocation_unavailable"
+            )
+            if claim.state is RootOutputState.CLAIMED:
+                return await self._complete_controlled_claim(claim, code)
+            return _failure(code)
+        replay = self._replay(claim, None)
+        if replay is not None:
+            return replay
+        try:
+            completed = await self._root_outputs.complete(
+                claim,
+                None,
+                outcome=RootOutputOutcome.NO_OUTPUT,
+                completed_at=self._utc_now(),
+            )
+        except Exception:
+            return _failure("output_finish_unavailable")
+        if completed is None:
+            return OutputResult(OutputStatus.IN_PROGRESS)
+        try:
+            await current()
+        except _OutputFailure as exc:
+            return _failure(exc.code)
+        except AdmissionError:
+            return _failure("invocation_unavailable")
+        return OutputResult(OutputStatus.NO_OUTPUT)
 
     async def _validate_command_current(
         self,
@@ -1004,7 +1119,7 @@ class OutputService:
         now = self._utc_now()
         try:
             current = await self._root_outputs.claim(
-                invocation.invocation_id,
+                original.root_invocation_id,
                 output_identity,
                 fingerprint,
                 original.owner_token,
@@ -1160,6 +1275,44 @@ class OutputService:
             and len(card.blocks) == 1
             and type(card.blocks[0]) in (WeightedCollage, DenseCollage)
         )
+
+    def _release_prepared(self, resources):
+        prepared = resources.get("prepared")
+        if (
+            prepared is not None
+            and prepared.release is not None
+            and not resources.get("released")
+        ):
+            resources["released"] = True
+            prepared.release()
+        self._release_collage_image(resources)
+
+    async def _prepare_reply(self, invocation, result, target, *, prompt_index):
+        from .prepared_command import PreparedCommand
+
+        if (
+            self._reply_preparer is None
+            or invocation.origin is not InvocationOrigin.COMMAND
+            or invocation.parent_id is not None
+            or invocation.grant_id is not None
+            or not invocation.actor_id
+            or target.conversation is None
+            or invocation.conversation_kind is None
+            or target.conversation.kind.value != invocation.conversation_kind.value
+        ):
+            raise _OutputFailure("command_reply_unavailable")
+        prepared = await self._reply_preparer(
+            invocation, result, target, prompt_index=prompt_index
+        )
+        if type(prepared) is not PreparedCommand:
+            raise _OutputFailure("command_reply_unavailable")
+        try:
+            prepared.require(invocation, result, target)
+        except BaseException:
+            if prepared.release is not None:
+                prepared.release()
+            raise
+        return prepared
 
     def _release_collage_image(self, image: dict) -> None:
         if not image.get("collage") or image.get("released"):
@@ -1952,14 +2105,21 @@ class OutputService:
         return record
 
     async def _claim(
-        self, invocation: InvocationView, output_identity: str, fingerprint: str
+        self,
+        invocation: InvocationView,
+        output_identity: str,
+        fingerprint: str,
+        *,
+        prompt_index: int | None = None,
     ) -> RootOutputClaim:
         validate_contract(invocation)
         now = self._utc_now()
         owner_token = uuid4().hex
         try:
             claim = await self._root_outputs.claim(
-                invocation.invocation_id,
+                invocation.invocation_id
+                if prompt_index is None
+                else f"prompt:{invocation.invocation_id}:{prompt_index}",
                 output_identity,
                 fingerprint,
                 owner_token,
@@ -2000,6 +2160,8 @@ class OutputService:
             return OutputResult(status, result=request, receipt=claim.receipt)
         if claim.outcome is RootOutputOutcome.TOOL_RETURNED:
             return OutputResult(OutputStatus.TOOL_RESULT, result=request)
+        if claim.outcome is RootOutputOutcome.NO_OUTPUT:
+            return OutputResult(OutputStatus.NO_OUTPUT)
         if claim.outcome is RootOutputOutcome.SUBSCRIPTION_ENQUEUED:
             return OutputResult(OutputStatus.SUBSCRIPTION_ENQUEUED, result=request)
         return _failure(claim.error_code or "output_failed")
