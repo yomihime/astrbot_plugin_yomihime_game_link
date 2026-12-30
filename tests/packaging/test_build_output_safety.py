@@ -88,7 +88,17 @@ class BuildOutputSafetyTests(unittest.TestCase):
         }
         self.assertEqual(after_modules, before_modules)
         self.assertIn("pages/00-game-link/module-loader.js", assets)
-        self.assertEqual(len(dashboard._ASSET_PATHS), 5)
+        self.assertEqual(
+            dashboard._ASSET_PATHS,
+            {
+                "module-assets/ff14/ff14/assets/ff14-meteor.png": "a/ff14/logo.png",
+                "module-assets/ff14/ff14/assets/ff14-meteor.svg": "a/ff14/logo.svg",
+                "module-assets/ff14/ff14/pages/dist/entry.js": "a/ff14/entry.js",
+                "module-assets/ff14/ff14/pages/dist/styles.css": "a/ff14/view.css",
+                "module-assets/ff14/ff14/pages/dist/presentation-ff14.js": "a/ff14/theme.js",
+                "module-assets/ff14/ff14/pages/dist/presentation-ff14.css": "a/ff14/theme.css",
+            },
+        )
         for key, path in dashboard._ASSET_PATHS.items():
             relative = key.removeprefix("module-assets/ff14/ff14/")
             self.assertEqual(
