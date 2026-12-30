@@ -22,8 +22,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "02b3e3376fbc64be5eb2624c6f02c53331f142ef5b5cf525519c5440ed9bb214",
-      "size": 14891
+      "sha256": "5fc953ba8fcbdc6be177c2da83f8b4bf93c66dff299172eb1b0df063188f80b3",
+      "size": 16133
     },
     {
       "path": "LICENSE",
@@ -32,8 +32,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "debdeedb561ee6e6826df118efc819c2794cfc2da21a72593899e2e6d6dc5a2e",
-      "size": 32288
+      "sha256": "e815231b033ac03c10267b6e8b7158a079378ed820779daf83941566f3c0252b",
+      "size": 33814
     },
     {
       "path": "SDK-LICENSE",
@@ -102,8 +102,8 @@
     },
     {
       "path": "adapters/astrbot/message_port.py",
-      "sha256": "ee6fbfe0004aeafb5f1ceaaafa82d4f2a9d51ff1f806059d9537aa5ba26215be",
-      "size": 18924
+      "sha256": "c0a0746c9dffdaf129800a6b1e6ad76d7dc39afea3500fc064318072a46f86c4",
+      "size": 19014
     },
     {
       "path": "adapters/astrbot/notification_route.py",
@@ -127,8 +127,8 @@
     },
     {
       "path": "adapters/astrbot/runtime.py",
-      "sha256": "bc5692c2bd22f8c8bc3d857332aace90d10c428634a5dd7a452db7ca142bb29f",
-      "size": 125160
+      "sha256": "d7c8b89bee8db047b776fd404baf35bd3b81d88a2646fbafde5a918231c74982",
+      "size": 125629
     },
     {
       "path": "adapters/astrbot/tool_publisher.py",
@@ -156,14 +156,19 @@
       "size": 15335
     },
     {
+      "path": "bootstrap/dependencies.py",
+      "sha256": "6bec31bcef9d2a0ce529cad64a24e5a40e6534edf1685c86a12e4ee4712d8832",
+      "size": 4992
+    },
+    {
       "path": "bootstrap/legacy_ledger.py",
       "sha256": "877bf439bfd33531022510475fac294071584b6ede728f2b191847b7fec346a2",
       "size": 9717
     },
     {
       "path": "bootstrap/loader.py",
-      "sha256": "7de72cf3c3f78add7d9c4122088eefdeb358be9b99f60a78225e44f81394cf4b",
-      "size": 11559
+      "sha256": "c80647ebca7db85a45528a19d36240e7341e0bfcdd01c88d5dc6fb890d27484c",
+      "size": 12226
     },
     {
       "path": "bootstrap/protocol.py",
@@ -182,8 +187,8 @@
     },
     {
       "path": "core/admission.py",
-      "sha256": "25e36106198b28db74064806e5aaafa54af239ce931090ab43b545fc88df7ef2",
-      "size": 30810
+      "sha256": "31d68b3ccb1a224d0363207e6b73d4ffc5ec69c25717f71b3bbd0286b7952372",
+      "size": 31065
     },
     {
       "path": "core/collection_context.py",
@@ -302,8 +307,8 @@
     },
     {
       "path": "core/lifecycle.py",
-      "sha256": "09f4386a0c138dc238cb098acd789693240472b3d852bf2edc57e7d18f68bd56",
-      "size": 63002
+      "sha256": "a6c660dd586ee0bba35efa51c4e6c2d4419e3da92079b1d4acaf23cc865061aa",
+      "size": 64725
     },
     {
       "path": "core/policy.py",
@@ -622,8 +627,8 @@
     },
     {
       "path": "infrastructure/sync_diagnostics.py",
-      "sha256": "7074482fda0f1420b9425ec2edbfb5ce042f9009ab944cf0d8f003efc423ea7d",
-      "size": 19094
+      "sha256": "6ac5828c8aaf1042588a8fb8016bf6684cc7e8b8a0d08b05dc66b86fa86c11ce",
+      "size": 20988
     },
     {
       "path": "infrastructure/windows/__init__.py",
@@ -662,12 +667,12 @@
     },
     {
       "path": "main.py",
-      "sha256": "7b4ba5751259976fe35519c1184316ea88e901087fe1f5e526849646c2cba1d2",
-      "size": 18447
+      "sha256": "30cafa03ee5ecfb1a3d76ae3b0a1eb24b01732f649f0c3aaf6c041fa772ebca4",
+      "size": 20252
     },
     {
       "path": "metadata.yaml",
-      "sha256": "e930a8e462985d3f50e1e84a9d8963fc559f56563f7b2af91b4d4924ea702f8f",
+      "sha256": "db9f9f8a313ee98a8d142df5397b7819b37c07f6750152fe270fa75e1158071d",
       "size": 338
     },
     {
@@ -691,6 +696,11 @@
       "size": 4714
     },
     {
+      "path": "modules/ff14/assets/ff14-meteor.png",
+      "sha256": "d88b344891b64f82e28e08570120f37ebe5007322c52b2aebf586049698cb7b9",
+      "size": 4625
+    },
+    {
       "path": "modules/ff14/assets/ff14-meteor.svg",
       "sha256": "0aa9d6f75109541fd6de068ccfa3e0f63ec9fe30cdef17484256e7b3cf9b6e86",
       "size": 2799
@@ -712,13 +722,13 @@
     },
     {
       "path": "modules/ff14/features/cal_eval.py",
-      "sha256": "db0f5cd7db967aa78bd6577b2980e9fa5cf768ea9700cc012ba17bd2acde65cc",
-      "size": 30624
+      "sha256": "b3f5f319f0b3588695a17642145f8d582b2fbc52914e7fc8a9e3986c1168f042",
+      "size": 30795
     },
     {
       "path": "modules/ff14/features/cal_ics.py",
-      "sha256": "6ee79da1dcbd0064abe1d620271912a783ecde87d5384ab0e137a4788e34e508",
-      "size": 29061
+      "sha256": "116f8705b8264fd553c486fa9b7570eb637e1d63f601b83ae2b35b27de2635cd",
+      "size": 29865
     },
     {
       "path": "modules/ff14/features/cal_models.py",
@@ -727,8 +737,8 @@
     },
     {
       "path": "modules/ff14/features/cal_snapshots.py",
-      "sha256": "cbc8df868765aaa1f3911d22ca0568cb3849c6e593569059f209aa57b7a9cbcb",
-      "size": 20775
+      "sha256": "4be854aec729813eea5ab8270d01f78d718ba33ce8fbbb7fe100142bc73be4f2",
+      "size": 20992
     },
     {
       "path": "modules/ff14/features/cal_subs.py",
@@ -737,8 +747,8 @@
     },
     {
       "path": "modules/ff14/features/calendar.py",
-      "sha256": "aa0f3341bfce66b123195cf7f927c50dff758c5ec3ae7b52488b8a8c9166e345",
-      "size": 20849
+      "sha256": "8e72986c6110515b5fc392ff9ad1805096c37ca9e5dbeae33e4d4018f58197f5",
+      "size": 21127
     },
     {
       "path": "modules/ff14/features/chat_context.py",
@@ -922,8 +932,8 @@
     },
     {
       "path": "modules/ff14/module.py",
-      "sha256": "44f723a1145b80433e12a2da680c8951d5dd3f4790b474620c41990a578ef834",
-      "size": 6134
+      "sha256": "35b9e44f1f9d6b7ff6227e2040ea89ddf69ecae9c320b0b0dc86128381e46540",
+      "size": 6714
     },
     {
       "path": "modules/ff14/pages/dist/entry.js",
@@ -962,8 +972,8 @@
     },
     {
       "path": "modules/ff14/yomihime.manifest.json",
-      "sha256": "d33ece5838724c4e5d75d8737ffeebb32408ec72b40444b1992a3d156b6b3309",
-      "size": 129350
+      "sha256": "c69df71379928aabf6be2a3e5095786cfba1188fd1d447c70495c1eeee5e6b8d",
+      "size": 129506
     },
     {
       "path": "pages/00-game-link/THIRD_PARTY_NOTICES.txt",
@@ -974,6 +984,11 @@
       "path": "pages/00-game-link/a/ff14/entry.js",
       "sha256": "7516825fd11e73adf7ad8047bf339496d49a94cccbc441d77d2453ee5a37a9dd",
       "size": 87990
+    },
+    {
+      "path": "pages/00-game-link/a/ff14/logo.png",
+      "sha256": "d88b344891b64f82e28e08570120f37ebe5007322c52b2aebf586049698cb7b9",
+      "size": 4625
     },
     {
       "path": "pages/00-game-link/a/ff14/logo.svg",
@@ -997,8 +1012,8 @@
     },
     {
       "path": "pages/00-game-link/app.js",
-      "sha256": "c5740074a617d2da585771131840414795a2e00655b18d9df42a5e49bf74db17",
-      "size": 153264
+      "sha256": "7ae1459ed5d80eb9cd2185988cf60b0e40057516cffe32fe158f8da436dad86b",
+      "size": 153334
     },
     {
       "path": "pages/00-game-link/index.html",
@@ -1157,8 +1172,8 @@
     },
     {
       "path": "presentation/command_card.py",
-      "sha256": "763e59cee436d5eb355cc1a452a561a8f7c3886f2f0835c3f8702634f40cc812",
-      "size": 14095
+      "sha256": "721eb687400d42e31ab0b429e840c507b2815808fd720cb4820e13bede04f15a",
+      "size": 14607
     },
     {
       "path": "presentation/command_text.py",
@@ -1172,8 +1187,8 @@
     },
     {
       "path": "presentation/layout_assets.py",
-      "sha256": "dca2d1081c4f8df26527b2cc8e2210ef6c792e671ba7c84703e5bffaf93aa19c",
-      "size": 21218
+      "sha256": "85bec5489e2fd749cf6be9cb68412570446f4c927777ca38b3efbf6616e7efd8",
+      "size": 22205
     },
     {
       "path": "presentation/layout_collage.py",
@@ -1197,8 +1212,8 @@
     },
     {
       "path": "presentation/layout_renderer.py",
-      "sha256": "9c5ec2986c4ed77c19eb5872c3cd6469c23e27324581eb5ea49d6bee9bfa0b2c",
-      "size": 52178
+      "sha256": "df3b0e7546dddd852144fff81ce9bed538da04ab38ffe348cc7cec6930360e82",
+      "size": 52349
     },
     {
       "path": "presentation/official_webpage.py",
@@ -1297,8 +1312,8 @@
     },
     {
       "path": "services/admin_operations.py",
-      "sha256": "d935c3123335b5e4e248e9f53a4a038c50106859af9ad6dfc86ee69fbe4ec529",
-      "size": 70082
+      "sha256": "54e72e6bc6631406ed24f7f5cf90140b945b5de8ccbd981ab63a80d69b01bd32",
+      "size": 70105
     },
     {
       "path": "services/admin_sources.py",
@@ -1382,8 +1397,8 @@
     },
     {
       "path": "services/core_runtime.py",
-      "sha256": "8d141d872acb54a2b2bb8d7a238f8f07cffd02368a0113d6096c8d43654a0ad3",
-      "size": 108424
+      "sha256": "02767a92c0fe290253e8420ecaa37c9291e84390cf06bfc38be3dc601a70b84d",
+      "size": 109842
     },
     {
       "path": "services/delivery.py",
@@ -1462,8 +1477,8 @@
     },
     {
       "path": "services/ingress.py",
-      "sha256": "9bc9224da135f5e700f7aa415ea8cf0d6529758575d72a9e7729fe153a675404",
-      "size": 8081
+      "sha256": "05a478f73fbff673d8db5a424bac9a281e57f586d8464ccb093acd27ac736eed",
+      "size": 8163
     },
     {
       "path": "services/jobs.py",
@@ -1517,8 +1532,8 @@
     },
     {
       "path": "services/output.py",
-      "sha256": "a1f9835d34def46bb8854236bb5ff01f2078ff9ccb2eca0d94e47205970fbc95",
-      "size": 99415
+      "sha256": "cd0da94804bafd5ee0cbac4261ef0beb2b073fd4af1783f73a20a8ac655a18e8",
+      "size": 101810
     },
     {
       "path": "services/owner_authority.py",
@@ -1607,8 +1622,8 @@
     },
     {
       "path": "services/scheduler.py",
-      "sha256": "4b982895c6720e50dfd0eeb28f34082ea987bb02f47b4e5bd5bb0c1e289a1504",
-      "size": 69714
+      "sha256": "5dd67e38f88a1653d222b12b9a8d6498a1fb85848637de458e28e6b90572c7c8",
+      "size": 69969
     },
     {
       "path": "services/source_authorizations.py",
@@ -1912,11 +1927,11 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "3cff5462b16f5f609959e094d85d10c49b0b48d149ef07636633ffaf97aa9c66",
+  "payload_digest": "384a8aab71f3861994a888e2521b0a4867d0fe2aacda2e29613d444955f2616b",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"
   },
-  "release": "0.2.16",
+  "release": "0.2.17",
   "schema": "ygl.release/2"
 }

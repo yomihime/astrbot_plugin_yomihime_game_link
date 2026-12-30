@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from ygl_test_subject.core.contracts.validation_boundary import validate_contract
@@ -157,6 +159,23 @@ def _state(decision, revision: int = 1) -> EvaluationState:
 
 
 class CalendarEvaluationTests(unittest.TestCase):
+    def test_missing_parser_preserves_reminder_state_for_a_complete_observation(self):
+        evaluator = CalendarDailySummaryEvaluator()
+        subscription = _subscription()
+        previous = _state(
+            evaluator.evaluate(
+                subscription,
+                _observation(datetime(2026, 9, 29, 23, 59, tzinfo=UTC)),
+                None,
+            )
+        )
+        due = _observation(datetime(2026, 9, 30, 0, 5, tzinfo=UTC))
+        with mock.patch.dict(sys.modules, {"icalendar": None}):
+            decision = evaluator.evaluate(subscription, due, previous)
+        self.assertFalse(decision.triggered)
+        self.assertEqual(dict(decision.state), dict(previous.value))
+        self.assertTrue(evaluator.evaluate(subscription, due, previous).triggered)
+
     def test_all_reviewed_variants_and_untrusted_qualified_flag_preserve_state(self):
         evaluator = CalendarDailySummaryEvaluator()
         for region in ("cn", "global"):

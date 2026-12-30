@@ -1271,7 +1271,7 @@ def render_document(
     required images fail the whole render. Neither path performs dispatch.
     """
     from .card_bitmap import _BoundedBuffer
-    from .layout_assets import rasterize_asset
+    from .layout_assets import SvgBackendUnavailable, rasterize_asset
 
     try:
         from PIL import Image as PillowImage
@@ -1321,8 +1321,10 @@ def render_document(
                         )
                     ) as asset:
                         image.paste(asset, (round(x0 * 2), round(y0 * 2)), asset)
-                except BitmapUnavailable:
+                except BitmapUnavailable as exc:
                     if item.asset.required:
+                        if isinstance(exc, SvgBackendUnavailable):
+                            exc.header_logo = item.asset is document.logo
                         raise
                     draw.rounded_rectangle(
                         tuple(round(v * 2) for v in item.box),

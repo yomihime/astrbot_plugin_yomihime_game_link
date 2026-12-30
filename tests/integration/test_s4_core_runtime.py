@@ -165,6 +165,8 @@ class CoreRuntimeIntegrationTests(unittest.TestCase):
                     sys.executable,
                     "-I",
                     "-B",
+                    "-X",
+                    "utf8",
                     str(script),
                     str(run / "deployment"),
                     mode,

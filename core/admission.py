@@ -57,6 +57,10 @@ class CapabilityUnavailable(AdmissionError):
 
     code = "capability_unavailable"
 
+    def __init__(self, message, *, dependency_missing=False):
+        super().__init__(message)
+        self.dependency_missing = dependency_missing
+
 
 class MutationReentryError(RuntimeError):
     """A mutation callback attempted to acquire the non-reentrant control gate."""
@@ -597,7 +601,10 @@ class AdmissionController(AdmissionPort):
             raise CapabilityUnavailable("capability health query is invalid")
         health, revision = value
         if health.status is not HealthStatus.AVAILABLE:
-            raise CapabilityUnavailable("capability is not available")
+            raise CapabilityUnavailable(
+                "capability is not available",
+                dependency_missing=health.reason == "dependency_missing",
+            )
         return health, revision
 
     def _dependencies(

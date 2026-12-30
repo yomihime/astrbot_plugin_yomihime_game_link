@@ -22,7 +22,7 @@ from ....yomihime_game_link_sdk.subscriptions import ObservationCompleteness
 from .cal_diag import current_bound, diagnosed
 from .cal_diag import diagnostic as _diagnostic
 from .cal_eval import CalendarSourceSpec, calendar_source_spec
-from .cal_ics import MAX_BYTES, parse_ics
+from .cal_ics import MAX_BYTES, CalendarDependencyMissing, calendar_available, parse_ics
 from .cal_models import CalendarOccurrence, Completeness
 
 COLLECTION = "calendar_snapshots"
@@ -89,6 +89,8 @@ class CalendarSnapshots:
     async def synchronize(
         self, invocation, region: str, *, interval_seconds: int, mode: str = "due"
     ) -> bool:
+        if not calendar_available():
+            raise CalendarDependencyMissing()
         if region not in ("cn", "global") or mode not in ("due", "cold", "manual"):
             raise ValueError("invalid calendar synchronization input")
         if type(interval_seconds) is not int or interval_seconds not in (
@@ -342,6 +344,8 @@ class CalendarSnapshots:
         cold_sync: bool = False,
         manual: bool = False,
     ) -> CalendarSourceSnapshot:
+        if not calendar_available():
+            raise CalendarDependencyMissing()
         if manual or cold_sync:
             await _diagnostic(
                 "sync_start", region=region, trigger="manual" if manual else "cold"

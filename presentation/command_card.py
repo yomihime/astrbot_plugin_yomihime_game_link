@@ -49,6 +49,19 @@ class CommandPresentation:
     text: str
     bitmap: RenderedBitmap | None = None
     bitmaps: tuple[RenderedBitmap, ...] = ()
+    image_failure: str | None = None
+    svg_logo_failed: bool = False
+
+
+def _unavailable(text, error):
+    from .layout_assets import SvgBackendUnavailable
+
+    if isinstance(error, SvgBackendUnavailable):
+        return CommandPresentation(
+            text, image_failure=error.code, svg_logo_failed=error.header_logo
+        )
+    reason = error.reason if isinstance(error, BitmapUnavailable) else "render_error"
+    return CommandPresentation(text, image_failure=reason)
 
 
 @dataclass(frozen=True)
@@ -193,8 +206,8 @@ class CommandCardRenderer:
             content_limit = 160_000 if dense else _MAX_CONTENT
             self._budget(replace(document, card=None), limit=content_limit)
             spec, text = self._project(document, audience, limit=content_limit)
-        except BitmapUnavailable:
-            return CommandPresentation(TOO_LARGE)
+        except BitmapUnavailable as exc:
+            return _unavailable(TOO_LARGE, exc)
         fallback = text if self._fits_text(text) else TOO_LARGE
         if not image:
             return CommandPresentation(fallback)
@@ -222,9 +235,8 @@ class CommandCardRenderer:
                     bitmap = render_card(
                         spec, font_provider=self._font_provider_factory()
                     )
-        except Exception:
-            bitmap = None
-            bitmaps = ()
+        except Exception as exc:
+            return _unavailable(fallback, exc)
         return CommandPresentation(fallback, bitmap, bitmaps)
 
     def help(
@@ -251,8 +263,8 @@ class CommandCardRenderer:
             # Help has no module result resource; validate its actual PNG bytes
             # here before handing it to the exact-event Host adapter.
             validate_png(bitmap)
-        except Exception:
-            bitmap = None
+        except Exception as exc:
+            return _unavailable(fallback, exc)
         return CommandPresentation(fallback, bitmap)
 
     def _fits_text(self, text):

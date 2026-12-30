@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from time import monotonic
+from unittest.mock import patch
 from uuid import uuid4
 
 from ygl_test_subject.core.admission import AdmissionError
@@ -257,6 +258,42 @@ def _candidate_package(package_id, module):
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_late_health_cannot_publish_to_a_revoked_or_replaced_run(self):
+        for quiesce in (False, True):
+            with self.subTest(quiesce=quiesce):
+                registry = _registry()
+                controller = LifecycleController(registry)
+                missing = HealthReport(
+                    {
+                        "read": CapabilityHealth(
+                            HealthStatus.UNAVAILABLE, "dependency_missing"
+                        )
+                    }
+                )
+                with patch.object(_Instance, "check_health", return_value=missing):
+                    state, instance = await _activate(registry, controller)
+                original = instance.check_health
+                current = True
+
+                async def probe():
+                    nonlocal current
+                    if quiesce:
+                        controller.quiesce("pkg/mod", uuid4().hex, "test")
+                    else:
+                        current = False
+                    return await original()
+
+                with patch.object(instance, "check_health", probe):
+                    self.assertEqual(
+                        await controller.refresh_dependency_health(
+                            "pkg/mod", lambda: current
+                        ),
+                        0,
+                    )
+                after = controller.state("pkg/mod")
+                self.assertIs(after.health_report, state.health_report)
+                self.assertEqual(after.health_revisions, state.health_revisions)
+
     async def test_injected_utc_clock_is_forwarded_to_real_admission(self):
         fixed = datetime(2026, 1, 1, tzinfo=UTC)
         controller = LifecycleController(_registry(), utc_clock=lambda: fixed)

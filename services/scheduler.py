@@ -73,6 +73,7 @@ from ..yomihime_game_link_sdk.errors import (
     AccessDenied,
     InvalidInvocation,
     OperationTimeout,
+    ServiceUnavailable,
     SourceHttpError,
 )
 from ..yomihime_game_link_sdk.services import ConfigSnapshot, InvocationServiceBinder
@@ -1314,8 +1315,14 @@ class SharedCollectionScheduler:
             )
             core_final = "error" if result.committed else "not_committed"
             return result
-        except Exception:
-            trace_event("core_failure", code="error")
+        except Exception as exc:
+            code = "error"
+            if (
+                isinstance(exc, ServiceUnavailable)
+                and vars(type(exc)).get("code") == "dependency_missing"
+            ):
+                code = "dependency_missing"
+            trace_event("core_failure", code=code)
             if lease is None:
                 return None
             result = await self._commit_failed_outcome(

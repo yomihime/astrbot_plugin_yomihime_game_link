@@ -47,7 +47,7 @@ def runtime_files():
                 path.is_file()
                 and "__pycache__" not in path.parts
                 and path.suffix
-                in {".py", ".sql", ".json", ".svg", ".css", ".js", ".html"}
+                in {".py", ".sql", ".json", ".svg", ".png", ".css", ".js", ".html"}
             ):
                 result[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     return result

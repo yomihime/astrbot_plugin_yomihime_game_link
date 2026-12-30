@@ -68,6 +68,9 @@ class PreDispatchRejectionTests(unittest.IsolatedAsyncioTestCase):
         for origin in (InvocationOrigin.COMMAND, InvocationOrigin.LLM_TOOL):
             for refusal in (
                 CapabilityUnavailable("private provider detail"),
+                CapabilityUnavailable(
+                    "private provider detail", dependency_missing=True
+                ),
                 AdmissionError("stale"),
             ):
                 with self.subTest(origin=origin, refusal=type(refusal).__name__):
@@ -82,6 +85,11 @@ class PreDispatchRejectionTests(unittest.IsolatedAsyncioTestCase):
                             origin, "pkg/module", "read", {}, ingress=self.ingress()
                         )
                     self.assertNotIn("private", str(caught.exception))
+                    if isinstance(refusal, CapabilityUnavailable):
+                        self.assertIs(
+                            caught.exception.dependency_missing,
+                            refusal.dependency_missing,
+                        )
                     runtime.gateway.invoke_command.assert_not_awaited()
                     runtime.gateway.invoke_tool.assert_not_awaited()
                     runtime.output.route.assert_not_awaited()
@@ -93,6 +101,12 @@ class PreDispatchRejectionTests(unittest.IsolatedAsyncioTestCase):
     ):
         for error, current, expected in (
             (HostIngressUnavailable(), True, "模块或依赖服务暂时不可用。"),
+            (
+                HostIngressUnavailable(dependency_missing=True),
+                True,
+                "这项功能缺少运行依赖，请管理员查看启动日志，补齐依赖后重载。",
+            ),
+            (HostIngressUnavailable(dependency_missing=True), False, None),
             (HostIngressUnavailable(), False, None),
             (RuntimeError("send may have started"), True, None),
         ):

@@ -21,8 +21,10 @@ from ygl_test_subject.infrastructure.sync_diagnostics import (
     emit,
     measure_stage,
     record_cache_batch_results,
+    record_image_fallback,
 )
 from ygl_test_subject.modules.ff14.features.cal_diag import DECLARATION
+from ygl_test_subject.modules.ff14.features.cal_ics import CalendarDependencyMissing
 from ygl_test_subject.services.diagnostics import (
     BoundDiagnostics,
     DiagnosticPolicy,
@@ -378,7 +380,14 @@ class SyncDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_background_core_success_typed_deadline_timeout_cancel_and_commit_error(
         self,
     ):
-        for mode in ("success", "deadline", "timeout", "cancel", "commit_error"):
+        for mode in (
+            "success",
+            "deadline",
+            "timeout",
+            "cancel",
+            "commit_error",
+            "dependency_missing",
+        ):
             with self.subTest(mode=mode):
                 fixture = background_fixture.BackgroundSchedulerTests()
                 await fixture.asyncSetUp()
@@ -392,6 +401,8 @@ class SyncDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                         entered.set()
                         if mode == "deadline":
                             raise ScopeDeadlineExceeded(SECRET)
+                        if mode == "dependency_missing":
+                            raise CalendarDependencyMissing()
                         if mode in ("timeout", "cancel"):
                             await asyncio.Event().wait()
                         return await original(context, parameters, previous)
@@ -425,10 +436,16 @@ class SyncDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                             "timeout": "error",
                             "cancel": "cancelled",
                             "commit_error": "not_committed",
+                            "dependency_missing": "error",
                         }[mode],
                     )
                     if mode == "deadline":
                         self.assertEqual(trace["core_failure_code"], "core_deadline")
+                    if mode == "dependency_missing":
+                        self.assertEqual(
+                            trace["core_failure_code"], "dependency_missing"
+                        )
+                        self.assertEqual(trace["network_attempts"], 0)
                     if mode == "timeout":
                         self.assertEqual(
                             trace["core_failure_code"], "collector_timeout"
@@ -618,6 +635,36 @@ class SyncDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                         await pending
                     if mode == "deadline":
                         fixture.issuer.release(view)
+
+    def test_image_failures_only_extend_public_command_traces_with_stable_codes(self):
+        warnings = []
+        diagnostics = SyncDiagnostics(warning_sink=warnings.append)
+        self.addCleanup(diagnostics.close)
+        for index, (origin, public) in enumerate(
+            [("command", False), ("web_public", True), ("command", True)]
+        ):
+            trace_id = f"{index:032x}"
+            token = diagnostics.activate(trace_id, origin, public=public)
+            try:
+                emit("core_start", budget_ms=1000)
+                emit("core_final", code="completed")
+            finally:
+                diagnostics.reset(token)
+            with diagnostics.command_output(trace_id):
+                record_image_fallback("svg_missing", used_png_logo=True)
+        self.assertEqual(len(warnings), 1)
+        warning = warnings[0]
+        self.assertEqual(warning["trace"], trace_id)
+        self.assertEqual(warning["category"], "svg_missing")
+        self.assertEqual(warning["stage"], "image_fallback")
+        self.assertEqual(warning["fallback"], "png_logo")
+        with diagnostics.command_output(trace_id):
+            record_image_fallback("svg_missing", used_png_logo=True)
+            record_image_fallback(SECRET)
+        self.assertEqual(len(warnings), 2)
+        self.assertEqual(warnings[-1]["category"], "render_error")
+        self.assertEqual(warnings[-1]["fallback"], "text")
+        self.assertNotIn(SECRET, repr(warnings) + repr(diagnostics.snapshot()))
 
     async def test_terminal_warning_ignores_stale_and_cancelled_work(self):
         warnings = []

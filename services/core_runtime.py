@@ -844,6 +844,25 @@ class CoreRuntime:
     def restore_failures(self) -> tuple[ExtensionRestoreFailure, ...]:
         return self.extension_runtime.restore_failures
 
+    async def refresh_dependency_health(self, current: Callable[[], bool]) -> int:
+        """Recheck only bundled modules owned by the installed Core."""
+
+        def accepting():
+            return self._accepting and not self._closing and current()
+
+        restored = 0
+        for module_id, expected in self._trusted_bundled_manifests.items():
+            if not accepting():
+                break
+            module = self.registry.snapshot().modules.get(module_id)
+            if module is not None and _matches_trusted_bundled_manifest(
+                module.manifest, expected
+            ):
+                restored += await self.lifecycle.refresh_dependency_health(
+                    module_id, accepting
+                )
+        return restored
+
     @property
     def pump_failures(self) -> tuple[CoreRuntimeFailure, ...]:
         return self._pump_failures + tuple(
@@ -1109,7 +1128,7 @@ class CoreRuntime:
             invocation, document, current=current
         )
 
-    async def _command_card_logo(self, module_id):
+    async def _command_card_logo(self, module_id, *, raster=False):
         """Bind only the current manifest's declared, hash-verified static logo."""
         from ..extensions.page_resources import capture_page_resources
         from ..yomihime_game_link_sdk.cards import Asset
@@ -1119,6 +1138,18 @@ class CoreRuntime:
         path = display.logo_resource if display is not None else None
         if path is None:
             return None
+        if raster:
+            # Only bundled modules can opt into a paired, reviewed PNG logo.
+            expected = self._trusted_bundled_manifests.get(module_id)
+            if (
+                not path.endswith(".svg")
+                or expected is None
+                or not _matches_trusted_bundled_manifest(module.manifest, expected)
+            ):
+                return None
+            path = path.removesuffix(".svg") + ".png"
+            if not any(item.path == path for item in expected.resources):
+                return None
         package_id, local_id = module_id.split("/", 1)
         candidate = self.extension_runtime.candidate(package_id)
         package = candidate.package if candidate is not None else None
@@ -1891,8 +1922,10 @@ class CoreRuntime:
             try:
                 try:
                     self.lifecycle.admission.admit(view, capability_id)
-                except CapabilityUnavailable:
-                    raise HostIngressUnavailable() from None
+                except CapabilityUnavailable as exc:
+                    raise HostIngressUnavailable(
+                        dependency_missing=exc.dependency_missing
+                    ) from None
                 if origin is InvocationOrigin.LLM_TOOL:
                     self._host_ingress_authority.attach_message(
                         self.issuer, view, accepted_ingress

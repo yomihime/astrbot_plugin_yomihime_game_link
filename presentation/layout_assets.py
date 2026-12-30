@@ -563,6 +563,19 @@ def _raster(
         raise BitmapUnavailable("invalid_input") from None
 
 
+class SvgBackendUnavailable(BitmapUnavailable):
+    """Failure after validating an SVG. Only stable codes leave the renderer."""
+
+    def __init__(self, code: str):
+        super().__init__(
+            "invalid_input"
+            if code in ("svg_render", "svg_output")
+            else "dependency_missing"
+        )
+        self.code = code
+        self.header_logo = False
+
+
 def rasterize_asset(
     asset: Asset,
     width: int,
@@ -620,8 +633,13 @@ def rasterize_asset(
     _pillow()
     try:
         import resvg_py
+    except ModuleNotFoundError as exc:
+        code = "svg_missing" if exc.name == "resvg_py" else "svg_load"
+        raise SvgBackendUnavailable(code) from None
     except (ImportError, OSError):
-        raise BitmapUnavailable("dependency_missing") from None
+        raise SvgBackendUnavailable("svg_load") from None
+    if not callable(getattr(resvg_py, "svg_to_bytes", None)):
+        raise SvgBackendUnavailable("svg_api")
     try:
         content = resvg_py.svg_to_bytes(
             svg_string=svg.decode("utf-8"),
@@ -629,6 +647,15 @@ def rasterize_asset(
             height=height,
             skip_system_fonts=True,
         )
+    except (ImportError, OSError):
+        raise SvgBackendUnavailable("svg_load") from None
+    except TypeError:
+        raise SvgBackendUnavailable("svg_api") from None
     except Exception:
-        raise BitmapUnavailable("invalid_input") from None
-    return _raster(content, "png", width, height, exact_size=True)
+        raise SvgBackendUnavailable("svg_render") from None
+    try:
+        return _raster(content, "png", width, height, exact_size=True)
+    except BitmapUnavailable as exc:
+        if exc.reason != "invalid_input":
+            raise
+        raise SvgBackendUnavailable("svg_output") from None

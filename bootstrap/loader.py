@@ -52,6 +52,9 @@ class CoreGeneration:
         self.runtime = None
         self.cleanup_task = None
         self.startup_io = None
+        self.install_task = None
+        self.feature_install_pending = False
+        self.dependency_health_pending = False
         self.cleanup_complete = False
         self.durable_fenced = False
         self.state = "parked"
@@ -121,6 +124,15 @@ class CoreGeneration:
             if work.done():
                 self.startup_io = None
 
+    async def install_dependencies(self, operation, *, timeout):
+        # A slow mirror must not block unrelated features. Keep ownership until
+        # the host installer finishes, including in-process pip on older Hosts.
+        task = self.install_task = asyncio.create_task(operation)
+        done, _ = await asyncio.wait((task,), timeout=timeout)
+        if done:
+            task.result()
+        return bool(done)
+
     def sync_fence(self):
         if self.receipt is None or self._released:
             return
@@ -171,6 +183,8 @@ class CoreGeneration:
             await asyncio.gather(cleanup, return_exceptions=True)
         if self.runtime is not None:
             await self.runtime.cleanup_until_quiet()
+        if self.install_task is not None:
+            await asyncio.gather(self.install_task, return_exceptions=True)
         # Existing external I/O tickets can outlive their canceled waiters. Keep
         # code/resources until those exact operations have drained as well.
         while self.kernel._record(self.scope).tickets:

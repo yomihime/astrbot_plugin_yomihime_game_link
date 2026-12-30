@@ -15,6 +15,7 @@ from ...yomihime_game_link_sdk.services import (
 from ...yomihime_game_link_sdk.storage import JsonObject
 from .config import FF14ConfigSnapshot
 from .features.cal_eval import CalendarDailySummaryEvaluator
+from .features.cal_ics import calendar_available
 from .features.cal_snapshots import CalendarSnapshots
 from .features.cal_subs import CalendarSubscriptionHandler
 from .features.calendar import CalendarCollector, CalendarQuery, CalendarSyncCollector
@@ -134,6 +135,17 @@ class FF14Module:
         else:
             default = CapabilityHealth(HealthStatus.AVAILABLE)
             capabilities = {capability: default for capability in CAPABILITY_IDS}
+            if not calendar_available():
+                # Existing subscriptions must remain inspectable and cancellable.
+                missing = CapabilityHealth(
+                    HealthStatus.UNAVAILABLE, "dependency_missing"
+                )
+                for capability in (
+                    CAPABILITY_CALENDAR_QUERY,
+                    CAPABILITY_CALENDAR_SUBSCRIPTION_CREATE,
+                    CAPABILITY_CALENDAR_SUBSCRIPTION_UPDATE,
+                ):
+                    capabilities[capability] = missing
         return HealthReport(capabilities=capabilities)
 
 

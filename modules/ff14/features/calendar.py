@@ -34,7 +34,12 @@ from .cal_eval import (
     calendar_warning_messages,
     load_timezone,
 )
-from .cal_ics import MAX_WINDOW, parse_ics
+from .cal_ics import (
+    MAX_WINDOW,
+    CalendarDependencyMissing,
+    calendar_available,
+    parse_ics,
+)
 from .cal_models import CalendarOccurrence, CalendarParseResult, Completeness
 from .cal_snapshots import CalendarSnapshots, CalendarSourceSnapshot
 
@@ -65,6 +70,8 @@ class CalendarSourceReader:
         display_timezone: str,
         reject_floating: bool,
     ) -> CalendarSourceSnapshot:
+        if not calendar_available():
+            raise CalendarDependencyMissing()
         region = normalize_region(region)
         failures: list[str] = []
         attempts: list[tuple[CalendarSourceSpec, bytes, CalendarParseResult]] = []
@@ -327,6 +334,8 @@ class CalendarQuery:
     async def invoke(
         self, context: InvocationView, parameters: JsonObject
     ) -> CapabilityResult:
+        if not calendar_available():
+            return _error(ErrorCode.MODULE_UNAVAILABLE, "日历解析依赖不可用。")
         config = self._config or FF14ConfigSnapshot.from_values(
             (await self._services.config.current()).values
         )

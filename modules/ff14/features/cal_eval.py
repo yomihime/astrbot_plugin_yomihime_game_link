@@ -11,8 +11,6 @@ from typing import Mapping, Sequence
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dateutil.tz import datetime_exists, resolve_imaginary
-
 from ....yomihime_game_link_sdk import cards
 from ....yomihime_game_link_sdk.display import (
     DisplayDocument,
@@ -32,6 +30,7 @@ from ....yomihime_game_link_sdk.subscriptions import (
     SubscriptionView,
 )
 from ..presentation import ff14_card
+from .cal_ics import calendar_available
 from .cal_models import CalendarOccurrence
 
 SUMMARY_TYPE_ID = "ff14.calendar.daily_summary"
@@ -398,7 +397,10 @@ class CalendarDailySummaryEvaluator:
         previous_state: EvaluationState | None,
     ) -> EvaluationDecision:
         prior = _state_object(previous_state)
-        if observation.completeness is not ObservationCompleteness.COMPLETE:
+        if (
+            observation.completeness is not ObservationCompleteness.COMPLETE
+            or not calendar_available()
+        ):
             return EvaluationDecision(_preserved_state(prior), False)
 
         try:
@@ -696,6 +698,8 @@ def _parse_date(value: object) -> date | None:
 
 
 def _local_midnight(day: date, zone: ZoneInfo) -> datetime:
+    from dateutil.tz import datetime_exists, resolve_imaginary
+
     value = datetime.combine(day, time.min).replace(tzinfo=zone, fold=0)
     if not datetime_exists(value):
         value = resolve_imaginary(value)
@@ -708,6 +712,7 @@ def _local_due_instant(day: date, due_time: time, zone: ZoneInfo) -> datetime:
     Ambiguous wall times use fold zero. A gap advances to the first valid local
     second after the gap, rather than shifting by the gap's full duration.
     """
+    from dateutil.tz import datetime_exists, resolve_imaginary
 
     wall_time = datetime.combine(day, due_time)
     candidate = wall_time.replace(tzinfo=zone, fold=0)

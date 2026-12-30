@@ -19,6 +19,14 @@ def _requirements(filename):
 
 
 class RuntimeDependencyTests(unittest.TestCase):
+    def test_bootstrap_only_recovers_declared_runtime_packages(self):
+        from ygl_test_subject.bootstrap.dependencies import RUNTIME_REQUIREMENTS
+
+        self.assertCountEqual(
+            list(RUNTIME_REQUIREMENTS.values()),
+            [str(req) for req in _requirements("requirements.txt")],
+        )
+
     def test_runtime_requirements_track_required_apis(self):
         expected = {
             "aiohttp": ">=3.12",

@@ -214,5 +214,6 @@ class HostIngressUnavailable(RuntimeError):
     not a failure classification for arbitrary exceptions after dispatch.
     """
 
-    def __init__(self):
+    def __init__(self, *, dependency_missing=False):
         super().__init__("module_unavailable")
+        self.dependency_missing = dependency_missing

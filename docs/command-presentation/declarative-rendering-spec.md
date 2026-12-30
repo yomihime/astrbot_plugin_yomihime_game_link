@@ -182,7 +182,8 @@ Core parser 的直接调用失败抛 `MarkupError`，内容固定为 `Invalid bo
 - Core 根运行依赖按 `requirements.txt` 使用能返回 PNG bytes 的 `resvg_py>=0.1.6` 和提供 `Image.Resampling` 的 Pillow；SVG 使用前者的预编译 wheel，位图使用后者。样例环境在独立 requirements 中固定版本。所选 SVG 后端不要求手动安装 Cairo/DLL，不自行安装、不使用 CLI 或在线转换器后备。没有所需依赖时明确报错
 - [官方 PyPI 0.5.0 文件](https://pypi.org/project/resvg_py/0.5.0/)包含 Windows `cp310-abi3` 的 amd64/arm64/win32 wheel；[官方安装说明](https://resvg-py.readthedocs.io/en/latest/installation.html)说明不需系统库。发布 wheel 的存在本身不构成目标宿主环境的运行验收
 - 该白名单和预算是输入格式护栏，不宣称 native decoder 的安全沙箱。只用于经审查的静态模块资源；不作为任意用户上传 SVG 服务
-- `required=True` 的素材失败使整张渲染失败。`required=False` 可在原素材盒里显示有界 `alt` 文字占位；占位也必须测量，装不下仍失败，不能静默删掉原本需要的信息
+- `required=True` 的素材失败使整张渲染失败。`required=False` 可在原素材盒里显示有界 `alt` 文字占位，占位也必须测量，装不下仍失败，不能静默删掉原本需要的信息。
+- 普通命令卡片继承内置模块的页眉标志时，若 SVG 已通过输入检查但后端不可用，可用同一可信清单内已校验的同名 PNG 重新渲染一次。沿用原有预算，文字必须一致。显式 SDK 素材和其他必需图片不替换。此步骤在发送前完成。
 - `rasterize_asset` 返回调用方负责关闭的 RGBA 图像，不缓存；样例不调用它绘图，只调用顶层 `render_document`
 
 现有陨石是手绘近似轮廓，不是 Square Enix 官方矢量资源。素材来源和权利说明保持 [原 NOTES](../../examples/command_cards/assets/ff14-meteor.NOTES.txt)，未扩大授权声明。

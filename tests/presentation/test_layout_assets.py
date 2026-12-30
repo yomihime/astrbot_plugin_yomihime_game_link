@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageChops, ImageStat, PngImagePlugin
 from ygl_test_subject.presentation import layout_assets as assets
 from ygl_test_subject.presentation.card_bitmap import BitmapUnavailable
 
@@ -324,9 +324,11 @@ class LayoutAssetsTests(unittest.TestCase):
 
     def test_missing_svg_or_native_dependency_has_explicit_stable_error(self):
         original = builtins.__import__
-        for error in (
-            ImportError("missing renderer"),
-            OSError("missing native extension"),
+        for error, code in (
+            (ModuleNotFoundError(name="resvg_py"), "svg_missing"),
+            (ModuleNotFoundError(name="other"), "svg_load"),
+            (ImportError("missing renderer"), "svg_load"),
+            (OSError("missing native extension"), "svg_load"),
         ):
 
             def missing(name, *args, **kwargs):
@@ -335,9 +337,45 @@ class LayoutAssetsTests(unittest.TestCase):
                 return original(name, *args, **kwargs)
 
             with patch("builtins.__import__", side_effect=missing):
-                self.assert_reason(
-                    "dependency_missing", lambda: self.render(assets.Asset("svg", SVG))
-                )
+                with self.assertRaises(assets.SvgBackendUnavailable) as raised:
+                    self.render(assets.Asset("svg", SVG))
+                self.assertEqual(raised.exception.reason, "dependency_missing")
+                self.assertEqual(str(raised.exception), "dependency_missing")
+                self.assertEqual(raised.exception.code, code)
+                self.assertIsNone(raised.exception.__cause__)
+
+    def test_svg_backend_errors_expose_no_native_details(self):
+        import resvg_py
+
+        for error, code in (
+            (TypeError("private"), "svg_api"),
+            (RuntimeError("private"), "svg_render"),
+            (None, "svg_output"),
+        ):
+            with (
+                patch.object(
+                    resvg_py, "svg_to_bytes", side_effect=error, return_value=b"private"
+                ),
+                self.assertRaises(assets.SvgBackendUnavailable) as raised,
+            ):
+                self.render(assets.Asset("svg", SVG))
+            self.assertEqual(raised.exception.code, code)
+            self.assertNotIn("private", str(raised.exception))
+
+    def test_ff14_logo_png_preserves_the_bundled_shape_and_default_color(self):
+        root = Path(__file__).resolve().parents[2] / "modules/ff14/assets"
+        svg = assets.Asset("svg", (root / "ff14-meteor.svg").read_bytes())
+        png = assets.Asset("png", (root / "ff14-meteor.png").read_bytes())
+        with (
+            self.render(svg, 176, 176, "#ad7950") as expected,
+            self.render(png, 176, 176) as actual,
+        ):
+            self.assertIsNotNone(expected.getbbox())
+            self.assertEqual(actual.getbbox(), expected.getbbox())
+            colors = actual.getcolors(176 * 176)
+            self.assertIn((173, 121, 80, 255), {color for _, color in colors})
+            with ImageChops.difference(expected, actual) as diff:
+                self.assertLess(max(ImageStat.Stat(diff).mean), 1)
 
     def test_bad_metadata_fit_and_optional_flag_do_not_hide_failure(self):
         for asset in (

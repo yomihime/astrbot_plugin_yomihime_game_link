@@ -1294,7 +1294,7 @@ class AdminOperationsService(AdminOperations):
         reasons = {item.reason for item in health_rows if item.reason is not None}
         if "needs_config" in reasons or "configuration_missing" in reasons:
             return ModuleHealth.NEEDS_CONFIG, "needs_config"
-        if "dependency_unavailable" in reasons:
+        if reasons & {"dependency_unavailable", "dependency_missing"}:
             return ModuleHealth.DEPENDENCY_MISSING, "dependency_missing"
         if all(item.status.value == "available" for item in health_rows):
             return ModuleHealth.HEALTHY, None

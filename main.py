@@ -11,6 +11,12 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star, register
 
+from .bootstrap.dependencies import (
+    RUNTIME_REQUIREMENTS,
+    missing_requirements,
+    refresh_installed_health,
+    restore_requirements,
+)
 from .bootstrap.loader import CoreGeneration, load_installed_core
 from .extensions.hot_update_protocol import HOST_RELEASE_SCHEMA
 from .extensions.release_limits import RuntimeBundleError
@@ -84,12 +90,23 @@ def _sqlite_readonly_details(error):
     return fields
 
 
-def _startup_error_details(error, runtime_namespace=None):
-    """Describe startup failures without copying messages, paths or arbitrary codes."""
-    sqlite3 = sys.modules.get("sqlite3")
+def _startup_cause(error):
     cause = error.__cause__
     if cause is None and not error.__suppress_context__:
         cause = error.__context__
+    return cause
+
+
+def _missing_dependency(exc):
+    if isinstance(exc, ModuleNotFoundError) and type(exc.name) is str:
+        return RUNTIME_REQUIREMENTS.get(exc.name)
+    return None
+
+
+def _startup_error_details(error, runtime_namespace=None):
+    """Describe startup failures without copying messages, paths or arbitrary codes."""
+    sqlite3 = sys.modules.get("sqlite3")
+    cause = _startup_cause(error)
     fields = []
     for label, exc in (("type", error), ("cause", cause)):
         if exc is None:
@@ -98,6 +115,8 @@ def _startup_error_details(error, runtime_namespace=None):
         if len(name) > 96 or not name.isascii() or not name.isidentifier():
             name = "Exception"
         fields.append(f"{label}={name}")
+        if spec := _missing_dependency(exc):
+            fields.append(f"missing={spec}")
         if sqlite3 is not None and isinstance(exc, getattr(sqlite3, "Error", ())):
             sqlite_name = getattr(exc, "sqlite_errorname", None)
             if (
@@ -164,7 +183,7 @@ def _startup_error_details(error, runtime_namespace=None):
     "astrbot_plugin_yomihime_game_link",
     "yomihime",
     "如月怜的游戏连结：聚合游戏角色、战绩与资讯。",
-    "0.2.16",
+    "0.2.17",
 )
 class YomihimeGameLink(Star):
     """Hold no canonical SDK, business objects or mutable resource imports."""
@@ -186,6 +205,7 @@ class YomihimeGameLink(Star):
         self._start_task = None
         self._cleanup_task = None
         self._stage = "初始化"
+        self._dependency_failure = False
         self._stopping = False
         self._state = "initializing"
 
@@ -227,6 +247,9 @@ class YomihimeGameLink(Star):
             self._state = "failed"
             namespace = getattr(bundle, "namespace", None)
             if not isinstance(exc, asyncio.CancelledError):
+                self._dependency_failure = any(
+                    _missing_dependency(item) for item in (exc, _startup_cause(exc))
+                )
                 logger.error(
                     "游戏连结在%s阶段启动失败（%s）。",
                     self._stage,
@@ -345,6 +368,22 @@ class YomihimeGameLink(Star):
             from .bootstrap.release_heads import admit_signed_core
 
             admit_signed_core(self._data_root, bundle)
+        if missing_requirements():
+            self._start_stage("恢复运行依赖")
+            requirements = await generation.read_installed(
+                bundle.read_resource, "requirements.txt"
+            )
+            if self._stopping:
+                return
+            generation.require_installation()
+            await restore_requirements(generation, requirements, logger)
+            if self._stopping:
+                return
+            generation.require_installation()
+            await generation.read_installed(bundle.require_current_metadata)
+            if self._stopping:
+                return
+            generation.require_installation()
         self._start_stage("载入已安装模块")
         namespace = bundle.mount_core()
         runtime_module = await generation.read_installed(
@@ -383,6 +422,9 @@ class YomihimeGameLink(Star):
         self._running_version = self._installed_version
         self._running_digest = self._installed_digest
         self._state = generation.state = "active"
+        await refresh_installed_health(generation, logger)
+        if self._stopping or generation.state != "active":
+            return
         logger.info("游戏连结已注册页面，Core Ready=%s。", self._runtime.ready is True)
         if (
             not self._runtime.ready
@@ -463,8 +505,14 @@ class YomihimeGameLink(Star):
     @filter.command("ygl")
     async def game_link(self, event: AstrMessageEvent):
         if not self._accepting():
+            if self._state == "failed" and self._dependency_failure:
+                yield event.plain_result(
+                    "游戏连结启动时缺少模块，请管理员检查当前 AstrBot 实例的"
+                    "插件依赖并在补齐后重载。"
+                )
+                return
             status = {
-                "failed": f"游戏连结在{self._stage}阶段启动失败，请重装当前插件。",
+                "failed": f"游戏连结在{self._stage}阶段启动失败，请管理员查看启动日志。",
                 "cleanup_pending": "游戏连结正在等待上一代清理。",
                 "parked": "游戏连结正在等待运行所有权。",
             }.get(self._state, "游戏连结正在初始化。")

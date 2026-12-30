@@ -1102,6 +1102,51 @@ class LifecycleController:
         if not self._candidates[key]:
             self._candidates.pop(key, None)
 
+    async def refresh_dependency_health(
+        self, module_id: str, current: Callable[[], bool]
+    ) -> int:
+        """Recover missing dependencies without reopening gates or changing epochs."""
+        state = self._states.get(module_id)
+        if (
+            not state
+            or not state.active
+            or state.cleanup_pending
+            or not state.health_report
+        ):
+            return 0
+        previous = state.health_report.capabilities
+        missing = {
+            key
+            for key, value in previous.items()
+            if value.status is HealthStatus.UNAVAILABLE
+            and value.reason == "dependency_missing"
+        }
+        if not missing or not current():
+            return 0
+        manifest = self.registry.snapshot().module(module_id).manifest
+        async with asyncio.timeout(self._setup_timeout):
+            fresh = await self.instance(module_id).check_health()
+        _validate_health(manifest, fresh)
+        recovered = {
+            key: fresh.capabilities[key]
+            for key in missing
+            if fresh.capabilities[key].status is HealthStatus.AVAILABLE
+        }
+        if not recovered:
+            return 0
+        async with self.admission.mutation("dependency-health"):
+            if self._states.get(module_id) is not state or not current():
+                return 0
+            revisions = dict(state.health_revisions or {})
+            for key in recovered:
+                revisions[key] += 1
+            self._states[module_id] = replace_state(
+                state,
+                health_report=HealthReport({**previous, **recovered}),
+                health_revisions=revisions,
+            )
+        return len(recovered)
+
     def capability_health(
         self, module_id: str, capability_id: str
     ) -> tuple[CapabilityHealth, int]:

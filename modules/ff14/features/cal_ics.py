@@ -6,10 +6,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dateutil import rrule
-from dateutil.tz import datetime_ambiguous, datetime_exists
-from icalendar import Calendar
-
+from ....yomihime_game_link_sdk.errors import ServiceUnavailable
 from .cal_models import (
     CalendarOccurrence,
     CalendarParseResult,
@@ -47,6 +44,30 @@ _WARNING_TEXT = {
     "CONFLICTING_REVISION": "An event has conflicting revisions.",
     "ORPHAN_OVERRIDE": "An event override has no matching recurrence instance.",
 }
+
+
+class CalendarDependencyMissing(ServiceUnavailable):
+    code = "dependency_missing"
+
+
+def calendar_available() -> bool:
+    """Check the calendar APIs without making them Core import requirements."""
+    try:
+        from dateutil import rrule, tz
+        from icalendar import Calendar
+
+        return all(
+            callable(function)
+            for function in (
+                Calendar.from_ical,
+                rrule.rrulestr,
+                tz.datetime_exists,
+                tz.datetime_ambiguous,
+                tz.resolve_imaginary,
+            )
+        )
+    except (ImportError, AttributeError, OSError):
+        return False
 
 
 class _SeriesProblem(Exception):
@@ -108,6 +129,9 @@ def parse_ics(
         for line in physical_lines
     ):
         return _partial(source_id, warnings, "LINE_LIMIT")
+
+    # Import failures are local dependency problems, never malformed feeds.
+    from icalendar import Calendar
 
     try:
         calendar = Calendar.from_ical(text)
@@ -364,6 +388,8 @@ def _temporal(
 
 
 def _resolve_local(value: datetime) -> datetime:
+    from dateutil.tz import datetime_ambiguous, datetime_exists
+
     if not datetime_exists(value):
         lower = 0
         upper = 1
@@ -742,6 +768,8 @@ def _bounded_recurrence(
             if not part.upper().startswith("UNTIL=")
         ]
         rule_text = ";".join((*parts, f"UNTIL={limit_text}"))
+    from dateutil import rrule
+
     try:
         recurrence = rrule.rrulestr(rule_text, dtstart=recurrence_start)
     except Exception:

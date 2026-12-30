@@ -2750,11 +2750,18 @@ class AstrBotRuntime:
                 action.parameters,
                 ingress=ingress,
             )
-        except HostIngressUnavailable:
+        except HostIngressUnavailable as exc:
             # This narrow signal is emitted before Gateway/OutputService ran.
             # Recheck the exact event; later/unknown failures still never cause
             # a speculative second reply.
             if self._command_current(ingress):
+                if exc.dependency_missing:
+                    generation = getattr(self, "_hot_generation", None)
+                    if getattr(generation, "feature_install_pending", False):
+                        return "这项功能的运行依赖正在安装，请稍后重试。"
+                    return (
+                        "这项功能缺少运行依赖，请管理员查看启动日志，补齐依赖后重载。"
+                    )
                 return "模块或依赖服务暂时不可用。"
             return None
         except Exception:

@@ -188,6 +188,22 @@ class _Scheduler:
 
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unavailable_health_exposes_only_known_dependency_failure(self):
+        for reason, expected in (("dependency_missing", True), ("other", False)):
+            with self.subTest(reason=reason):
+
+                def health_query(module_id, capability_id, base, revision):
+                    health = CapabilityHealth(HealthStatus.UNAVAILABLE, reason)
+                    return validate_contract(health), 1
+
+                _, controller, identity = await _activate(health_query=health_query)
+                view = _view(controller, identity)
+                with self.assertRaises(CapabilityUnavailable) as caught:
+                    controller.admission.admit(view, "read")
+                self.assertIs(caught.exception.dependency_missing, expected)
+                self.assertNotIn(reason, str(caught.exception))
+                controller.issuer.release(view)
+
     async def test_health_callback_cannot_bypass_manifest_revalidation(self):
         mutate = [False]
         manifest = None

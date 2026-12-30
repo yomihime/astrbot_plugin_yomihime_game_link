@@ -64,7 +64,13 @@ _WARNING_CODES = frozenset(
     "upstream_error unparsed auth_required auth_expired module_unavailable unknown rate_limited".split()
 )
 _FAILURE_CODES = frozenset(
-    {"core_deadline", "validation_error", "error", "collector_timeout"}
+    {
+        "core_deadline",
+        "validation_error",
+        "error",
+        "collector_timeout",
+        "dependency_missing",
+    }
 )
 _QUIET_TERMINATIONS = frozenset({"cancelled", "stale"})
 _HTTP_FAILURE_CODES = frozenset(
@@ -90,6 +96,26 @@ class _Context:
 
 _current = ContextVar("runtime_diagnostic", default=None)
 _output_timing = ContextVar("command_output_timing", default=None)
+
+_IMAGE_REASONS = frozenset(
+    "svg_missing svg_load svg_api svg_render svg_output logo_unavailable "
+    "dependency_missing font_unavailable glyph_unavailable layout_overflow "
+    "byte_limit invalid_input render_error renderer_busy image_invalid image_budget "
+    "component_unavailable asset_unavailable".split()
+)
+
+
+def record_image_fallback(reason, *, used_png_logo=False):
+    """Keep a single bounded code on the existing public command output."""
+    context = _output_timing.get()
+    if context is None or context.terminal or context.trace is None:
+        return
+    if type(reason) is not str or reason not in _IMAGE_REASONS:
+        reason = "render_error"
+    context.trace["image_fallback"] = {
+        "category": reason,
+        "fallback": "png_logo" if used_png_logo else "text",
+    }
 
 
 @contextmanager
@@ -245,6 +271,27 @@ class SyncDiagnostics:
         finally:
             context.terminal = True
             _output_timing.reset(token)
+            fallback = context.trace.get("image_fallback")
+            if fallback and not self._closed:
+                trace["image_fallback"] = fallback
+                if self._warning_sink is not None:
+                    try:
+                        self._warning_sink(
+                            {
+                                "trace": invocation_id,
+                                "origin": "command",
+                                **{
+                                    k: trace[k]
+                                    for k in ("module_id", "capability_id")
+                                    if k in trace
+                                },
+                                "stage": "image_fallback",
+                                **fallback,
+                            }
+                        )
+                    except Exception:
+                        # A diagnostic sink must never trigger a second dispatch.
+                        pass
             timings = context.trace.get("stage_timings")
             if timings:
                 trace.setdefault("stage_timings", {}).update(timings)

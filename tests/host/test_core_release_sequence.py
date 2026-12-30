@@ -17,7 +17,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -80,6 +80,7 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
         channel="preview",
         migration=b"",
         ordinary=False,
+        requirements=b"",
     ):
         self.serial += 1
         root = self.root / f"install-{self.serial}"
@@ -90,7 +91,7 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
         files = {
             "main.py": f"# {tag}\n".encode(),
             "metadata.yaml": b"name: astrbot_plugin_yomihime_game_link\nauthor: yomihime\nversion: 0.2.0\n",
-            "requirements.txt": b"",
+            "requirements.txt": requirements,
             "yomihime_game_link_sdk/__init__.py": b"",
             "ygl-plugin.json": json.dumps(
                 {
@@ -265,13 +266,19 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
         shell._stopping = True
         self.assertIsNone(shell.get_ygl_endpoint_v1())
 
-    async def ordinary_runtime(self, *, lose_during_migration=False):
+    async def ordinary_runtime(
+        self, *, lose_during_migration=False, with_builtin=False
+    ):
         from tests.extensions.test_private_runtime_bundle import _release, _write
         from tests.host.test_external_packages import _Font, _Transport
         from tests.host.test_private_core_integration import runtime_files
 
         shell = self.shell()
-        installation = self.install(2, ordinary=True)
+        installation = self.install(
+            2,
+            ordinary=True,
+            requirements=(Path(__file__).parents[2] / "requirements.txt").read_bytes(),
+        )
         shell._plugin_root = installation
         files = runtime_files()
         for name in ("main.py", "metadata.yaml", "requirements.txt", "ygl-plugin.json"):
@@ -297,7 +304,12 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
             root_dir_name=installation.name,
         )
         registry = [metadata]
-        shell._host_context = SimpleNamespace(get_all_stars=lambda: registry)
+        shell._host_context = SimpleNamespace(
+            get_all_stars=lambda: registry,
+            get_registered_star=lambda name: next(
+                (item for item in registry if item.name == name), None
+            ),
+        )
         original_import = importlib.import_module
 
         class Pages:
@@ -310,7 +322,7 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
             def close(self):
                 pass
 
-        def import_test_runtime(name):
+        def import_test_runtime(name, package=None):
             if name.startswith("_ygl_runtime_"):
                 if name.endswith(".adapters.astrbot.runtime"):
                     runtime_module = original_import(name)
@@ -340,11 +352,12 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
                         db_module.MigrationRunner.apply = apply
 
                     def runtime(*args, **kwargs):
+                        if not with_builtin:
+                            kwargs["bundled_selection"] = None
                         return actual(
                             *args,
                             **kwargs,
                             font_manager_factory=_Font,
-                            bundled_selection=None,
                             plain_factory=lambda text: text,
                             chain_factory=list,
                             http_transport_factory=_Transport,
@@ -355,7 +368,7 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
                     (".adapters.astrbot.public_pages", ".adapters.astrbot.admin_pages")
                 ):
                     return SimpleNamespace(PublicPages=Pages, AdminPages=Pages)
-            return original_import(name)
+            return original_import(name, package)
 
         with patch(
             "ygl_test_subject.main.importlib.import_module",
@@ -367,6 +380,156 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
                 if shell._generation is not None:
                     self.generations.append(shell._generation)
         return shell, metadata, registry
+
+    async def test_missing_calendar_and_svg_do_not_prevent_core_or_ff14_start(self):
+        from tests.host.test_astrbot_runtime import _Context, _Event
+        from tests.host.test_private_core_integration import PrivateCoreIntegrationTest
+
+        installer = AsyncMock(side_effect=RuntimeError("private index URL"))
+        self.enterContext(
+            patch.dict(
+                sys.modules,
+                {
+                    "icalendar": None,
+                    "resvg_py": None,
+                    "astrbot.core": SimpleNamespace(
+                        pip_installer=SimpleNamespace(install=installer)
+                    ),
+                },
+            )
+        )
+        with self.assertLogs("test.astrbot.plugin.game_link", "WARNING") as logs:
+            shell, _, registry = await self.ordinary_runtime(with_builtin=True)
+            self.assertTrue(shell._runtime.ready)
+            self.assertIsNotNone(shell.get_ygl_endpoint_v1())
+            core = shell._runtime._core
+            state = core.lifecycle.state("ff14/ff14")
+            self.assertEqual(state.lifecycle.value, "active")
+            health = state.health_report.capabilities
+            self.assertEqual(
+                {
+                    k: v.reason
+                    for k, v in health.items()
+                    if v.status.value != "available"
+                },
+                {
+                    "ff14.calendar.query": "dependency_missing",
+                    "ff14.calendar.subscription.create": "dependency_missing",
+                    "ff14.calendar.subscription.update": "dependency_missing",
+                },
+            )
+            status = core.lifecycle.handlers("ff14/ff14").capabilities["status"]
+            self.assertEqual((await status.invoke(None, {})).status.value, "success")
+            self.assertEqual(
+                core.admin_operations._module_health(health.values())[1],
+                "dependency_missing",
+            )
+            sink = _Context()
+            calendar = _Event(context=sink, message="/ygl ff14 calendar cn")
+            feedback = await shell._runtime.handle_event(calendar)
+            self.assertIn("缺少运行依赖", feedback)
+            self.assertFalse(sink.calls)
+            fixture = PrivateCoreIntegrationTest()
+            fixture.root = self.root
+            fixture.registry = registry
+            fixture.manager = shell._runtime._independent_packages
+            dlc, _ = await fixture.make_dlc("unrelated", ordinary=True)
+            self.assertEqual((await fixture.manager.replace(dlc))["state"], "active")
+            handler = core.lifecycle.handlers("unrelated/demo").capabilities["status"]
+            self.assertEqual((await handler.invoke(None, {})).status.value, "success")
+            event = _Event(context=sink, message="/ygl unrelated status")
+            self.assertIsNone(await shell._runtime.handle_event(event))
+            self.assertEqual(len(sink.calls), 1)
+            self.assertEqual((await shell._generation.terminate())["state"], "quiet")
+        self.assertEqual(
+            installer.await_args_list,
+            [
+                call(package_name="icalendar>=7", allow_target_upgrade=False),
+                call(package_name="resvg_py>=0.1.6", allow_target_upgrade=False),
+            ],
+        )
+        lines = "\n".join(logs.output)
+        self.assertIn("icalendar>=7", lines)
+        self.assertIn("resvg_py>=0.1.6", lines)
+        self.assertNotIn("private index", lines)
+
+    async def test_late_calendar_install_recovers_without_waiting_for_svg_or_reload(
+        self,
+    ):
+        from tests.host.test_astrbot_runtime import _Context, _Event
+
+        calendar, svg = asyncio.Event(), asyncio.Event()
+        svg_started = asyncio.Event()
+
+        async def install(*, package_name, **kwargs):
+            if package_name == "icalendar>=7":
+                await calendar.wait()
+                del sys.modules["icalendar"]
+                importlib.import_module("icalendar")
+            else:
+                svg_started.set()
+                await svg.wait()
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "icalendar": None,
+                    "resvg_py": None,
+                    "astrbot.core": SimpleNamespace(
+                        pip_installer=SimpleNamespace(install=install)
+                    ),
+                },
+            ),
+            patch("ygl_test_subject.bootstrap.dependencies._FEATURE_WAIT_SECONDS", 0),
+        ):
+            try:
+                shell, _, _ = await self.ordinary_runtime(with_builtin=True)
+                core = shell._runtime.core_runtime
+                lifecycle = core.lifecycle
+                module = "ff14/ff14"
+                before = lifecycle.state(module)
+                target = "ff14.calendar.query"
+                self.assertEqual(
+                    lifecycle.capability_health(module, target)[0].reason,
+                    "dependency_missing",
+                )
+                event = _Event(context=_Context(), message="/ygl ff14 calendar cn")
+                self.assertIn("正在安装", await shell._runtime.handle_event(event))
+                calendar.set()
+                await asyncio.wait_for(svg_started.wait(), 10)
+                after = lifecycle.state(module)
+                self.assertIs(after.identity, before.identity)
+                self.assertTrue(shell._runtime.ready)
+                self.assertFalse(shell._generation.install_task.done())
+                self.assertEqual(
+                    {
+                        k
+                        for k in after.health_revisions
+                        if after.health_revisions[k] != before.health_revisions[k]
+                    },
+                    {
+                        target,
+                        "ff14.calendar.subscription.create",
+                        "ff14.calendar.subscription.update",
+                    },
+                )
+                for key in after.health_report.capabilities:
+                    self.assertEqual(
+                        after.health_report.capabilities[key].status.value, "available"
+                    )
+                self.assertNotEqual(
+                    lifecycle.capability_health(module, target)[0].reason,
+                    "dependency_missing",
+                )
+                self.assertEqual(await core.refresh_dependency_health(lambda: True), 0)
+                self.assertIs(lifecycle.state(module), after)
+            finally:
+                calendar.set()
+                svg.set()
+            await shell._generation.install_task
+            self.assertIs(lifecycle.state(module), after)
+            await shell._generation.terminate()
 
     async def test_ordinary_registry_loss_at_migration_commit_rolls_back(self):
         with self.assertRaisesRegex(RuntimeBundleError, "core_installation_changed"):
@@ -926,6 +1089,40 @@ asyncio.run(run())
         sqlite_failure.__suppress_context__ = True
         self.assertEqual(details(sqlite_failure), "type=OperationalError")
 
+    def test_startup_diagnostics_only_name_declared_dependencies(self):
+        self.shell()
+        details = self.shell_module._startup_error_details
+        cause = ModuleNotFoundError("private path", name="dateutil")
+        self.assertEqual(
+            details(cause), "type=ModuleNotFoundError missing=python-dateutil>=2.7"
+        )
+        cause.name = "private_module"
+        self.assertEqual(details(cause), "type=ModuleNotFoundError")
+        cause.name = "icalendar.private"
+        self.assertEqual(details(cause), "type=ModuleNotFoundError")
+
+    async def test_failed_startup_feedback_distinguishes_declared_dependencies(self):
+        event = SimpleNamespace(plain_result=str)
+        for name, expected in (("aiohttp", "补齐后重载"), ("private", "查看启动日志")):
+            with self.subTest(name=name):
+                shell = self.shell()
+                shell._plugin_root = self.root
+                failure = RuntimeError("private path")
+                failure.__cause__ = ModuleNotFoundError("private package", name=name)
+                with (
+                    patch.object(
+                        self.shell_module, "load_installed_core", side_effect=failure
+                    ),
+                    self.assertLogs("test.astrbot.plugin.game_link", "ERROR") as logs,
+                    self.assertRaises(RuntimeError),
+                ):
+                    await shell._start_generation()
+                replies = [text async for text in shell.game_link(event)]
+                self.assertEqual(len(replies), 1)
+                self.assertIn(expected, replies[0])
+                self.assertNotIn("private", replies[0] + "".join(logs.output))
+                self.assertNotIn("重装", replies[0])
+
     def test_startup_failure_origin_picks_last_plugin_cause_frame(self):
         self.shell()
         namespace = "_ygl_runtime_test"
@@ -1099,6 +1296,106 @@ asyncio.run(run())
             mount.assert_not_called()
         self.assertEqual(shell._state, "failed")
         self.assertIsNone(shell._runtime)
+
+    async def test_stopping_during_host_install_drains_before_releasing_owner(self):
+        installation = self.install(
+            2, ordinary=True, requirements=b"icalendar>=7\nresvg_py>=0.1.6\n"
+        )
+        shell = self.registered(installation)
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(**kwargs):
+            entered.set()
+            await release.wait()
+
+        installer = AsyncMock(side_effect=hold)
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "icalendar": None,
+                    "resvg_py": None,
+                    "astrbot.core": SimpleNamespace(
+                        pip_installer=SimpleNamespace(install=installer)
+                    ),
+                },
+            ),
+            patch.object(InstalledRelease, "mount_core") as mount,
+        ):
+            startup = asyncio.create_task(shell._start_generation())
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                generation = shell._generation
+                self.generations.append(generation)
+                stop = asyncio.create_task(shell.terminate())
+                await asyncio.sleep(0)
+                self.assertTrue(shell._stopping)
+                self.assertFalse(stop.done())
+                self.assertFalse(generation._released)
+            finally:
+                release.set()
+                await startup
+            await stop
+            self.assertTrue(generation._released)
+            mount.assert_not_called()
+        installer.assert_awaited_once_with(
+            package_name="icalendar>=7", allow_target_upgrade=False
+        )
+
+    async def test_slow_feature_install_allows_start_but_keeps_owner_until_drained(
+        self,
+    ):
+        release = asyncio.Event()
+
+        async def hold(**kwargs):
+            await release.wait()
+
+        installer = AsyncMock(side_effect=hold)
+        self.enterContext(
+            patch.dict(
+                sys.modules,
+                {
+                    "icalendar": None,
+                    "astrbot.core": SimpleNamespace(
+                        pip_installer=SimpleNamespace(install=installer)
+                    ),
+                },
+            )
+        )
+        with (
+            patch("ygl_test_subject.bootstrap.dependencies._FEATURE_WAIT_SECONDS", 0),
+            self.assertLogs("test.astrbot.plugin.game_link", "WARNING") as logs,
+        ):
+            try:
+                shell, _, _ = await self.ordinary_runtime(with_builtin=True)
+                self.assertTrue(shell._runtime.ready)
+                generation = shell._generation
+                self.assertFalse(generation.install_task.done())
+                stop = asyncio.create_task(shell.terminate())
+                await asyncio.sleep(0)
+                self.assertFalse(generation._released)
+                self.assertFalse(generation.install_task.cancelled())
+            finally:
+                release.set()
+            await stop
+            self.assertTrue(generation._released)
+            self.assertTrue(generation.install_task.done())
+        installer.assert_awaited_once()
+        self.assertIn("安装仍在进行", "".join(logs.output))
+
+    async def test_changed_requirements_not_used_to_install_or_mount(self):
+        installation = self.install(2, ordinary=True, requirements=b"icalendar>=7\n")
+        shell = self.registered(installation)
+        (installation / "requirements.txt").write_bytes(b"other_pkg>=1\n")
+        with (
+            patch.dict(sys.modules, {"icalendar": None}),
+            patch.object(self.shell_module, "restore_requirements") as restore,
+            patch.object(InstalledRelease, "mount_core") as mount,
+        ):
+            with self.assertRaises(RuntimeBundleError):
+                await shell._start_generation()
+            restore.assert_not_called()
+            mount.assert_not_called()
 
     async def test_actual_native_entry_rejects_external_downgrade_and_collision(self):
         old, digest = await self.capture(self.install(2))

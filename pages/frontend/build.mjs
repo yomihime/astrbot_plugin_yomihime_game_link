@@ -14,7 +14,7 @@ const frontend = resolve(root, 'pages/frontend');
 const aliasesByPath = JSON.parse(await readFile(resolve(frontend, 'src/asset-paths.json'), 'utf8'));
 const assetPath = key => aliasesByPath[key] ?? key;
 for (const name of Object.values(aliasesByPath)) {
-  if (!/^a\/[a-z0-9_-]+\/[a-z0-9_-]+\.(js|css|svg)$/.test(name)) throw Error('Invalid page alias');
+  if (!/^a\/[a-z0-9_-]+\/[a-z0-9_-]+\.(js|css|svg|png)$/.test(name)) throw Error('Invalid page alias');
 }
 if (new Set(Object.values(aliasesByPath)).size !== Object.keys(aliasesByPath).length) throw Error('Duplicate page alias');
 const invocationRoot = process.cwd();

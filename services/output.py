@@ -51,7 +51,7 @@ from ..core.ports import (
     SubscriptionStore,
 )
 from ..core.registry import Registry
-from ..infrastructure.sync_diagnostics import measure_stage
+from ..infrastructure.sync_diagnostics import measure_stage, record_image_fallback
 from ..presentation.bitmap_worker import render_bitmap
 from ..yomihime_game_link_sdk.cards import DenseCollage, WeightedCollage
 from ..yomihime_game_link_sdk.contexts import (
@@ -694,6 +694,7 @@ class OutputService:
                         except Exception:
                             self._release_collage_image(image)
                             image.clear()
+                            record_image_fallback("component_unavailable")
                 self._admission.check(self._root_lease(invocation))
             except _OutputFailure as exc:
                 if prompt_index is not None:
@@ -1539,15 +1540,20 @@ class OutputService:
                     )
 
                 theme = {}
+                inherited_logo = None
                 if document.card is not None and self._command_card_logo is not None:
                     try:
                         if document.card.logo is None:
-                            logo = await self._command_card_logo(invocation.module_id)
+                            inherited_logo = await self._command_card_logo(
+                                invocation.module_id
+                            )
                             document = replace(
-                                document, card=replace(document.card, logo=logo)
+                                document,
+                                card=replace(document.card, logo=inherited_logo),
                             )
                     except Exception:
                         theme["image"] = False
+                        record_image_fallback("logo_unavailable")
                 if (
                     document.card is not None
                     and self._command_theme_settings is not None
@@ -1564,6 +1570,34 @@ class OutputService:
                 )
                 if type(presentation) is not CommandPresentation:
                     raise ValueError("invalid command presentation")
+                if presentation.svg_logo_failed and inherited_logo is not None:
+                    # Only the inherited header logo may have a verified raster
+                    # equivalent. Explicit SDK assets keep their original policy.
+                    try:
+                        raster = await self._command_card_logo(
+                            invocation.module_id, raster=True
+                        )
+                    except Exception:
+                        raster = None
+                    if raster is not None:
+                        retry = await render_bitmap(
+                            self._command_card_renderer,
+                            replace(document, card=replace(document.card, logo=raster)),
+                            audience=audience,
+                            **theme,
+                        )
+                        if (
+                            type(retry) is not CommandPresentation
+                            or retry.text != presentation.text
+                        ):
+                            raise ValueError("invalid logo replacement")
+                        if retry.bitmap is not None:
+                            record_image_fallback(
+                                presentation.image_failure, used_png_logo=True
+                            )
+                        presentation = retry
+                if presentation.bitmap is None and theme.get("image") is not False:
+                    record_image_fallback(presentation.image_failure or "renderer_busy")
                 if presentation.bitmap is not None:
                     if self._generated_png is None:
                         self._generated_png = GeneratedPngCoordinator(
@@ -1584,6 +1618,7 @@ class OutputService:
                             "dependency_missing",
                         ):
                             raise
+                        record_image_fallback(exc.reason)
                     except BaseException:
                         if context is not None:
                             self._generated_png.release(context)
@@ -1687,6 +1722,7 @@ class OutputService:
                 except asyncio.CancelledError:
                     raise
                 except Exception:
+                    record_image_fallback("logo_unavailable")
                     return fallback
             if type(card.blocks[0]) is DenseCollage:
                 # Admission geometry must precede even the initial source IO.
@@ -1748,12 +1784,15 @@ class OutputService:
                 if type(presentation) is not CommandPresentation:
                     raise ValueError("invalid collage presentation")
                 bitmaps = presentation.bitmaps
+                if not bitmaps:
+                    record_image_fallback(presentation.image_failure or "renderer_busy")
             if not bitmaps or len(bitmaps) > 8:
                 return RenderedMessage(
                     fallback.text
                     + "\n拼图未能在输出预算内生成；请降低清晰度或数量，或选用较小倍率预设后重试。"
                 )
             if sum(len(bitmap.content) for bitmap in bitmaps) > 16_777_216:
+                record_image_fallback("image_budget")
                 return fallback
             if self._collage_png is None:
                 self._collage_png = GeneratedPngCoordinator(
@@ -1774,10 +1813,14 @@ class OutputService:
             self._release_collage_image(image)
             raise
         except RequiredCollageResourceUnavailable:
+            record_image_fallback("asset_unavailable")
             self._release_collage_image(image)
             image.clear()
             return fallback
-        except (CollageBudgetExceeded, BitmapUnavailable):
+        except (CollageBudgetExceeded, BitmapUnavailable) as exc:
+            record_image_fallback(
+                exc.reason if isinstance(exc, BitmapUnavailable) else "image_budget"
+            )
             self._release_collage_image(image)
             image.clear()
             return RenderedMessage(
@@ -1788,6 +1831,7 @@ class OutputService:
             self._release_collage_image(image)
             image.clear()
             if exc.reason in ("image_invalid", "image_budget", "dependency_missing"):
+                record_image_fallback(exc.reason)
                 return fallback
             raise
         except Exception:

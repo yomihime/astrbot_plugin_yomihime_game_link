@@ -958,6 +958,7 @@ function Ie(e, t) {
 //#endregion
 //#region src/asset-paths.json
 var Le = {
+	"module-assets/ff14/ff14/assets/ff14-meteor.png": "a/ff14/logo.png",
 	"module-assets/ff14/ff14/assets/ff14-meteor.svg": "a/ff14/logo.svg",
 	"module-assets/ff14/ff14/pages/dist/entry.js": "a/ff14/entry.js",
 	"module-assets/ff14/ff14/pages/dist/styles.css": "a/ff14/view.css",

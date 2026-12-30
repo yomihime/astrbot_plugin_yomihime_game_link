@@ -1180,6 +1180,10 @@
       ],
       "resources": [
         {
+          "path": "assets/ff14-meteor.png",
+          "sha256": "d88b344891b64f82e28e08570120f37ebe5007322c52b2aebf586049698cb7b9"
+        },
+        {
           "path": "assets/ff14-meteor.svg",
           "sha256": "0aa9d6f75109541fd6de068ccfa3e0f63ec9fe30cdef17484256e7b3cf9b6e86"
         },

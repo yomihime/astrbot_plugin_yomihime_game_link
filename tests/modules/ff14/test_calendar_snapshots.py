@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -28,7 +29,7 @@ from tests.modules.ff14.test_calendar import (
     _invocation,
     _Scopes,
 )
-from yomihime_game_link_sdk.errors import SourceHttpError
+from yomihime_game_link_sdk.errors import ServiceUnavailable, SourceHttpError
 from yomihime_game_link_sdk.results import ErrorCode, ResultStatus
 from yomihime_game_link_sdk.storage import OwnerScope
 from yomihime_game_link_sdk.subscriptions import (
@@ -93,6 +94,30 @@ class CalendarSnapshotsTests(unittest.IsolatedAsyncioTestCase):
         return await CalendarCollector(
             self.services, clock=lambda: self.now, snapshots=self.store
         ).collect(context, parameters, None)
+
+    async def test_missing_parser_never_claims_fetches_or_replaces_a_snapshot(self):
+        self.setup_services([feed(), feed("Recovered")])
+        with mock.patch.dict(sys.modules, {"icalendar": None}):
+            result = await self.query_cn()
+            self.assertEqual(result.error.code, ErrorCode.MODULE_UNAVAILABLE)
+            self.assertFalse(self.records.rows)
+            self.assertFalse(self.http.requests)
+        await self.sync()
+        original = self.records.rows.copy()
+        self.now += timedelta(days=1)
+        for name in ("icalendar", "dateutil"):
+            with self.subTest(name=name), mock.patch.dict(sys.modules, {name: None}):
+                with self.assertRaises(ServiceUnavailable):
+                    await self.sync()
+                with self.assertRaises(ServiceUnavailable):
+                    await self.observe()
+                result = await self.query_cn(refresh=True)
+                self.assertEqual(result.error.code, ErrorCode.MODULE_UNAVAILABLE)
+                self.assertEqual(self.records.rows, original)
+                self.assertEqual(len(self.http.requests), 1)
+        result = await self.query_cn(refresh=True)
+        self.assertIn("Recovered", repr(result.document))
+        self.assertEqual(len(self.http.requests), 2)
 
     async def test_cold_once_hot_and_expired_query_never_refetch(self):
         self.setup_services([feed()])

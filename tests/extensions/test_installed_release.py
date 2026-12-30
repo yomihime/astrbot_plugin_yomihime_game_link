@@ -87,6 +87,8 @@ class InstalledReleaseTests(unittest.TestCase):
                 candidate.package._provenance, candidate.package.manifest
             )
             self.assertIn("pages/dist/entry.js", pages)
+            self.assertIn("assets/ff14-meteor.png", pages)
+            self.assertIn("assets/ff14-meteor.svg", pages)
             migrations = importlib.import_module(
                 namespace + ".infrastructure.sqlite.migrations"
             )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
 from io import BytesIO
 from types import SimpleNamespace
@@ -98,6 +99,54 @@ class DeclarativeCommandPipelineTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     runtime.core_runtime.output._generated_png._entries, {}
                 )
+        finally:
+            await terminate_and_drain(runtime)
+
+    async def test_missing_svg_uses_registered_png_then_sends_only_once(self):
+        context = fixture._Context()
+        runtime = self._runtime(
+            context, http_transport_factory=fixture._ItemReplyTransport
+        )
+        await runtime.initialize()
+        warnings = []
+        attempts = []
+        core = runtime.core_runtime
+
+        def render(card, **kwargs):
+            attempts.append(card.logo.kind)
+            return render_document(card, **kwargs)
+
+        def broken_component(content):
+            raise OSError("private component details")
+
+        try:
+            core.sync_diagnostics._warning_sink = warnings.append
+            runtime._message_port._image_factory = lambda content: SimpleNamespace(
+                png=content
+            )
+            with (
+                patch.dict(sys.modules, {"resvg_py": None}),
+                patch(
+                    "ygl_test_subject.presentation.command_card.render_document",
+                    render,
+                ),
+            ):
+                await runtime.handle_event(self._event(message="/ygl ff14 item 100"))
+                self.assertEqual(attempts, ["svg", "png"])
+                self.assertEqual(len(context.calls), 1)
+                self._png(context.calls[0][1].chain[0])
+                self.assertEqual(len(warnings), 1)
+                self.assertEqual(warnings[0]["category"], "svg_missing")
+                self.assertEqual(warnings[0]["fallback"], "png_logo")
+                runtime._message_port._image_factory = broken_component
+                await runtime.handle_event(self._event(message="/ygl ff14 item 100"))
+                self.assertEqual(len(context.calls), 2)
+                self.assertIn("Copper Ore", context.calls[1][1].chain[0].text)
+                self.assertEqual(len(warnings), 2)
+                self.assertEqual(warnings[1]["category"], "component_unavailable")
+                self.assertEqual(warnings[1]["fallback"], "text")
+                self.assertNotIn("private", repr(warnings))
+                self.assertEqual(core.output._generated_png._entries, {})
         finally:
             await terminate_and_drain(runtime)
 

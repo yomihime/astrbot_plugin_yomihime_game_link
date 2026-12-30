@@ -12,7 +12,7 @@ from ...core.ports import (
     PublicGroupRoute,
     RenderedMessage,
 )
-from ...infrastructure.sync_diagnostics import measure_stage
+from ...infrastructure.sync_diagnostics import measure_stage, record_image_fallback
 from ...yomihime_game_link_sdk.subscriptions import ConversationKind, ConversationRef
 from .command_input import read_input
 from .command_reply import prepare_reply
@@ -238,6 +238,7 @@ class AstrBotMessagePort:
                 except Exception:
                     # Construction has not dispatched anything; full text is
                     # still safe. No fallback is attempted after event.send.
+                    record_image_fallback("component_unavailable")
                     component = self._plain_factory(payload.text)
             else:
                 component = self._plain_factory(payload.text)
