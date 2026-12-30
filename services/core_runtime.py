@@ -844,13 +844,15 @@ class CoreRuntime:
     def restore_failures(self) -> tuple[ExtensionRestoreFailure, ...]:
         return self.extension_runtime.restore_failures
 
-    async def refresh_dependency_health(self, current: Callable[[], bool]) -> int:
-        """Recheck only bundled modules owned by the installed Core."""
+    async def refresh_dependency_health(
+        self, current: Callable[[], bool]
+    ) -> tuple[int, int]:
+        """Return recovered and still affected capabilities of this Core's modules."""
 
         def accepting():
             return self._accepting and not self._closing and current()
 
-        restored = 0
+        restored = remaining = 0
         for module_id, expected in self._trusted_bundled_manifests.items():
             if not accepting():
                 break
@@ -861,7 +863,14 @@ class CoreRuntime:
                 restored += await self.lifecycle.refresh_dependency_health(
                     module_id, accepting
                 )
-        return restored
+                if accepting() and self.registry.is_active(module):
+                    report = self.lifecycle.state(module_id).health_report
+                    if report is not None:
+                        remaining += sum(
+                            health.reason == "dependency_missing"
+                            for health in report.capabilities.values()
+                        )
+        return restored, remaining
 
     @property
     def pump_failures(self) -> tuple[CoreRuntimeFailure, ...]:

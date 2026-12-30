@@ -69,6 +69,37 @@ class HandlerDispatchTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await active
 
+    async def test_queued_recheck_cannot_start_work_after_the_deadline(self):
+        dispatch = HandlerDispatch(capacity=2, reserved=1)
+        now = 0
+        invoked = []
+
+        async def recheck():
+            nonlocal now
+            await asyncio.sleep(0)
+            now = 5
+
+        async def handler():
+            invoked.append(True)
+
+        async with dispatch._background:
+            queued = asyncio.create_task(
+                dispatch.run(
+                    handler,
+                    background=True,
+                    deadline=5,
+                    clock=lambda: now,
+                    after_wait=recheck,
+                )
+            )
+            await asyncio.sleep(0)
+        with self.assertRaises(ScopeDeadlineExceeded):
+            await queued
+        self.assertEqual(now, 5)
+        self.assertFalse(invoked)
+        await dispatch.run(handler, background=True, deadline=None, clock=monotonic)
+        self.assertEqual(invoked, [True])
+
     async def test_queued_authority_is_rechecked_before_handler_entry(self):
         dispatch = HandlerDispatch(capacity=2, reserved=1)
         entered, release = asyncio.Event(), asyncio.Event()

@@ -59,6 +59,66 @@ class SourceMigration(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute(sql, ("duplicate", source))
 
+    def test_interrupted_output_table_replacement_restores_release_data(self):
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(db.close)
+        current = MigrationRunner(db, Path(__file__).resolve().parents[2] / "sql")
+        released = [m for m in current.registered if m.version <= 310]
+        self.assertEqual(MigrationRunner(db, migrations=released).apply(), 310)
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute(
+            "INSERT INTO grants(grant_id,revision,principal_id,module_id,account_id,"
+            "scopes_json,status) VALUES('grant',3,'owner','test/game','id','[]','active')"
+        )
+        db.execute(
+            "INSERT INTO login_sessions(session_id,principal_id,module_id,generation,"
+            "status,expires_at) VALUES('old','owner','test/game',2,'pending','2099-01-01')"
+        )
+        db.execute(
+            "INSERT INTO b04_root_outputs(root_invocation_id,output_identity,"
+            "payload_fingerprint,state,output_outcome,owner_token,claimed_at,"
+            "lease_expires_at,receipt_status,platform_message_id,updated_at,"
+            "claim_generation) VALUES('root','output',?,'completed','message',"
+            "'owner','2026-01-01','2026-01-02','accepted','receipt','2026-01-01',4)",
+            ("a" * 64,),
+        )
+        before = list(db.iterdump())
+        receipt = db.execute("SELECT * FROM b04_root_outputs").fetchone()
+        interrupted = []
+
+        def interrupt_rename(action, database, table, *_):
+            if action == sqlite3.SQLITE_ALTER_TABLE and table == "b04_root_outputs_new":
+                interrupted.append(database)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(interrupt_rename)
+        try:
+            with self.assertRaises(sqlite3.DatabaseError):
+                current.apply()
+        finally:
+            db.set_authorizer(None)
+        self.assertEqual(interrupted, ["main"])
+        self.assertFalse(db.in_transaction)
+        self.assertEqual(list(db.iterdump()), before)
+        for _ in range(2):
+            self.assertEqual(current.apply(), 340)
+            self.assertEqual(
+                db.execute("SELECT * FROM b04_root_outputs").fetchall(), [receipt]
+            )
+            self.assertEqual(
+                db.execute("SELECT grant_id,revision,source_id FROM grants").fetchall(),
+                [("grant", 3, "")],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT session_id,generation,source_id FROM login_sessions"
+                ).fetchall(),
+                [("old", 2, "")],
+            )
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_upgrade_from_released_and_player_histories(self):
         directory = Path(__file__).resolve().parents[2] / "sql"
         for history in ("release", "exchange-only", "player", "tampered"):

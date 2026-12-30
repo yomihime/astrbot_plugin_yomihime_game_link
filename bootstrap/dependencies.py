@@ -77,9 +77,16 @@ async def refresh_installed_health(generation, logger):
     try:
         if current():
             core = generation.runtime.core_runtime
-            restored = await core.refresh_dependency_health(current)
+            restored, remaining = await core.refresh_dependency_health(current)
             if restored and current():
                 logger.info("游戏连结已恢复 %d 项功能，无需重载。", restored)
+            if remaining and current():
+                logger.warning(
+                    "已检测到日历依赖包，但仍有 %d 项功能未通过依赖检查。"
+                    "请确认当前实例可加载 %s 并提供所需接口，修复后重载。",
+                    remaining,
+                    ", ".join(_CALENDAR),
+                )
     except Exception:
         # Keep the last validated health report. Never log plugin exceptions.
         logger.warning("游戏连结依赖状态复查失败，请在安装完成后重载。")
@@ -122,5 +129,5 @@ async def _install(generation, groups, logger):
             "requirements.txt 补齐后重载。受影响的功能将不可用。",
             ", ".join(remaining),
         )
-    else:
-        logger.info("游戏连结缺失依赖已补齐。")
+    elif requested:
+        logger.info("当前实例已检测到本轮请求的依赖包（%s）。", ", ".join(requested))

@@ -22,8 +22,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "5fc953ba8fcbdc6be177c2da83f8b4bf93c66dff299172eb1b0df063188f80b3",
-      "size": 16133
+      "sha256": "b4891305d8f9263b6cace4b06d000fa2b63f15878aa0a5894cad204003bf44bc",
+      "size": 16274
     },
     {
       "path": "LICENSE",
@@ -157,8 +157,8 @@
     },
     {
       "path": "bootstrap/dependencies.py",
-      "sha256": "6bec31bcef9d2a0ce529cad64a24e5a40e6534edf1685c86a12e4ee4712d8832",
-      "size": 4992
+      "sha256": "ea387ef15e32c060c76db498d2b75b1af8fa847d9e7733fec00a2e6635be4de7",
+      "size": 5420
     },
     {
       "path": "bootstrap/legacy_ledger.py",
@@ -282,8 +282,8 @@
     },
     {
       "path": "core/handler_dispatch.py",
-      "sha256": "7dd565befc998ce52a59d24902c434bfa9963ddd1d03cdb80ddc41718c8bf905",
-      "size": 2509
+      "sha256": "b622754c92e806cadad9d66d1f9329fdad7eb095f41c4fba63d7b51693f50029",
+      "size": 2658
     },
     {
       "path": "core/health.py",
@@ -1397,8 +1397,8 @@
     },
     {
       "path": "services/core_runtime.py",
-      "sha256": "02767a92c0fe290253e8420ecaa37c9291e84390cf06bfc38be3dc601a70b84d",
-      "size": 109842
+      "sha256": "f4fab15912e637d5def380a7d7bf44f839ebc0cd2df49e3b2d2eccf8c295fe90",
+      "size": 110297
     },
     {
       "path": "services/delivery.py",
@@ -1927,7 +1927,7 @@
     }
   ],
   "package_id": "ygl_core",
-  "payload_digest": "384a8aab71f3861994a888e2521b0a4867d0fe2aacda2e29613d444955f2616b",
+  "payload_digest": "27a9b255cf0ca305bb8a5ae8cf95ce6395a8ee89bbe3e55a9e69dc7bfdd4e553",
   "plugin_id": {
     "author": "yomihime",
     "name": "astrbot_plugin_yomihime_game_link"

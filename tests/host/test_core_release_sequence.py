@@ -453,6 +453,38 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("resvg_py>=0.1.6", lines)
         self.assertNotIn("private index", lines)
 
+    async def test_installed_but_unusable_calendar_api_reports_failed_health(self):
+        async def install(**kwargs):
+            sys.modules["icalendar"] = SimpleNamespace(Calendar=object)
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "icalendar": None,
+                    "astrbot.core": SimpleNamespace(
+                        pip_installer=SimpleNamespace(install=install)
+                    ),
+                },
+            ),
+            self.assertLogs("test.astrbot.plugin.game_link", "WARNING") as logs,
+        ):
+            shell, _, _ = await self.ordinary_runtime(with_builtin=True)
+            try:
+                self.assertTrue(shell._runtime.ready)
+                core = shell._runtime.core_runtime
+                self.assertEqual(
+                    await core.refresh_dependency_health(lambda: True), (0, 3)
+                )
+                self.assertTrue(
+                    any(
+                        "3 项功能未通过依赖检查" in line and "icalendar>=7" in line
+                        for line in logs.output
+                    )
+                )
+            finally:
+                await shell._generation.terminate()
+
     async def test_late_calendar_install_recovers_without_waiting_for_svg_or_reload(
         self,
     ):
@@ -522,7 +554,9 @@ class CoreReleaseSequenceTest(unittest.IsolatedAsyncioTestCase):
                     lifecycle.capability_health(module, target)[0].reason,
                     "dependency_missing",
                 )
-                self.assertEqual(await core.refresh_dependency_health(lambda: True), 0)
+                self.assertEqual(
+                    await core.refresh_dependency_health(lambda: True), (0, 0)
+                )
                 self.assertIs(lifecycle.state(module), after)
             finally:
                 calendar.set()

@@ -57,4 +57,6 @@ class HandlerDispatch:
                 raise ScopeDeadlineExceeded("module dispatch deadline expired")
             if must_wait and after_wait is not None:
                 await after_wait()
+                if deadline is not None and clock() >= deadline:
+                    raise ScopeDeadlineExceeded("module dispatch deadline expired")
             return await start()

@@ -52,7 +52,7 @@ class DependencyRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_calendar_install_during_boot_is_consumed_once_on_activation(self):
         generation = self.generation
         generation.state = "booting"
-        refresh = AsyncMock(return_value=3)
+        refresh = AsyncMock(return_value=(3, 0))
         generation.runtime = SimpleNamespace(
             ready=True, core_runtime=SimpleNamespace(refresh_dependency_health=refresh)
         )
